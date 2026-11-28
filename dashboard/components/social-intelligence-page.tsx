@@ -9,7 +9,7 @@ import { getMatchedKeywords, type MatchMode } from "@/lib/social-search";
 import {
   ArrowLeft, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Heart, Linkedin,
   LoaderCircle, MessageCircle, PenLine, Save, Search, SearchX, Settings2, Tag,
-  UsersRound,
+  Trash2, UsersRound,
 } from "lucide-react";
 
 type LinkedInPost = {
@@ -30,7 +30,7 @@ type LinkedInPost = {
   mediaUrls: string[];
 };
 type DbSearchResponse = { posts?: LinkedInPost[]; resultCount?: number; fetchedCount?: number; earliestPostDate?: string | null; latestPostDate?: string | null; error?: string };
-type SavedPost = { post: LinkedInPost; note: string; savedAt: string };
+type SavedPost = { post: LinkedInPost; note: string; savedAt: string; source?: string };
 type SavedPostsResponse = { savedPosts?: SavedPost[]; savedPost?: SavedPost; error?: string };
 type WatchlistGroup = { key: string; label: string; terms: string[] };
 type ScanStatus = {
@@ -106,8 +106,8 @@ function AuthorAvatar({ name, src }: { name: string; src?: string }) {
   </div>;
 }
 
-function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded, onToggleSaved, onToggleExpanded }: {
-  post: LinkedInPost; searchKeyword: string; searchMode: MatchMode; saved: boolean; note?: string; expanded: boolean; onToggleSaved: () => void; onToggleExpanded: () => void;
+function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded, deleting = false, onToggleSaved, onToggleExpanded, onDelete }: {
+  post: LinkedInPost; searchKeyword: string; searchMode: MatchMode; saved: boolean; note?: string; expanded: boolean; deleting?: boolean; onToggleSaved: () => void; onToggleExpanded: () => void; onDelete?: () => void;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [isClamped, setIsClamped] = useState(false);
@@ -149,9 +149,14 @@ function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded
       {post.hashtags.slice(0, 3).map((tag) => <span key={tag} className="text-blue-700">#{tag.replace(/^#/, "")}</span>)}
     </div>}
     <footer className="mt-auto pt-3"><div className="mb-3 border-t border-slate-200" />
-      <div className="flex items-center justify-end gap-2">
-        {post.postUrl ? <a href={post.postUrl} target="_blank" rel="noopener noreferrer" aria-label={"Open LinkedIn post by " + post.author} className={"inline-flex h-9 items-center justify-center rounded-[var(--social-radius-control)] px-3 text-xs font-medium text-blue-800 hover:bg-blue-50 " + focusClass}>View</a> : <Button variant="ghost" size="sm" disabled title="LinkedIn post URL unavailable" className="h-9 rounded-[var(--social-radius-control)] px-3 text-xs">View</Button>}
-        <Button variant="ghost" size="icon" onClick={onToggleSaved} aria-label={saved ? "Unsave LinkedIn post" : "Save LinkedIn post"} aria-pressed={saved} title={saved ? "Saved" : "Save post"} className={"size-8 rounded-[var(--social-radius-control)] text-slate-600 hover:bg-emerald-50 hover:text-emerald-800 " + (saved ? "bg-[var(--social-brand-soft)] text-[var(--social-brand)] " : "") + focusClass}><Bookmark size={16} strokeWidth={1.5} fill={saved ? "currentColor" : "none"} /></Button>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          {onDelete && <Button variant="ghost" size="sm" onClick={onDelete} disabled={deleting} aria-label={"Delete LinkedIn post by " + post.author} title="Remove post from database" className={"h-8 gap-1.5 rounded-[var(--social-radius-control)] px-2.5 text-xs font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-700 " + focusClass}>{deleting ? <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" /> : <Trash2 size={14} strokeWidth={1.6} />}{deleting ? "Deleting…" : "Delete"}</Button>}
+        </div>
+        <div className="flex items-center gap-2">
+          {post.postUrl ? <a href={post.postUrl} target="_blank" rel="noopener noreferrer" aria-label={"Open LinkedIn post by " + post.author} className={"inline-flex h-9 items-center justify-center rounded-[var(--social-radius-control)] px-3 text-xs font-medium text-blue-800 hover:bg-blue-50 " + focusClass}>View</a> : <Button variant="ghost" size="sm" disabled title="LinkedIn post URL unavailable" className="h-9 rounded-[var(--social-radius-control)] px-3 text-xs">View</Button>}
+          <Button variant="ghost" size="icon" onClick={onToggleSaved} aria-label={saved ? "Unsave LinkedIn post" : "Save LinkedIn post"} aria-pressed={saved} title={saved ? "Saved" : "Save post"} className={"size-8 rounded-[var(--social-radius-control)] text-slate-600 hover:bg-emerald-50 hover:text-emerald-800 " + (saved ? "bg-[var(--social-brand-soft)] text-[var(--social-brand)] " : "") + focusClass}><Bookmark size={16} strokeWidth={1.5} fill={saved ? "currentColor" : "none"} /></Button>
+        </div>
       </div>
     </footer>
   </article>;
@@ -191,6 +196,7 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
   const [saveNote, setSaveNote] = useState("");
   const [saveError, setSaveError] = useState("");
   const [savingPost, setSavingPost] = useState(false);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const latestScan = scanStatus?.latestScan;
   useEffect(() => {
@@ -322,6 +328,29 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
     }
   }
 
+  async function deleteFeedPost(postId: string) {
+    setDeletingPostId(postId);
+    setError("");
+    try {
+      const response = await fetch("/api/social-intelligence/linkedin/posts", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postId }),
+      });
+      const result = await readApiJson<{ error?: string }>(response);
+      if (!response.ok) throw new Error(result.error || "Could not delete the post from the database.");
+      setPosts((current) => current.filter((item) => item.id !== postId));
+      setSavedPosts((current) => current.filter(({ post, source }) => post.id !== postId || source === "people-tracker"));
+      setResultCount((current) => Math.max(0, current - 1));
+      setFetchedCount((current) => Math.max(0, current - 1));
+      setExpanded((current) => current.filter((id) => id !== postId));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not delete the post.");
+    } finally {
+      setDeletingPostId((current) => (current === postId ? null : current));
+    }
+  }
+
   async function savePost() {
     if (!postToSave) return;
     setSavingPost(true);
@@ -436,7 +465,7 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
       </div>
 
       <div aria-busy={loading} className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
-        {loading ? Array.from({ length: 4 }, (_, index) => <PostSkeleton key={index} />) : pagePosts.length ? pagePosts.map((post) => <SocialPostCard key={post.id} post={post} note={showSaved ? savedPosts.find((item) => item.post.id === post.id)?.note : undefined} searchKeyword={searchedKeyword || post.keyword || (searchedGroupKey !== "all" ? watchlists.find((item) => item.key === searchedGroupKey)?.terms.join(", ") ?? "" : "")} searchMode={searchedMatchMode} saved={savedIds.has(post.id)} expanded={expanded.includes(post.id)} onToggleSaved={() => { if (savedIds.has(post.id)) void removeSaved(post.id); else { setPostToSave(post); setSaveNote(""); setSaveError(""); } }} onToggleExpanded={() => toggleExpanded(post.id)} />) : <div className="col-span-full flex min-h-[260px] flex-col items-center justify-center rounded-[var(--social-radius-card)] border border-dashed border-slate-300 bg-white p-6 text-center">
+        {loading ? Array.from({ length: 4 }, (_, index) => <PostSkeleton key={index} />) : pagePosts.length ? pagePosts.map((post) => <SocialPostCard key={post.id} post={post} note={showSaved ? savedPosts.find((item) => item.post.id === post.id)?.note : undefined} searchKeyword={searchedKeyword || post.keyword || (searchedGroupKey !== "all" ? watchlists.find((item) => item.key === searchedGroupKey)?.terms.join(", ") ?? "" : "")} searchMode={searchedMatchMode} saved={savedIds.has(post.id)} expanded={expanded.includes(post.id)} deleting={deletingPostId === post.id} onToggleSaved={() => { if (savedIds.has(post.id)) void removeSaved(post.id); else { setPostToSave(post); setSaveNote(""); setSaveError(""); } }} onToggleExpanded={() => toggleExpanded(post.id)} onDelete={!showSaved ? () => void deleteFeedPost(post.id) : undefined} />) : <div className="col-span-full flex min-h-[260px] flex-col items-center justify-center rounded-[var(--social-radius-card)] border border-dashed border-slate-300 bg-white p-6 text-center">
           <span className="mb-3 grid size-10 place-items-center rounded-full bg-slate-100 text-slate-600"><SearchX size={18} aria-hidden="true" /></span><h2 className="text-sm font-semibold text-slate-900">{showSaved ? "No saved posts yet" : posts.length ? "No posts match these filters" : searchedKeyword ? `No posts found for “${searchedKeyword}”` : "No collected posts match this view"}</h2><p className="mt-1 text-xs text-slate-600">{showSaved ? "Save a post with the bookmark icon to keep a copy here and add a note." : posts.length ? "Clear the result filters or try another search." : resultCount > 0 ? `The database has ${resultCount} matches, but none were loaded for this selection. Increase the database result limit.` : searchedKeyword || searchedGroupKey !== "all" ? "Try a different phrase or topic group. Search only reads posts collected by the daily scan." : "Posts will appear here after the scheduled collector stores them in PostgreSQL."}</p>{!showSaved && posts.length > 0 && filtersActive && <Button variant="outline" size="sm" onClick={clearFilters} className={"mt-4 h-9 " + focusClass}>Clear filters</Button>}
         </div>}
       </div>

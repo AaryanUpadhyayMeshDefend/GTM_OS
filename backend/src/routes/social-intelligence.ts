@@ -566,6 +566,41 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
     return { removed: true };
   }
 
+  async function deleteSocialPost(postId: string) {
+    const pool = getPool();
+    if (!pool) throw new ApiError(503, "PostgreSQL is required to delete LinkedIn posts.");
+    const urnCandidates = /^urn:/.test(postId)
+      ? [postId]
+      : /^\d+$/.test(postId)
+        ? [postId, `urn:li:activity:${postId}`]
+        : [postId];
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const deleted = await client.query<{ post_id: string }>(
+        "DELETE FROM social_linkedin_posts WHERE post_id = $1 RETURNING post_id",
+        [postId],
+      );
+      if (!deleted.rowCount) {
+        await client.query("ROLLBACK");
+        throw new ApiError(404, "This LinkedIn post was not found in the database.");
+      }
+      await client.query(
+        "DELETE FROM social_linkedin_saved_posts WHERE post_id = $1 AND source <> 'people-tracker'",
+        [postId],
+      );
+      await client.query("DELETE FROM linkedin_corpus_index_queue WHERE urn = ANY($1::text[])", [urnCandidates]);
+      await client.query("DELETE FROM linkedin_posts_corpus WHERE urn = ANY($1::text[])", [urnCandidates]);
+      await client.query("COMMIT");
+      return { deleted: true, postId };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async function importLegacySavedSocialPosts(ownerOid: string, postIds: string[]) {
     const pool = getPool();
     if (!pool) throw new ApiError(503, "PostgreSQL is required for saved LinkedIn posts.");
@@ -762,6 +797,12 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
     }
     if (request.method === "GET" && url.pathname === `${base}/posts`) {
       sendJson(response, 200, await createPostFeed(pool).getSocialPosts(url.searchParams));
+      return true;
+    }
+    if (request.method === "DELETE" && url.pathname === `${base}/posts`) {
+      const parsed = savedPostSchema.pick({ postId: true }).safeParse(await readJson(request));
+      if (!parsed.success) throw new ApiError(400, "Feed post ID is invalid.");
+      sendJson(response, 200, await deleteSocialPost(parsed.data.postId));
       return true;
     }
     if (request.method === "GET" && url.pathname === `${base}/watchlists`) {
