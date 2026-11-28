@@ -22,6 +22,9 @@ import { registerBackgroundSchedulers } from "./workers/scheduler.js";
 
 let pool: Pool | undefined;
 let boss: PgBoss | undefined;
+let initDone = false;
+let initError: string | null = null;
+let initPromise: Promise<void> | null = null;
 
 const socialController = createSocialIntelligenceController(() => pool);
 const peopleTracker = () => createPeopleTrackerService(pool, boss, socialController.getWatchlists);
@@ -85,7 +88,7 @@ async function authorizedOwner(request: IncomingMessage) {
   return oid;
 }
 
-async function initialize() {
+async function loadLocalEnvFile() {
   try {
     const rawEnv = await readFile(new URL("../../.env", import.meta.url), "utf8");
     for (const line of rawEnv.split(/\r?\n/)) {
@@ -102,6 +105,9 @@ async function initialize() {
   } catch {
     // Root .env is optional in containerized deployments where env vars are injected directly.
   }
+}
+
+async function initialize() {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
     if (!localPreviewEnabled()) {
@@ -118,11 +124,14 @@ async function initialize() {
       }
     : undefined;
 
+  const poolMax = Math.max(2, Number(process.env.DATABASE_POOL_MAX || 4));
+  const bossMax = Math.max(1, Number(process.env.PGBOSS_POOL_MAX || 2));
+
   pool = new Pool({
     connectionString: databaseUrl,
     ssl,
-    max: 6,
-    connectionTimeoutMillis: 5_000,
+    max: poolMax,
+    connectionTimeoutMillis: 8_000,
   });
 
   const migrations: Array<[string, string]> = [
@@ -146,6 +155,7 @@ async function initialize() {
     const sql = await readFile(new URL(relPath, import.meta.url), "utf8");
     await applySchema(pool, name, sql);
   }
+  console.log("[Boot] Database migrations verified.");
 
   const peopleAutoScan = process.env.PEOPLE_TRACKER_AUTO_SCAN_ENABLED === "true";
   if (peopleAutoScan && process.env.LINKEDIN_CORPUS_AUTO_SCAN_ENABLED === "true") {
@@ -165,11 +175,12 @@ async function initialize() {
     boss = new PgBoss({
       connectionString: databaseUrl,
       ssl,
-      max: 3,
-      connectionTimeoutMillis: 5_000,
+      max: bossMax,
+      connectionTimeoutMillis: 8_000,
     });
     boss.on("error", (error: Error) => console.error("Background queue connection error:", error.message));
     await boss.start();
+    console.log("[Boot] PgBoss started; registering background schedulers...");
     await registerBackgroundSchedulers({
       pool,
       boss,
@@ -179,6 +190,7 @@ async function initialize() {
     });
   }
 
+  console.log("[Boot] Schedulers ready; syncing knowledge base...");
   await syncTejasKnowledge(pool);
 }
 
@@ -190,7 +202,18 @@ function errorResponse(error: unknown) {
 async function handle(request: IncomingMessage, response: ServerResponse) {
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`);
   if (request.method === "GET" && url.pathname === "/health") {
-    return sendJson(response, 200, { status: "ok" });
+    return sendJson(response, 200, {
+      status: "ok",
+      ready: initDone,
+      ...(initError ? { error: initError } : {}),
+    });
+  }
+
+  if (!initDone && initPromise) {
+    await initPromise;
+  }
+  if (initError) {
+    return sendJson(response, 503, { error: "The MeshDefend backend could not complete initialization." });
   }
 
   try {
@@ -243,13 +266,23 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   }
 }
 
-await initialize();
+await loadLocalEnvFile();
 const port = Number(process.env.PORT || process.env.BACKEND_PORT || 4100);
 const host = process.env.BACKEND_HOST || (process.env.PORT ? "0.0.0.0" : "127.0.0.1");
 const server = createServer((request, response) => {
   void handle(request, response);
 });
 server.listen(port, host, () => console.log(`MeshDefend backend listening at http://${host}:${port}`));
+
+initPromise = initialize()
+  .then(() => {
+    initDone = true;
+    console.log("[Boot] Backend initialization complete.");
+  })
+  .catch((err) => {
+    initError = err instanceof Error ? err.message : String(err);
+    console.error("[Boot] Backend initialization failed:", err);
+  });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => server.close(() => {

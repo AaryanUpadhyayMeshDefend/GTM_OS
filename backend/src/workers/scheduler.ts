@@ -128,7 +128,11 @@ export async function registerBackgroundSchedulers(input: {
     }
   }
 
-  await registerLinkedInIngestionWorker(boss, pool);
+  try {
+    await registerLinkedInIngestionWorker(boss, pool);
+  } catch (err) {
+    console.warn("[LinkedIn] Could not register ingestion worker:", err);
+  }
 
   if (process.env.SOCIAL_AUTO_SCAN_ENABLED === "true") {
     await boss.createQueue(dailyScanQueue, {
