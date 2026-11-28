@@ -1,0 +1,441 @@
+"use client";
+
+import { createContext, useContext, useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { signOut } from "next-auth/react";
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Radio,
+  Newspaper,
+  ShieldAlert,
+  Sparkles,
+  UsersRound,
+  PenSquare,
+  PenLine,
+  Wrench,
+  X,
+} from "lucide-react";
+import { SuperIntelDrawer } from "@/components/super-intelligence-client";
+import type { LucideIcon } from "lucide-react";
+import type { CurrentUser } from "@/lib/types";
+
+export type DashboardView = "social" | "blogs";
+
+type ShellContextValue = {
+  view: DashboardView;
+  setView: (view: DashboardView) => void;
+  user: CurrentUser | null;
+  setUser: (user: CurrentUser) => void;
+};
+
+const ShellContext = createContext<ShellContextValue | null>(null);
+
+export function useAppShell() {
+  const value = useContext(ShellContext);
+  if (!value) throw new Error("useAppShell must be used inside AppShell.");
+  return value;
+}
+
+export type NavItem = {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  href: string;
+  match: (pathname: string) => boolean;
+};
+
+const navSections: Array<{ label: string; items: NavItem[] }> = [
+  {
+    label: "Command",
+    items: [
+      {
+        id: "super-intel",
+        label: "Super Intelligence",
+        icon: Sparkles,
+        href: "/super-intelligence",
+        match: (p) => p.startsWith("/super-intelligence"),
+      },
+    ],
+  },
+  {
+    label: "Intelligence",
+    items: [
+      {
+        id: "social",
+        label: "Social Intelligence",
+        icon: Radio,
+        href: "/social-intelligence",
+        match: (p) => p === "/" || p === "/social-intelligence",
+      },
+      {
+        id: "people",
+        label: "People Tracker",
+        icon: UsersRound,
+        href: "/social-intelligence/people-tracker",
+        match: (p) => p.startsWith("/social-intelligence/people-tracker") || p.startsWith("/people-tracker"),
+      },
+      {
+        id: "blogs",
+        label: "Blog & Web Intel",
+        icon: Newspaper,
+        href: "/blog-intelligence",
+        match: (p) => p === "/blog-intelligence",
+      },
+      {
+        id: "cyber-incidents",
+        label: "Cyber Incidents",
+        icon: ShieldAlert,
+        href: "/cyber-incidents",
+        match: (p) => p.startsWith("/cyber-incidents"),
+      },
+    ],
+  },
+  {
+    label: "Create & Publish",
+    items: [
+      {
+        id: "workspace-tools",
+        label: "Content Workspace",
+        icon: Wrench,
+        href: "/social-intelligence/tools",
+        match: (p) => p.startsWith("/social-intelligence/tools"),
+      },
+      {
+        id: "linkedin-studio",
+        label: "LinkedIn Studio",
+        icon: PenLine,
+        href: "/social-intelligence/create-post",
+        match: (p) => p.startsWith("/social-intelligence/create-post") || p.startsWith("/founder-hub"),
+      },
+      {
+        id: "draft-studio",
+        label: "Draft Studio",
+        icon: PenSquare,
+        href: "/blog-intelligence/draft",
+        match: (p) =>
+          p.startsWith("/blog-intelligence/draft") ||
+          p.startsWith("/blog-intelligence/create-blog") ||
+          p.startsWith("/blog-intelligence/create-newsletter"),
+      },
+      {
+        id: "writing-knowledge",
+        label: "Writing Knowledge",
+        icon: BookOpen,
+        href: "/writing-knowledge",
+        match: (p) => p.startsWith("/writing-knowledge"),
+      },
+    ],
+  },
+];
+
+function initials(name: string) {
+  return (
+    name
+      .split(/\s+/)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "MD"
+  );
+}
+
+export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
+  const pathname = usePathname();
+  const [view, setView] = useState<DashboardView>("social");
+  const [user, setUser] = useState<CurrentUser | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [brandName, setBrandName] = useState("MeshDefend");
+  const context = { view, setView, user, setUser };
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/knowledge-brain", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.brain?.brand?.companyName) {
+          setBrandName(String(d.brain.brand.companyName));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCopilotOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  if (pathname === "/login") {
+    return <ShellContext.Provider value={context}>{children}</ShellContext.Provider>;
+  }
+
+  const renderNavItem = (item: NavItem) => {
+    const active = item.match(pathname);
+    const Icon = item.icon;
+
+    return (
+      <Link
+        key={item.id}
+        href={item.href}
+        onClick={() => {
+          setView(item.href.startsWith("/blog-intelligence") ? "blogs" : "social");
+          setMobileOpen(false);
+          window.scrollTo({ top: 0 });
+        }}
+        aria-label={item.label}
+        aria-current={active ? "page" : undefined}
+        title={collapsed ? item.label : undefined}
+        className={`group relative flex h-9 w-full items-center rounded-md px-2.5 text-left text-xs font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
+          collapsed ? "justify-center gap-0 lg:px-0" : "justify-between"
+        } ${
+          active
+            ? "bg-slate-900 text-white font-medium shadow-xs"
+            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Icon
+            size={15}
+            strokeWidth={active ? 2 : 1.7}
+            className={`shrink-0 transition-colors ${
+              active ? "text-white" : "text-slate-400 group-hover:text-slate-700"
+            }`}
+          />
+          <span className={collapsed ? "lg:sr-only" : "truncate text-xs tracking-tight"}>
+            {item.label}
+          </span>
+        </div>
+      </Link>
+    );
+  };
+
+  const signOutButton = (
+    <button
+      type="button"
+      onClick={() => signOut({ redirectTo: "/login" })}
+      className="grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none"
+      aria-label="Sign out"
+      title="Sign out"
+    >
+      <LogOut size={14} strokeWidth={1.5} />
+    </button>
+  );
+
+  const displayUserName = !user || user.preview ? `${brandName} Team` : user.name;
+  const displayUserSubtitle = !user || user.preview ? "Internal workspace" : user.email || "Signed in";
+
+  return (
+    <ShellContext.Provider value={context}>
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        {/* Desktop and Mobile Sidebar */}
+        <aside
+          className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/90 bg-white text-slate-900 transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:translate-x-0 ${
+            collapsed ? "w-64 lg:w-16" : "w-60 lg:w-60"
+          } ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
+        >
+          {/* Brand Header */}
+          <div
+            className={`flex h-13 shrink-0 items-center border-b border-slate-200/80 px-3.5 ${
+              collapsed ? "justify-between gap-0 lg:px-2" : "gap-2.5"
+            }`}
+          >
+            <Link
+              href="/social-intelligence"
+              className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200/80 bg-white p-0.5 shadow-xs"
+            >
+              <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full object-contain" />
+            </Link>
+
+            <div className={`min-w-0 flex-1 ${collapsed ? "lg:hidden" : ""}`}>
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-semibold text-slate-900 tracking-tight">
+                  {brandName}
+                </span>
+                <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[9px] text-slate-500">
+                  GTM
+                </span>
+              </div>
+              <div className="truncate text-[10px] text-slate-400 font-normal">Cyber Resilience OS</div>
+            </div>
+
+            {/* Collapse button for desktop */}
+            <button
+              type="button"
+              onClick={() => setCollapsed((value) => !value)}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!collapsed}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className={`hidden size-6.5 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none lg:grid ${
+                collapsed ? "mx-auto" : "ml-auto"
+              }`}
+            >
+              {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            </button>
+
+            {/* Close button for mobile */}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              aria-label="Close menu"
+              className="grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden ml-auto"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {/* Navigation Sections */}
+          <nav
+            className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3 space-y-5"
+            aria-label="Main navigation"
+          >
+            {navSections.map((section) => (
+              <div key={section.label}>
+                <div
+                  className={`mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${
+                    collapsed ? "lg:sr-only" : ""
+                  }`}
+                >
+                  {section.label}
+                </div>
+                <div className="space-y-1">{section.items.map(renderNavItem)}</div>
+              </div>
+            ))}
+          </nav>
+
+          {/* Engine Status + User Footer */}
+          <footer
+            className={`shrink-0 border-t border-slate-200/80 px-2.5 pt-2.5 space-y-2.5 ${
+              process.env.NODE_ENV === "development" ? "pb-14" : "pb-12 lg:pb-3"
+            }`}
+          >
+            {!collapsed ? (
+              <button
+                type="button"
+                onClick={() => setCopilotOpen(true)}
+                title="Open Super Intelligence Copilot (Ctrl+K)"
+                className="flex w-full items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Sparkles className="size-3.5 text-emerald-600" />
+                  Super Intelligence
+                </span>
+                <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[9px] text-slate-500">
+                  Ctrl+K
+                </kbd>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCopilotOpen(true)}
+                title="Open Super Intelligence Copilot (Ctrl+K)"
+                className="mx-auto flex size-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100"
+              >
+                <Sparkles className="size-3.5 text-emerald-600" />
+              </button>
+            )}
+
+            {collapsed ? (
+              <div className="flex flex-col items-center gap-2">
+                <div
+                  title={displayUserName}
+                  className="grid size-7 place-items-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-700 border border-slate-200"
+                >
+                  {initials(displayUserName)}
+                </div>
+                {user && !user.preview && signOutButton}
+              </div>
+            ) : (
+              <div className="flex min-w-0 items-center gap-2 px-1">
+                <div className="grid size-7 shrink-0 place-items-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-700 border border-slate-200">
+                  {initials(displayUserName)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-medium text-slate-800">
+                    {displayUserName}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {displayUserSubtitle}
+                  </div>
+                </div>
+                {user && !user.preview && signOutButton}
+              </div>
+            )}
+          </footer>
+        </aside>
+
+        {/* Mobile backdrop */}
+        {mobileOpen && (
+          <button
+            className="fixed inset-0 z-30 bg-slate-950/20 backdrop-blur-xs transition-opacity lg:hidden"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation"
+          />
+        )}
+
+        {/* Main Content Area */}
+        <div
+          className={`min-h-screen transition-[margin] duration-200 ease-out motion-reduce:transition-none ${
+            collapsed ? "lg:ml-16" : "lg:ml-60"
+          }`}
+        >
+          <main className="min-h-screen pt-13 lg:pt-0">
+            {/* Mobile Top Header */}
+            <div className="fixed inset-x-0 top-0 z-20 flex h-13 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-sm px-3 lg:hidden">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  className="grid size-8 place-items-center rounded-md text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none"
+                  onClick={() => {
+                    setCollapsed(false);
+                    setMobileOpen(true);
+                  }}
+                  aria-label="Open navigation"
+                >
+                  <Menu size={17} strokeWidth={1.5} />
+                </button>
+                <div className="flex items-center gap-2">
+                  <div className="flex size-6 items-center justify-center overflow-hidden rounded border border-slate-200/80 bg-white p-0.5 shadow-xs">
+                    <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full object-contain" />
+                  </div>
+                  <span className="text-xs font-semibold text-slate-900 tracking-tight">{brandName}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCopilotOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  <Sparkles className="size-3 text-emerald-600" />
+                  Ask AI
+                </button>
+                <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  Live
+                </div>
+              </div>
+            </div>
+
+            {children}
+          </main>
+        </div>
+      </div>
+
+      <SuperIntelDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
+    </ShellContext.Provider>
+  );
+}

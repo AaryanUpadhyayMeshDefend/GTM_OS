@@ -108,4 +108,5 @@ export type IntegrationStatus = {
   crawler: boolean;
   youtube: boolean;
   x: boolean;
+  apify: boolean;
 };

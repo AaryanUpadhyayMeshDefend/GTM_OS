@@ -1,0 +1,405 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { normalizeScopes, allKnowledgeDomains } from "./super-knowledge.js";
+import { buildRawArgsFromProposal, executeSuperAction, validateActionArgs } from "./super-intelligence.js";
+import { stripReasoningBlocks } from "../lib/llm.js";
+import {
+  chunkDocumentText,
+  compactLongTextForPrompt,
+  extractDocumentText,
+} from "../lib/skills/ingest-document.js";
+import { handleSuperIntelligence } from "../routes/super-intelligence.js";
+
+function mockRequest(method: string, url: string, body?: unknown): IncomingMessage {
+  const payload = body !== undefined ? JSON.stringify(body) : "";
+  const stream = Readable.from(payload ? [payload] : []);
+  return Object.assign(stream, {
+    method,
+    url,
+    headers: { "content-type": "application/json" },
+  }) as unknown as IncomingMessage;
+}
+
+function mockResponse() {
+  let body = "";
+  const headers: Record<string, string> = {};
+  const res: any = {
+    statusCode: 200,
+    writeHead(status: number, hdrs?: Record<string, string>) {
+      res.statusCode = status;
+      if (hdrs) Object.assign(headers, hdrs);
+    },
+    setHeader(k: string, v: string) {
+      headers[k.toLowerCase()] = String(v);
+    },
+    end(chunk?: string) {
+      if (chunk) body += chunk;
+    },
+    get body() {
+      return body;
+    },
+  };
+  return res as ServerResponse & { body: string };
+}
+
+test("Super Knowledge normalizes domain scopes safely", () => {
+  assert.deepEqual(normalizeScopes(undefined), allKnowledgeDomains);
+  assert.deepEqual(normalizeScopes(["all"]), allKnowledgeDomains);
+  assert.deepEqual(normalizeScopes(["blogs", "created_blogs", "invalid_scope"]), ["blogs", "created_blogs"]);
+  assert.deepEqual(normalizeScopes(["unknown_only"]), allKnowledgeDomains);
+});
+
+test("Super Intelligence validates allowed tool payloads strictly", () => {
+  const blogArgs = validateActionArgs("create_blog_draft", {
+    title: "Cleanroom AD Validation",
+    markdown_content: "## Key Gates",
+  });
+  assert.equal(blogArgs.title, "Cleanroom AD Validation");
+
+  assert.throws(() => validateActionArgs("create_blog_draft", { title: "" }));
+  assert.throws(() => validateActionArgs("add_people_tracker_target", { profileUrl: "short" }));
+  assert.throws(() =>
+    validateActionArgs("save_founder_memory", {
+      path: "references/unauthorized.md",
+      addition: "Something",
+    }),
+  );
+
+  const memArgs = validateActionArgs("save_founder_memory", {
+    path: "references/story-bank.md",
+    addition: "Tested isolated AD forest recovery in 14 minutes.",
+  });
+  assert.equal(memArgs.path, "references/story-bank.md");
+});
+
+test("Super Intelligence API sessions lifecycle and validation", async () => {
+  const createReq = mockRequest("POST", "/api/super-intelligence/sessions", {
+    title: "Q4 Intel Briefing",
+    scopes: ["blogs", "linkedin"],
+  });
+  const createRes = mockResponse();
+  await handleSuperIntelligence({
+    request: createReq,
+    response: createRes,
+    url: new URL("http://127.0.0.1:4100/api/super-intelligence/sessions"),
+    ownerOid: "owner-1",
+    pool: undefined,
+    boss: undefined,
+  });
+  assert.equal(createRes.statusCode, 201);
+  const createdSession = JSON.parse(createRes.body).session;
+  assert.equal(createdSession.title, "Q4 Intel Briefing");
+
+  // List sessions isolated by ownerOid
+  const listOtherRes = mockResponse();
+  await handleSuperIntelligence({
+    request: mockRequest("GET", "/api/super-intelligence/sessions"),
+    response: listOtherRes,
+    url: new URL("http://127.0.0.1:4100/api/super-intelligence/sessions"),
+    ownerOid: "other-user",
+    pool: undefined,
+    boss: undefined,
+  });
+  assert.equal(JSON.parse(listOtherRes.body).sessions.length, 0);
+
+  // Empty message must fail with 400
+  await assert.rejects(
+    () =>
+      handleSuperIntelligence({
+        request: mockRequest("POST", `/api/super-intelligence/sessions/${createdSession.id}/messages`, { text: "   " }),
+        response: mockResponse(),
+        url: new URL(`http://127.0.0.1:4100/api/super-intelligence/sessions/${createdSession.id}/messages`),
+        ownerOid: "owner-1",
+        pool: undefined,
+        boss: undefined,
+      }),
+    (err: any) => err?.status === 400,
+  );
+
+  // Search endpoint without pool returns clean empty hits array
+  const searchRes = mockResponse();
+  await handleSuperIntelligence({
+    request: mockRequest("GET", "/api/super-intelligence/search?q=cleanroom"),
+    response: searchRes,
+    url: new URL("http://127.0.0.1:4100/api/super-intelligence/search?q=cleanroom"),
+    ownerOid: "owner-1",
+    pool: undefined,
+    boss: undefined,
+  });
+  assert.equal(searchRes.statusCode, 200);
+  assert.deepEqual(JSON.parse(searchRes.body).hits, []);
+
+  // Delete session cleanly
+  const delRes = mockResponse();
+  await handleSuperIntelligence({
+    request: mockRequest("DELETE", `/api/super-intelligence/sessions/${createdSession.id}`),
+    response: delRes,
+    url: new URL(`http://127.0.0.1:4100/api/super-intelligence/sessions/${createdSession.id}`),
+    ownerOid: "owner-1",
+    pool: undefined,
+    boss: undefined,
+  });
+  assert.equal(delRes.statusCode, 200);
+});
+
+test("Super Intelligence strips reasoning blocks and maps flat proposals cleanly", () => {
+  assert.equal(
+    stripReasoningBlocks("<think>internal chain of thought</think>\n\nVerified answer."),
+    "Verified answer.",
+  );
+
+  const rawDraft = buildRawArgsFromProposal({
+    tool: "create_blog_draft",
+    title: "Draft Cleanroom Post",
+    reason: "User requested draft creation.",
+    draftTitle: "Cleanroom Verification Gates",
+    markdownBody: "## Overview\n\nStage backups in an isolated cleanroom.",
+    subjectLine: null,
+    previewText: null,
+    issueNumber: null,
+    referenceIds: ["art-1"],
+    promptText: null,
+    variationsCount: null,
+    webResearch: null,
+    fullWindow: null,
+    profileUrl: null,
+    memoryPath: null,
+    memoryAddition: null,
+    docCategory: null,
+    docTrustTier: null,
+    docInjectMode: null,
+    ruleType: null,
+    rulePhrase: null,
+    ruleReplacement: null,
+  });
+  const validatedDraft = validateActionArgs("create_blog_draft", rawDraft);
+  assert.equal(validatedDraft.title, "Cleanroom Verification Gates");
+  assert.deepEqual(validatedDraft.reference_article_ids, ["art-1"]);
+
+  const rawMem = buildRawArgsFromProposal({
+    tool: "save_founder_memory",
+    title: "Save Story",
+    reason: "Record AD recovery metric",
+    draftTitle: null,
+    markdownBody: null,
+    subjectLine: null,
+    previewText: null,
+    issueNumber: null,
+    referenceIds: null,
+    promptText: null,
+    variationsCount: null,
+    webResearch: null,
+    fullWindow: null,
+    profileUrl: null,
+    memoryPath: "references/story-bank.md",
+    memoryAddition: "Verified isolated forest restore drill completed in 14m.",
+    docCategory: null,
+    docTrustTier: null,
+    docInjectMode: null,
+    ruleType: null,
+    rulePhrase: null,
+    ruleReplacement: null,
+  });
+  const validatedMem = validateActionArgs("save_founder_memory", rawMem);
+  assert.equal(validatedMem.path, "references/story-bank.md");
+
+  const rawDoc = buildRawArgsFromProposal({
+    tool: "upsert_knowledge_doc",
+    title: "Save Customer Case Study",
+    reason: "Store enterprise cleanroom study",
+    draftTitle: "FinServ Cleanroom Case Study",
+    markdownBody: "## Outcome\nZero re-infection during domain controller recovery.",
+    subjectLine: null,
+    previewText: null,
+    issueNumber: null,
+    referenceIds: null,
+    promptText: null,
+    variationsCount: null,
+    webResearch: null,
+    fullWindow: null,
+    profileUrl: null,
+    memoryPath: null,
+    memoryAddition: null,
+    docCategory: "case_study",
+    docTrustTier: "verified_internal",
+    docInjectMode: "rag_search",
+    ruleType: null,
+    rulePhrase: null,
+    ruleReplacement: null,
+  });
+  const validatedDoc = validateActionArgs("upsert_knowledge_doc", rawDoc);
+  assert.equal(validatedDoc.category, "case_study");
+
+  const rawRule = buildRawArgsFromProposal({
+    tool: "add_writing_rule",
+    title: "Ban Corporate Cliché",
+    reason: "Avoid generic word",
+    draftTitle: null,
+    markdownBody: null,
+    subjectLine: null,
+    previewText: null,
+    issueNumber: null,
+    referenceIds: null,
+    promptText: null,
+    variationsCount: null,
+    webResearch: null,
+    fullWindow: null,
+    profileUrl: null,
+    memoryPath: null,
+    memoryAddition: null,
+    docCategory: null,
+    docTrustTier: null,
+    docInjectMode: null,
+    ruleType: "preferred_term",
+    rulePhrase: "leverage",
+    ruleReplacement: "use",
+  });
+  const validatedRule = validateActionArgs("add_writing_rule", rawRule);
+  assert.equal(validatedRule.useInstead, "use");
+});
+
+test("Super Intelligence executes draft and newsletter creation preserving titles and deep links", async () => {
+  const execBlog = await executeSuperAction({
+    pool: undefined,
+    boss: undefined,
+    ownerOid: "owner-1",
+    tool: "create_blog_draft",
+    args: {
+      title: "Cleanroom Staging Gate",
+      markdown_content: "## Architecture\n\nVerify AD snapshots.",
+      reference_article_ids: ["art-1"],
+    },
+  });
+  assert.ok(execBlog.targetRoute.startsWith("/blog-intelligence/create-blog?draft="));
+  assert.ok(execBlog.summary.includes("Cleanroom Staging Gate"));
+
+  const execNl = await executeSuperAction({
+    pool: undefined,
+    boss: undefined,
+    ownerOid: "owner-1",
+    tool: "create_newsletter_edition",
+    args: {
+      issue_number: 99,
+      subject_line: "WTR #99: Verified Restores",
+      preview_text: "Executive brief",
+      draft_ids: [],
+      reference_article_ids: [],
+      full_markdown: "# WTR #99\n\nSummary body.",
+    },
+  });
+  assert.ok(execNl.targetRoute.startsWith("/blog-intelligence/create-newsletter?edition="));
+});
+
+test("Document parser extracts text/HTML cleanly, chunks large text without truncation, and compacts prompts", () => {
+  const mdDoc = extractDocumentText({
+    name: "meshdefend-overview.md",
+    contentBase64: Buffer.from("# MeshDefend Platform\n\nCleanroom recovery validation for Active Directory.", "utf8").toString("base64"),
+  });
+  assert.equal(mdDoc.format, "md");
+  assert.ok(mdDoc.text.includes("Cleanroom recovery validation"));
+
+  const htmlDoc = extractDocumentText({
+    name: "brief.html",
+    contentBase64: Buffer.from("<html><body><h1>Title</h1><script>evil()</script><p>Verified &amp; safe.</p></body></html>", "utf8").toString("base64"),
+  });
+  assert.ok(htmlDoc.text.includes("Verified & safe."));
+  assert.ok(!htmlDoc.text.includes("evil()"));
+
+  assert.throws(() =>
+    extractDocumentText({
+      name: "binary.png",
+      contentBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]).toString("base64"),
+    }),
+  );
+
+  const big = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}: ` + "A".repeat(400)).join("\n\n");
+  const chunks = chunkDocumentText(big, 1200);
+  assert.ok(chunks.length >= 4);
+  assert.ok(chunks.every((c) => c.length <= 1200));
+
+  const compact = compactLongTextForPrompt(big, 1500);
+  assert.ok(compact.length <= 1600);
+  assert.ok(compact.includes("Paragraph 1:"));
+  assert.ok(compact.includes("Paragraph 12:"));
+});
+
+test("Super Knowledge federated query balances unsaved competitor blogs and LinkedIn signals without starvation", async () => {
+  const { queryUnifiedKnowledge } = await import("./super-knowledge.js");
+  let capturedSql = "";
+  let capturedParams: unknown[] = [];
+  const fakePool = {
+    query: async (sql: string, params: unknown[]) => {
+      capturedSql = sql;
+      capturedParams = params;
+      return {
+        rows: [
+          {
+            entity_type: "blogs",
+            entity_id: "art-1",
+            trust_tier: "external_blog",
+            title: "AI Recovery Is the New Cyber Resilience Gap",
+            source_label: "commvault.com",
+            url: "https://commvault.com/blogs/ai-recovery",
+            snippet: "Competitor perspective on AI recovery readiness.",
+            published_at: "2026-11-24T14:00:52Z",
+            score: 0.06,
+          },
+          {
+            entity_type: "linkedin",
+            entity_id: "corpus-1",
+            trust_tier: "external_social",
+            title: "Resilience has become our core focus",
+            source_label: "Tejas Pandit (Founder Signal · Business Resilience)",
+            url: "https://linkedin.com/posts/1",
+            snippet: "Business resilience across vendors and clouds.",
+            published_at: "2026-10-02T17:28:25Z",
+            score: 0.085,
+          },
+        ],
+      };
+    },
+  };
+
+  const hits = await queryUnifiedKnowledge(
+    fakePool as never,
+    "owner-1",
+    "Summarize the biggest themes across recent monitored competitor blogs vs our LinkedIn signals.",
+    { limit: 16, maxSnippetChars: 320 },
+  );
+
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0]?.entityType, "blogs");
+  assert.equal(hits[1]?.entityType, "linkedin");
+  assert.equal(capturedParams[3], 320);
+  assert.equal(capturedParams[4], 16);
+  assert.ok(capturedSql.includes("FROM blog_articles ba"), "queries all recent blog_articles");
+  assert.ok(!capturedSql.includes("WHERE ba.is_saved = TRUE"), "does not restrict blogs to saved bookmarks");
+  assert.ok(capturedSql.includes("FROM linkedin_posts_corpus lpc"), "includes relevant LinkedIn corpus posts");
+  assert.ok(capturedSql.includes("priority_tier") && capturedSql.includes("domain_rank"), "uses balanced per-domain quota ranking");
+});
+
+test("Super Intelligence JSON mode parser handles long answers and omits unused nullable fields cleanly", async () => {
+  const { parseSuperIntelJsonResponse } = await import("./super-intelligence.js");
+  const longAnswer = "Theme 1: Resilience.\n\n" + "Complete detailed comparative analysis across Commvault, Rubrik, Veeam and LinkedIn signals. ".repeat(35);
+  const parsed = parseSuperIntelJsonResponse(
+    `<think>plan</think>\n\`\`\`json\n${JSON.stringify({
+      answer: longAnswer,
+      usedCitationIds: ["art-1", "corpus-2"],
+      proposedActions: [
+        {
+          tool: "sync_blog_sources",
+          title: "Sync competitor blogs",
+          reason: "User asked to refresh",
+          fullWindow: true,
+        },
+      ],
+    })}\n\`\`\``,
+  );
+
+  assert.ok(parsed.answer.length > 2500, "does not truncate answers beyond 1460 characters");
+  assert.deepEqual(parsed.usedCitationIds, ["art-1", "corpus-2"]);
+  assert.equal(parsed.proposedActions[0]?.tool, "sync_blog_sources");
+  assert.equal(parsed.proposedActions[0]?.draftTitle, null);
+});

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { auth, isDevLoginConfigured } from "@/auth";
 import { query } from "@/lib/db";
 import type { AppRole, CurrentUser } from "@/lib/types";
 
@@ -16,6 +16,14 @@ export async function requireUser(): Promise<CurrentUser> {
 
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
+  if (isDevLoginConfigured && session.user.id === "meshdefend-local-dev") {
+    return {
+      oid: session.user.id,
+      name: session.user.name ?? "MeshDefend local member",
+      email: session.user.email ?? "",
+      roles: ["member"],
+    };
+  }
 
   try {
     const result = await query<{ display_name: string; email: string; role: AppRole }>(

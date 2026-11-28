@@ -9,5 +9,6 @@ export function getIntegrationStatus(): IntegrationStatus {
     crawler: Boolean(process.env.CRAWL4AI_WORKER_URL),
     youtube: Boolean(process.env.YOUTUBE_API_KEY),
     x: Boolean(process.env.X_BEARER_TOKEN),
+    apify: Boolean(process.env.APIFY_API_TOKEN),
   };
 }

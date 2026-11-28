@@ -12,10 +12,10 @@ The MeshDefend internal dashboard is a professional tool for GTM teams, executiv
 
 ## 2. Color Palette (Tailwind CSS)
 
-The color palette is built on "Slate" (a professional, slightly cool gray) and a standard "Enterprise Blue" for primary actions.
+The color palette is built on warm Slate neutrals and MeshDefend Orange for primary actions. Blue, green, amber, violet, and red remain available for clear, meaningful data and status accents.
 
 ### Backgrounds & Surfaces
-*   **App Background:** `bg-slate-50` (`#F8FAFC`) - Gives a subtle contrast against white cards.
+*   **App Background:** Warm `bg-slate-50` - Gives a subtle contrast against white cards.
 *   **Card/Container Background:** `bg-white` (`#FFFFFF`) - Pure white for all data tables, forms, and approval cards.
 *   **Borders & Dividers:** `border-slate-200` (`#E2E8F0`) - Crisp, thin borders. No glowing effects.
 
@@ -25,7 +25,8 @@ The color palette is built on "Slate" (a professional, slightly cool gray) and a
 *   **Muted Text (Placeholders):** `text-slate-400` (`#94A3B8`).
 
 ### Brand & Action Colors
-*   **Primary Action (Approve / Submit):** `bg-blue-600` (`#2563EB`). Hover: `bg-blue-700`.
+*   **Primary Action (Create / Search / Submit):** `bg-orange-600` (`#EA580C`). Hover: `bg-orange-700`.
+*   **Information / LinkedIn:** `text-blue-700` / `bg-blue-50`.
 *   **Destructive/Reject:** `text-red-600` (`#DC2626`) / `bg-red-50` (for subtle backgrounds).
 *   **Warning/Draft:** `text-amber-600` (`#D97706`) / `bg-amber-50`.
 *   **Success/Published:** `text-emerald-600` (`#059669`) / `bg-emerald-50`.
@@ -50,7 +51,7 @@ Use a clean, standard sans-serif font. No quirky or overly stylized fonts.
 *   **Shadows:** Use standard drop shadows `shadow-sm` for cards. **Never use colored or large spread shadows.**
 
 ### Buttons
-*   **Primary:** Solid blue background, white text, medium weight, slightly rounded corners. (e.g., `Approve exact version`).
+*   **Primary:** Solid orange background, white text, medium weight, slightly rounded corners. Keep green for success states and red for destructive actions.
 *   **Secondary/Outline:** White background, slate border, slate text. (e.g., `Request evidence`).
 *   **Ghost:** No background or border until hover. Use for table actions (e.g., Edit icon).
 
@@ -73,22 +74,23 @@ Use a clean, standard sans-serif font. No quirky or overly stylized fonts.
 ## 5. Standard Layout Structure
 
 ### 1. Sidebar (Left Navigation)
-*   **Width:** Fixed ~240px.
-*   **Color:** `bg-slate-50` or `bg-white` with a right border (`border-r border-slate-200`).
+*   **Width:** Fixed 240px.
+*   **Color:** Dark slate (`#0F172A`) with high-contrast navigation text.
 *   **Content:**
     *   MeshDefend Logo (Top left).
-    *   Navigation Links (Overview, Market Intelligence, Editorial Queue, Approvals).
+*   Active navigation: Orange text and a light orange background on the current section.
     *   Deferred Modules (Outbound Engines 05-10) should be visible but faded (`opacity-50`) with a small "Coming Soon" or lock icon.
-    *   User Profile / Entra ID Sign-out (Bottom).
+    *   Entra ID sign-out and user access (Bottom, if present in the shell).
 
 ### 2. Top Header (Control Bar)
-*   **Height:** Fixed ~64px.
-*   **Color:** `bg-white border-b border-slate-200`.
-*   **Content:** Breadcrumbs (e.g., *Inbound Engines > Editorial Queue*), Global Search (Cmd+K), and system health indicator (e.g., "All systems operational").
+*   **Height:** Fixed 56px.
+*   **Color:** White (`#FFFFFF`) with a subtle bottom border.
+*   **Content:** Show the signed-in Entra ID user and active environment badge on the right (for example, `Production`). Never label the environment as Production unless deployment configuration confirms it.
 
 ### 3. Main Content Area
-*   **Background:** `bg-slate-50`.
-*   **Width:** Max-width container (`max-w-7xl`) for readability, or full-width for large data tables.
+*   **Background:** Light gray (`#F8FAFC`).
+*   **Surfaces:** White (`#FFFFFF`) cards and data tables.
+*   **Width:** Use full width for high-density tables and a readable bounded width for forms or editors.
 *   **Page Header:** Title (`text-2xl font-semibold`), Subtitle, and Primary Page Action (Top right).
 
 ---

@@ -1,0 +1,1033 @@
+import { randomUUID } from "node:crypto";
+import { type IncomingMessage, type ServerResponse } from "node:http";
+import { type Pool } from "pg";
+import { ApiError, readJson, sendJson } from "../http/json.js";
+import { validatePublicHttpsUrl } from "../services/blog-crawler.js";
+import { collectFromSource, type SourceCollectRecord } from "../services/incident-collectors.js";
+import {
+  escapeCsvCell,
+  formatIncidentsCsv,
+  generateDeepIncidentDossier,
+  generatePendingDeepBriefs,
+  type CyberIncidentCsvRow,
+} from "../services/incident-dossier.js";
+import {
+  getBackfill180dStatus,
+  runIncidentCollect,
+  runIncidentDigest,
+  seedIncidentSources,
+  startBackfill180dBackground,
+} from "../services/incident-pipeline.js";
+
+const VALID_TRIAGE_STATUSES = new Set([
+  "new",
+  "reviewing",
+  "relevant",
+  "monitoring",
+  "used_in_content",
+  "drafted",
+  "dismissed",
+  "archived",
+]);
+
+const VALID_NEXT_ACTIONS = new Set([
+  "DEFER UNTIL RECOVERY",
+  "INVESTIGATE",
+  "MONITOR",
+  "OUTREACH READY",
+  "DISMISS",
+]);
+
+const VALID_SENSITIVITIES = new Set(["HIGH", "MODERATE", "LOW"]);
+
+const VALID_SOURCE_TYPES = new Set(["rss", "json_api", "rss_query", "html_list"]);
+
+export type CyberIncidentRouteDeps = {
+  seedSources?: typeof seedIncidentSources;
+  runCollect?: typeof runIncidentCollect;
+  runDigest?: typeof runIncidentDigest;
+  testCollectSource?: typeof collectFromSource;
+  validateUrl?: typeof validatePublicHttpsUrl;
+  generateDeepBrief?: typeof generateDeepIncidentDossier;
+  generatePendingBriefs?: typeof generatePendingDeepBriefs;
+  getBackfillStatus?: typeof getBackfill180dStatus;
+  startBackfill180d?: typeof startBackfill180dBackground;
+};
+
+const syncState: {
+  running: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+  lastSummary: { incidentsNew: number; incidentsMerged: number; itemsFetched: number } | null;
+} = {
+  running: false,
+  startedAt: null,
+  finishedAt: null,
+  lastError: null,
+  lastSummary: null,
+};
+
+function requirePool(pool: Pool | null): Pool {
+  if (!pool) {
+    throw new ApiError(503, "PostgreSQL is not configured. Cyber Incidents requires Postgres storage.");
+  }
+  return pool;
+}
+
+export async function handleCyberIncidents(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  ownerOid: string,
+  pool: Pool | null,
+  deps: CyberIncidentRouteDeps = {},
+): Promise<void> {
+  const method = (request.method ?? "GET").toUpperCase();
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+
+  const seedSources = deps.seedSources ?? seedIncidentSources;
+  const runCollect = deps.runCollect ?? runIncidentCollect;
+  const runDigest = deps.runDigest ?? runIncidentDigest;
+  const testCollectSource = deps.testCollectSource ?? collectFromSource;
+  const validateUrl = deps.validateUrl ?? validatePublicHttpsUrl;
+  const generateDeepBrief = deps.generateDeepBrief ?? generateDeepIncidentDossier;
+  const generatePendingBriefs = deps.generatePendingBriefs ?? generatePendingDeepBriefs;
+  const getBackfillStatus = deps.getBackfillStatus ?? getBackfill180dStatus;
+  const startBackfill180d = deps.startBackfill180d ?? startBackfill180dBackground;
+
+  const INCIDENT_SELECT_FIELDS = `
+    ci.id, ci.group_key, ci.victim, ci.victim_normalized, ci.title, ci.kind,
+    ci.attack_type, ci.country, ci.sector, ci.severity,
+    to_char(ci.incident_date, 'YYYY-MM-DD') AS incident_date,
+    to_char(ci.reported_date, 'YYYY-MM-DD') AS reported_date,
+    ci.first_seen_at, ci.last_seen_at, ci.summary, ci.confidence,
+    ci.source_count, ci.triage_status, ci.notes,
+    ci.event_type, ci.first_public_disclosure, ci.material_update_date,
+    ci.verified_attack_facts, ci.updates_detail, ci.disruption_downtime,
+    ci.recovery_status, ci.not_confirmed, ci.official_source_url,
+    ci.additional_source_urls, ci.resoc_operational_fit,
+    ci.buyer_role_suggested, ci.people_to_contact,
+    ci.outreach_sensitivity, ci.outreach_sensitivity_reason,
+    ci.next_action, ci.is_material, ci.deep_brief_status, ci.deep_brief_updated_at
+  `;
+
+  const parseIsoDateParam = (key: string): string | null => {
+    const raw = url.searchParams.get(key)?.trim();
+    if (!raw) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      throw new ApiError(400, `Invalid "${key}" date. Expected YYYY-MM-DD.`);
+    }
+    const parsed = new Date(`${raw}T00:00:00.000Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) {
+      throw new ApiError(400, `Invalid calendar date for "${key}".`);
+    }
+    return raw;
+  };
+
+  const resolveOrderByClause = () => {
+    const sort = (url.searchParams.get("sort") || "newest").trim().toLowerCase();
+    if (sort === "oldest") {
+      return `
+        ci.reported_date ASC,
+        ci.first_seen_at ASC,
+        CASE ci.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC,
+        ci.source_count DESC`;
+    }
+    if (sort === "severity") {
+      return `
+        CASE ci.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC,
+        ci.reported_date DESC,
+        ci.source_count DESC,
+        ci.last_seen_at DESC`;
+    }
+    return `
+      ci.reported_date DESC,
+      CASE ci.deep_brief_status WHEN 'ready' THEN 1 ELSE 0 END DESC,
+      CASE ci.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC,
+      ci.source_count DESC,
+      ci.last_seen_at DESC`;
+  };
+
+  const buildFilterQuery = (opts?: { maxLimit?: number; defaultLimit?: number }) => {
+    const rawFrom = parseIsoDateParam("from");
+    const rawTo = parseIsoDateParam("to");
+    let dateFrom = rawFrom;
+    let dateTo = rawTo;
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      [dateFrom, dateTo] = [dateTo, dateFrom];
+    }
+    const hasCustomRange = Boolean(dateFrom || dateTo);
+
+    const daysRawStr = (url.searchParams.get("days") || "7").trim().toLowerCase();
+    const isAllDays = hasCustomRange || daysRawStr === "all" || daysRawStr === "0";
+    const daysRaw = Number.parseInt(daysRawStr, 10);
+    const days = isAllDays ? 0 : Number.isFinite(daysRaw) ? Math.min(Math.max(daysRaw, 1), 3650) : 7;
+    const kind = url.searchParams.get("kind")?.trim() || "all";
+    const type = url.searchParams.get("type")?.trim() || "all";
+    const country = url.searchParams.get("country")?.trim().toUpperCase() || "ALL";
+    const sector = url.searchParams.get("sector")?.trim() || "all";
+    const severity = url.searchParams.get("severity")?.trim() || "all";
+    const triage = url.searchParams.get("triage")?.trim() || "all";
+    const event = url.searchParams.get("event")?.trim().toUpperCase() || "ALL";
+    const nextAction = url.searchParams.get("next_action")?.trim().toUpperCase() || "ALL";
+    const sensitivity = url.searchParams.get("sensitivity")?.trim().toUpperCase() || "ALL";
+    const materialParam = url.searchParams.get("material")?.trim().toLowerCase() || "all";
+    const savedOnly = url.searchParams.get("saved")?.trim().toLowerCase() === "true";
+    const q = url.searchParams.get("q")?.trim() || "";
+    const maxLimit = opts?.maxLimit ?? 500;
+    const defaultLimit = opts?.defaultLimit ?? 120;
+    const limitRaw = Number.parseInt(url.searchParams.get("limit") || String(defaultLimit), 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), maxLimit) : defaultLimit;
+    const offsetRaw = Number.parseInt(url.searchParams.get("offset") || "0", 10);
+    const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.min(offsetRaw, 50_000) : 0;
+
+    const params: any[] = [];
+    const conditions: string[] = [];
+
+    if (dateFrom) {
+      params.push(dateFrom);
+      conditions.push(
+        `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date) >= $${params.length}::date`,
+      );
+    }
+    if (dateTo) {
+      params.push(dateTo);
+      conditions.push(
+        `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date) <= $${params.length}::date`,
+      );
+    }
+    if (!hasCustomRange && !isAllDays && days > 0) {
+      params.push(days);
+      conditions.push(
+        `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $${params.length}))`,
+      );
+    }
+
+    if (savedOnly) {
+      params.push(ownerOid);
+      conditions.push(
+        `EXISTS (SELECT 1 FROM saved_cyber_incidents sc WHERE sc.incident_id = ci.id AND sc.owner_oid = $${params.length})`,
+      );
+    }
+
+    if (kind !== "all" && !savedOnly) {
+      const kinds = kind.split(",").map((k) => k.trim()).filter(Boolean);
+      if (kinds.length === 1) {
+        params.push(kinds[0]);
+        conditions.push(`ci.kind = $${params.length}`);
+      } else if (kinds.length > 1) {
+        params.push(kinds);
+        conditions.push(`ci.kind = ANY($${params.length}::text[])`);
+      }
+    }
+    if (materialParam === "true" && !savedOnly) {
+      conditions.push(`ci.is_material = true`);
+    }
+    if (type !== "all") {
+      params.push(type);
+      conditions.push(`ci.attack_type = $${params.length}`);
+    }
+    if (country !== "ALL") {
+      params.push(country);
+      conditions.push(`UPPER(ci.country) = $${params.length}`);
+    }
+    if (sector !== "all") {
+      params.push(sector.toLowerCase());
+      conditions.push(`LOWER(ci.sector) = $${params.length}`);
+    }
+    if (severity !== "all") {
+      params.push(severity);
+      conditions.push(`ci.severity = $${params.length}`);
+    }
+    if (event === "NEW" || event === "UPDATE") {
+      params.push(event);
+      conditions.push(`ci.event_type = $${params.length}`);
+    }
+    if (nextAction !== "ALL") {
+      params.push(nextAction);
+      conditions.push(`ci.next_action = $${params.length}`);
+    }
+    if (sensitivity !== "ALL") {
+      params.push(sensitivity);
+      conditions.push(`ci.outreach_sensitivity = $${params.length}`);
+    }
+    if (triage !== "all") {
+      params.push(triage);
+      conditions.push(`ci.triage_status = $${params.length}`);
+    } else if (!savedOnly) {
+      conditions.push(`ci.triage_status <> 'dismissed' AND ci.next_action <> 'DISMISS'`);
+    }
+    if (q) {
+      params.push(q);
+      const pIdx = params.length;
+      conditions.push(
+        `(ci.title ILIKE '%' || $${pIdx} || '%' OR ci.victim ILIKE '%' || $${pIdx} || '%' OR ci.summary ILIKE '%' || $${pIdx} || '%' OR ci.verified_attack_facts ILIKE '%' || $${pIdx} || '%' OR ci.sector ILIKE '%' || $${pIdx} || '%')`,
+      );
+    }
+
+    if (conditions.length === 0) {
+      conditions.push("TRUE");
+    }
+
+    return { days, dateFrom, dateTo, hasCustomRange, conditions, params, limit, offset };
+  };
+
+  // 1a. GET /api/cyber-incidents/export.csv — Download exact 18-column MeshDefend Excel CSV sheet (or sources registry CSV when view=sources)
+  if (method === "GET" && path === "/api/cyber-incidents/export.csv") {
+    const db = requirePool(pool);
+    await seedSources(db);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    if (url.searchParams.get("view") === "sources") {
+      const srcRowsRes = await db.query<{
+        name: string;
+        source_type: string;
+        country_focus: string;
+        layer: number;
+        tier: number;
+        is_active: boolean;
+        url: string;
+        fail_count: number;
+        consecutive_zero_runs: number;
+        last_ok_at: Date | string | null;
+        last_error: string | null;
+      }>(
+        `SELECT name, source_type, country_focus, layer, tier, is_active, url,
+                fail_count, consecutive_zero_runs,
+                to_char(last_ok_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"') AS last_ok_at,
+                last_error
+           FROM incident_sources_registry
+          ORDER BY is_active DESC, tier ASC, layer ASC, name ASC`,
+      );
+      const lines = [
+        ["Source Name", "Type", "Region", "Layer", "Tier", "Status", "Feed URL", "Fail Count", "Zero Runs", "Last OK At", "Last Error"]
+          .map(escapeCsvCell)
+          .join(","),
+        ...srcRowsRes.rows.map((s) =>
+          [
+            s.name,
+            s.source_type,
+            s.country_focus,
+            s.layer,
+            s.tier,
+            s.is_active ? "Active" : "Paused",
+            s.url,
+            s.fail_count,
+            s.consecutive_zero_runs,
+            s.last_ok_at,
+            s.last_error,
+          ]
+            .map(escapeCsvCell)
+            .join(","),
+        ),
+      ];
+      response.writeHead(200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="meshdefend-incident-sources-${dateStamp}.csv"`,
+        "Cache-Control": "no-store",
+      });
+      response.end(`\uFEFF${lines.join("\r\n")}\r\n`);
+      return;
+    }
+
+    const { conditions, params, limit } = buildFilterQuery({ maxLimit: 10000, defaultLimit: 10000 });
+    params.push(limit);
+
+    const incidentsRes = await db.query<CyberIncidentCsvRow>(
+      `SELECT ${INCIDENT_SELECT_FIELDS}
+         FROM cyber_incidents ci
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY ${resolveOrderByClause()}
+        LIMIT $${params.length}`,
+      params,
+    );
+
+    const incidentIds = incidentsRes.rows.map((r) => r.id).filter((id): id is string => Boolean(id));
+    const extraUrlsByIncident = new Map<string, string[]>();
+    if (incidentIds.length > 0) {
+      const srcRes = await db.query<{ incident_id: string; canonical_url: string }>(
+        `SELECT incident_id, canonical_url
+           FROM cyber_incident_sources
+          WHERE incident_id = ANY($1::text[])
+          ORDER BY published_at_utc DESC`,
+        [incidentIds],
+      );
+      for (const s of srcRes.rows) {
+        const list = extraUrlsByIncident.get(s.incident_id) ?? [];
+        if (s.canonical_url && !list.includes(s.canonical_url)) {
+          list.push(s.canonical_url);
+        }
+        extraUrlsByIncident.set(s.incident_id, list);
+      }
+    }
+
+    const enrichedRows: CyberIncidentCsvRow[] = incidentsRes.rows.map((r) => {
+      if (!r.id) return r;
+      const official = (r.official_source_url || "").trim();
+      const existingAdd = (r.additional_source_urls || "")
+        .split(/\s*\|\s*|[\s,]+/)
+        .map((u) => u.trim())
+        .filter((u) => /^https?:\/\//i.test(u));
+      const merged = [...existingAdd];
+      for (const u of extraUrlsByIncident.get(r.id) ?? []) {
+        if (u && u !== official && !merged.includes(u)) {
+          merged.push(u);
+        }
+      }
+      return {
+        ...r,
+        additional_source_urls: merged.slice(0, 6).join(" | "),
+      };
+    });
+
+    const csv = formatIncidentsCsv(enrichedRows);
+    const isSavedExport = url.searchParams.get("saved")?.trim().toLowerCase() === "true";
+    const filename = isSavedExport
+      ? `meshdefend-saved-cyber-incidents-${dateStamp}.csv`
+      : `meshdefend-cyber-incidents-${dateStamp}.csv`;
+    response.writeHead(200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "no-store",
+    });
+    response.end(csv);
+    return;
+  }
+
+  // 1. GET /api/cyber-incidents — List filtered, clustered incidents + attached sources + KPIs
+  if (method === "GET" && path === "/api/cyber-incidents") {
+    const db = requirePool(pool);
+    await seedSources(db);
+
+    const { days, dateFrom, dateTo, hasCustomRange, conditions, params, limit, offset } = buildFilterQuery({
+      maxLimit: 500,
+      defaultLimit: 120,
+    });
+    params.push(limit, offset);
+    const limitIdx = params.length - 1;
+    const offsetIdx = params.length;
+
+    const incidentsRes = await db.query(
+      `SELECT ${INCIDENT_SELECT_FIELDS}, count(*) OVER()::int AS _total_count
+       FROM cyber_incidents ci
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY ${resolveOrderByClause()}
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      params,
+    );
+
+    const incidents = incidentsRes.rows;
+    const totalCount = Number(incidents[0]?._total_count ?? incidents.length);
+    const sourcesByIncident = new Map<string, any[]>();
+    if (incidents.length > 0) {
+      const ids = incidents.map((r) => r.id);
+      const srcRes = await db.query(
+        `SELECT id, incident_id, source_name, title, canonical_url, published_at_utc, attribution_label
+           FROM cyber_incident_sources
+          WHERE incident_id = ANY($1::text[])
+          ORDER BY published_at_utc DESC`,
+        [ids],
+      );
+      for (const s of srcRes.rows) {
+        const list = sourcesByIncident.get(s.incident_id) ?? [];
+        list.push(s);
+        sourcesByIncident.set(s.incident_id, list);
+      }
+    }
+
+    const kpiQuerySql = hasCustomRange
+      ? `SELECT
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '1 day')
+           )::int AS total_24h,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= $1::date)
+               AND ($2::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) <= $2::date)
+           )::int AS total_window,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= $1::date)
+               AND ($2::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) <= $2::date)
+               AND severity IN ('critical', 'high')
+           )::int AS critical_high,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= $1::date)
+               AND ($2::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) <= $2::date)
+               AND UPPER(country) = 'IN'
+           )::int AS india_count,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= $1::date)
+               AND ($2::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) <= $2::date)
+               AND UPPER(country) = 'US'
+           )::int AS usa_count,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= $1::date)
+               AND ($2::date IS NULL OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) <= $2::date)
+               AND deep_brief_status = 'ready'
+           )::int AS deep_briefs_ready
+         FROM cyber_incidents`
+      : `SELECT
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '1 day')
+           )::int AS total_24h,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::int = 0 OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $1)))
+           )::int AS total_window,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::int = 0 OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $1)))
+               AND severity IN ('critical', 'high')
+           )::int AS critical_high,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::int = 0 OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $1)))
+               AND UPPER(country) = 'IN'
+           )::int AS india_count,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::int = 0 OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $1)))
+               AND UPPER(country) = 'US'
+           )::int AS usa_count,
+           count(*) FILTER (
+             WHERE kind = 'incident' AND triage_status <> 'dismissed' AND next_action <> 'DISMISS'
+               AND ($1::int = 0 OR COALESCE(reported_date, (first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $1)))
+               AND deep_brief_status = 'ready'
+           )::int AS deep_briefs_ready
+         FROM cyber_incidents`;
+    const kpiParams: any[] = hasCustomRange ? [dateFrom ?? null, dateTo ?? null] : [days];
+
+    const [kpiRes, srcStatsRes, savedRes] = await Promise.all([
+      db.query<Record<string, any>>(kpiQuerySql, kpiParams),
+      db.query(
+        `SELECT
+           count(*) FILTER (WHERE is_active = true)::int AS sources_active,
+           count(*) FILTER (WHERE is_active = true AND fail_count < 3 AND consecutive_zero_runs < 12)::int AS sources_healthy,
+           count(*) FILTER (WHERE is_active = true AND (fail_count >= 3 OR consecutive_zero_runs >= 12))::int AS active_alerts
+         FROM incident_sources_registry`,
+      ),
+      db.query<{ incident_id: string; saved_at: string }>(
+        `SELECT incident_id, saved_at FROM saved_cyber_incidents WHERE owner_oid = $1`,
+        [ownerOid],
+      ).catch(() => ({ rows: [] as Array<{ incident_id: string; saved_at: string }> })),
+    ]);
+
+    const kpis = kpiRes.rows[0] ?? {};
+    const srcStats = srcStatsRes.rows[0] ?? {};
+    const savedMap = new Map(savedRes.rows.map((s) => [s.incident_id, s.saved_at]));
+
+    return sendJson(response, 200, {
+      incidents: incidents.map(({ _total_count, ...inc }) => ({
+        ...inc,
+        is_saved: savedMap.has(inc.id),
+        saved_at: savedMap.get(inc.id) ?? null,
+        sources: sourcesByIncident.get(inc.id) ?? [],
+      })),
+      totalCount,
+      telemetry: {
+        total24h: Number(kpis.total_24h ?? 0),
+        totalWindow: Number(kpis.total_window ?? 0),
+        criticalHigh: Number(kpis.critical_high ?? 0),
+        indiaCount: Number(kpis.india_count ?? 0),
+        usaCount: Number(kpis.usa_count ?? 0),
+        deepBriefsReady: Number(kpis.deep_briefs_ready ?? 0),
+        savedCount: savedRes.rows.length,
+        sourcesActive: Number(srcStats.sources_active ?? 0),
+        sourcesHealthy: Number(srcStats.sources_healthy ?? 0),
+        activeAlerts: Number(srcStats.active_alerts ?? 0),
+      },
+    });
+  }
+
+  // 1b. GET /api/cyber-incidents/saved — List incidents saved in saved_cyber_incidents table
+  if (method === "GET" && path === "/api/cyber-incidents/saved") {
+    const db = requirePool(pool);
+    const savedRes = await db.query(
+      `SELECT ${INCIDENT_SELECT_FIELDS}, sc.saved_at, sc.notes AS saved_notes
+         FROM saved_cyber_incidents sc
+         JOIN cyber_incidents ci ON ci.id = sc.incident_id
+        WHERE sc.owner_oid = $1
+        ORDER BY sc.saved_at DESC
+        LIMIT 200`,
+      [ownerOid],
+    );
+    const incidents = savedRes.rows;
+    const sourcesByIncident = new Map<string, any[]>();
+    if (incidents.length > 0) {
+      const ids = incidents.map((r) => r.id);
+      const srcRes = await db.query(
+        `SELECT id, incident_id, source_name, title, canonical_url, published_at_utc, attribution_label
+           FROM cyber_incident_sources
+          WHERE incident_id = ANY($1::text[])
+          ORDER BY published_at_utc DESC`,
+        [ids],
+      );
+      for (const s of srcRes.rows) {
+        const list = sourcesByIncident.get(s.incident_id) ?? [];
+        list.push(s);
+        sourcesByIncident.set(s.incident_id, list);
+      }
+    }
+    return sendJson(response, 200, {
+      incidents: incidents.map((inc) => ({
+        ...inc,
+        is_saved: true,
+        sources: sourcesByIncident.get(inc.id) ?? [],
+      })),
+    });
+  }
+
+  // 2. GET /api/cyber-incidents/sources — Registry health table
+  if (method === "GET" && path === "/api/cyber-incidents/sources") {
+    const db = requirePool(pool);
+    await seedSources(db);
+    const res = await db.query(
+      `SELECT id, name, source_type, url, layer, tier, country_focus, lang,
+              is_active, requires_attribution, commercial_restricted, is_custom,
+              last_ok_at, last_item_at, fail_count, consecutive_zero_runs, last_error, updated_at
+         FROM incident_sources_registry
+        ORDER BY tier ASC, layer ASC, name ASC`,
+    );
+    return sendJson(response, 200, { sources: res.rows });
+  }
+
+  // 3. POST /api/cyber-incidents/sources — Add custom source with SSRF validation
+  if (method === "POST" && path === "/api/cyber-incidents/sources") {
+    const db = requirePool(pool);
+    const body = (await readJson(request, 64_000)) as Record<string, any>;
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    const sourceType = typeof body?.source_type === "string" ? body.source_type.trim() : "";
+    const rawUrl = typeof body?.url === "string" ? body.url.trim() : "";
+    const layer = typeof body?.layer === "string" && body.layer.trim() ? body.layer.trim() : "custom";
+    const tierRaw = Number(body?.tier ?? 2);
+    const tier = Number.isFinite(tierRaw) && tierRaw >= 1 && tierRaw <= 3 ? Math.round(tierRaw) : 2;
+    const countryFocus = typeof body?.country_focus === "string" && body.country_focus.trim()
+      ? body.country_focus.trim().toUpperCase().slice(0, 12)
+      : "GLOBAL";
+    const lang = typeof body?.lang === "string" && body.lang.trim() ? body.lang.trim().slice(0, 8) : "en";
+
+    if (!name || name.length > 140) {
+      throw new ApiError(400, "Provide a valid source name (1-140 chars).");
+    }
+    if (!VALID_SOURCE_TYPES.has(sourceType)) {
+      throw new ApiError(400, "source_type must be one of: rss, json_api, rss_query, html_list.");
+    }
+    if (!rawUrl) {
+      throw new ApiError(400, "Source URL is required.");
+    }
+
+    try {
+      validateUrl(rawUrl);
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : "Invalid or blocked URL.");
+    }
+
+    const id = randomUUID();
+    try {
+      const ins = await db.query(
+        `INSERT INTO incident_sources_registry (
+           id, name, source_type, url, layer, tier, country_focus, lang, is_active, is_custom
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, true)
+         RETURNING id, name, source_type, url, layer, tier, country_focus, lang,
+                   is_active, requires_attribution, commercial_restricted, is_custom,
+                   last_ok_at, last_item_at, fail_count, consecutive_zero_runs, last_error, updated_at`,
+        [id, name, sourceType, rawUrl, layer, tier, countryFocus, lang],
+      );
+      return sendJson(response, 201, { source: ins.rows[0] });
+    } catch (err: any) {
+      if (err?.code === "23505") {
+        throw new ApiError(409, `A source named "${name}" already exists.`);
+      }
+      throw err;
+    }
+  }
+
+  // 4. POST /api/cyber-incidents/sources/:id/test — Live dry-run check of a single source
+  const testMatch = path.match(/^\/api\/cyber-incidents\/sources\/([^/]+)\/test$/);
+  if (method === "POST" && testMatch) {
+    const db = requirePool(pool);
+    const sourceId = testMatch[1];
+    const srcRes = await db.query<SourceCollectRecord>(
+      `SELECT id, name, source_type, url, layer, tier, country_focus, lang, etag, last_modified, requires_attribution
+         FROM incident_sources_registry
+        WHERE id = $1`,
+      [sourceId],
+    );
+    if (!srcRes.rowCount) {
+      throw new ApiError(404, "Incident source not found.");
+    }
+    const src = srcRes.rows[0];
+    const startedAt = Date.now();
+    try {
+      validateUrl(src.url);
+      const outcome = await testCollectSource({ ...src, etag: null, last_modified: null });
+      return sendJson(response, 200, {
+        ok: true,
+        sourceName: src.name,
+        latencyMs: Date.now() - startedAt,
+        itemCount: outcome.items.length,
+        sampleTitles: outcome.items.slice(0, 5).map((i) => i.title),
+      });
+    } catch (err) {
+      return sendJson(response, 200, {
+        ok: false,
+        sourceName: src.name,
+        latencyMs: Date.now() - startedAt,
+        itemCount: 0,
+        sampleTitles: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // 5. PATCH /api/cyber-incidents/sources/:id — Toggle active / update tier
+  const sourcePatchMatch = path.match(/^\/api\/cyber-incidents\/sources\/([^/]+)$/);
+  if (method === "PATCH" && sourcePatchMatch) {
+    const db = requirePool(pool);
+    const sourceId = sourcePatchMatch[1];
+    const body = (await readJson(request, 32_000)) as Record<string, any>;
+
+    const updates: string[] = [`updated_at = NOW()`];
+    const params: any[] = [sourceId];
+
+    if (typeof body?.is_active === "boolean") {
+      params.push(body.is_active);
+      updates.push(`is_active = $${params.length}`);
+      if (body.is_active) {
+        updates.push(`fail_count = 0, last_error = NULL`);
+      }
+    }
+    if (body?.tier !== undefined) {
+      const t = Number(body.tier);
+      if (!Number.isFinite(t) || t < 1 || t > 3) {
+        throw new ApiError(400, "tier must be 1, 2, or 3.");
+      }
+      params.push(Math.round(t));
+      updates.push(`tier = $${params.length}`);
+    }
+    if (typeof body?.country_focus === "string" && body.country_focus.trim()) {
+      params.push(body.country_focus.trim().toUpperCase().slice(0, 12));
+      updates.push(`country_focus = $${params.length}`);
+    }
+
+    const res = await db.query(
+      `UPDATE incident_sources_registry
+          SET ${updates.join(", ")}
+        WHERE id = $1
+        RETURNING id, name, source_type, url, layer, tier, country_focus, lang,
+                  is_active, requires_attribution, commercial_restricted, is_custom,
+                  last_ok_at, last_item_at, fail_count, consecutive_zero_runs, last_error, updated_at`,
+      params,
+    );
+    if (!res.rowCount) {
+      throw new ApiError(404, "Incident source not found.");
+    }
+    return sendJson(response, 200, { source: res.rows[0] });
+  }
+
+  // 6. DELETE /api/cyber-incidents/sources/:id — Remove custom source
+  if (method === "DELETE" && sourcePatchMatch) {
+    const db = requirePool(pool);
+    const sourceId = sourcePatchMatch[1];
+    const existing = await db.query<{ is_custom: boolean }>(
+      `SELECT is_custom FROM incident_sources_registry WHERE id = $1`,
+      [sourceId],
+    );
+    if (!existing.rowCount) {
+      throw new ApiError(404, "Incident source not found.");
+    }
+    if (!existing.rows[0].is_custom) {
+      throw new ApiError(400, "Built-in sources cannot be deleted; disable them instead.");
+    }
+    await db.query(`DELETE FROM incident_sources_registry WHERE id = $1`, [sourceId]);
+    return sendJson(response, 200, { deleted: true, id: sourceId });
+  }
+
+  // 7. GET /api/cyber-incidents/runs — Collect/digest telemetry & active source alerts
+  if (method === "GET" && path === "/api/cyber-incidents/runs") {
+    const db = requirePool(pool);
+    await seedSources(db);
+    const [runsRes, alertsRes, rawStatsRes] = await Promise.all([
+      db.query(
+        `SELECT id, run_type, started_at, completed_at, window_start, sources_checked,
+                items_fetched, items_new_raw, items_deduped, items_passed_filter, incidents_new,
+                incidents_merged, errors, status
+           FROM incident_pipeline_runs
+          ORDER BY started_at DESC
+          LIMIT 30`,
+      ),
+      db.query(
+        `SELECT id, name, source_type, fail_count, consecutive_zero_runs, last_ok_at, last_error
+           FROM incident_sources_registry
+          WHERE is_active = true AND (fail_count >= 3 OR consecutive_zero_runs >= 12)
+          ORDER BY fail_count DESC, consecutive_zero_runs DESC`,
+      ),
+      db.query(
+        `SELECT
+           count(*)::int AS total_raw,
+           count(*) FILTER (WHERE digest_status = 'pending')::int AS pending_raw,
+           count(*) FILTER (WHERE digest_status = 'filtered_out')::int AS filtered_out_raw
+         FROM incident_raw_items`,
+      ),
+    ]);
+    return sendJson(response, 200, {
+      runs: runsRes.rows,
+      alerts: alertsRes.rows,
+      rawStats: rawStatsRes.rows[0] ?? { total_raw: 0, pending_raw: 0, filtered_out_raw: 0 },
+    });
+  }
+
+  // 8a. GET /api/cyber-incidents/sync/status — Poll non-blocking background sync progress
+  if (method === "GET" && path === "/api/cyber-incidents/sync/status") {
+    return sendJson(response, 200, syncState);
+  }
+
+  // 8a-2. GET /api/cyber-incidents/backfill-180d/status — Poll full 180-day backfill & Groq queue drain telemetry
+  if (method === "GET" && path === "/api/cyber-incidents/backfill-180d/status") {
+    const db = requirePool(pool);
+    const st = await getBackfillStatus(db);
+    return sendJson(response, 200, st);
+  }
+
+  // 8b. POST /api/cyber-incidents/sync — Non-blocking Collect + Digest background run (prevents Next.js proxy 30s timeout)
+  if (method === "POST" && path === "/api/cyber-incidents/sync") {
+    const db = requirePool(pool);
+    if (syncState.running) {
+      return sendJson(response, 202, { started: false, ...syncState });
+    }
+    syncState.running = true;
+    syncState.startedAt = new Date().toISOString();
+    syncState.finishedAt = null;
+    syncState.lastError = null;
+
+    void (async () => {
+      try {
+        const col = await runCollect(db, { daysBack: 45 });
+        const dig1 = await runDigest(db, { maxItemsPerRun: 45 });
+        const dig2 = await runDigest(db, { maxItemsPerRun: 45 });
+        syncState.lastSummary = {
+          incidentsNew: dig1.incidentsNew + dig2.incidentsNew,
+          incidentsMerged: dig1.incidentsMerged + dig2.incidentsMerged,
+          itemsFetched: col.itemsFetched,
+        };
+      } catch (err) {
+        syncState.lastError = err instanceof Error ? err.message : String(err);
+      } finally {
+        syncState.running = false;
+        syncState.finishedAt = new Date().toISOString();
+      }
+    })();
+
+    return sendJson(response, 202, { started: true, running: true, startedAt: syncState.startedAt });
+  }
+
+  // 8c. POST /api/cyber-incidents/backfill-180d — Non-blocking 180-day historical collect + 0-LLM structured backfill + continuous AI drain
+  if (method === "POST" && path === "/api/cyber-incidents/backfill-180d") {
+    const db = requirePool(pool);
+    const st = await startBackfill180d(db);
+    return sendJson(response, 202, { started: true, ...st });
+  }
+
+  // 8. POST /api/cyber-incidents/collect — Manual Stage 0-2 collect trigger
+  if (method === "POST" && path === "/api/cyber-incidents/collect") {
+    const db = requirePool(pool);
+    const body = (await readJson(request, 32_000).catch(() => ({}))) as Record<string, any>;
+    const sourceIds = Array.isArray(body?.sourceIds)
+      ? body.sourceIds.filter((s: unknown): s is string => typeof s === "string" && s.length > 0)
+      : undefined;
+    const summary = await runCollect(db, { sourceIds });
+    return sendJson(response, 200, summary);
+  }
+
+  // 9. POST /api/cyber-incidents/digest — Manual Stage 3-7 + Stage 9 digest trigger
+  if (method === "POST" && path === "/api/cyber-incidents/digest") {
+    const db = requirePool(pool);
+    const body = (await readJson(request, 32_000).catch(() => ({}))) as Record<string, any>;
+    const maxItemsRaw = Number(body?.maxItemsPerRun);
+    const maxItemsPerRun =
+      Number.isFinite(maxItemsRaw) && maxItemsRaw >= 1 && maxItemsRaw <= 300
+        ? Math.round(maxItemsRaw)
+        : undefined;
+    const batchDelayRaw = Number(body?.batchDelayMs);
+    const batchDelayMs =
+      Number.isFinite(batchDelayRaw) && batchDelayRaw >= 0 && batchDelayRaw <= 30_000
+        ? Math.round(batchDelayRaw)
+        : undefined;
+    const summary = await runDigest(db, { maxItemsPerRun, batchDelayMs });
+    return sendJson(response, 200, summary);
+  }
+
+  // 10. GET /api/cyber-incidents/audit-sample — Stage 9 Weekly QA 10-sample audit
+  if (method === "GET" && path === "/api/cyber-incidents/audit-sample") {
+    const db = requirePool(pool);
+    const [incidentsRes, droppedRes] = await Promise.all([
+      db.query(
+        `SELECT id, victim, title, kind, attack_type, country, sector, severity,
+                to_char(incident_date, 'YYYY-MM-DD') AS incident_date,
+                to_char(reported_date, 'YYYY-MM-DD') AS reported_date,
+                summary, confidence, source_count
+           FROM cyber_incidents
+          WHERE first_seen_at >= NOW() - INTERVAL '14 days'
+          ORDER BY random()
+          LIMIT 7`,
+      ),
+      db.query(
+        `SELECT id, source_name, title, canonical_url, snippet, published_at_utc
+           FROM incident_raw_items
+          WHERE digest_status = 'filtered_out'
+            AND fetched_at >= NOW() - INTERVAL '14 days'
+          ORDER BY random()
+          LIMIT 3`,
+      ),
+    ]);
+    return sendJson(response, 200, {
+      classifiedIncidents: incidentsRes.rows,
+      filteredOutSamples: droppedRes.rows,
+    });
+  }
+
+  // 10b. POST /api/cyber-incidents/deep-briefs — Paced batch generation of 19-col deep dossiers
+  if (method === "POST" && path === "/api/cyber-incidents/deep-briefs") {
+    const db = requirePool(pool);
+    const body = (await readJson(request, 32_000).catch(() => ({}))) as Record<string, any>;
+    const limitRaw = Number(body?.limit);
+    const limit = Number.isFinite(limitRaw) && limitRaw >= 1 && limitRaw <= 15 ? Math.round(limitRaw) : 5;
+    const delayRaw = Number(body?.delayMs);
+    const delayMs = Number.isFinite(delayRaw) && delayRaw >= 0 && delayRaw <= 30_000 ? Math.round(delayRaw) : 15_000;
+    const out = await generatePendingBriefs(db, { limit, delayMs });
+    return sendJson(response, 200, out);
+  }
+
+  // 10c. POST /api/cyber-incidents/:id/deep-brief — On-demand 19-col Deep Brief for a single incident
+  const deepBriefMatch = path.match(/^\/api\/cyber-incidents\/([^/]+)\/deep-brief$/);
+  if (method === "POST" && deepBriefMatch) {
+    const db = requirePool(pool);
+    const incidentId = deepBriefMatch[1];
+    try {
+      await generateDeepBrief(db, incidentId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("Incident not found")) {
+        throw new ApiError(404, msg);
+      }
+      throw new ApiError(502, `Deep brief extraction failed: ${msg}`);
+    }
+    const updatedRes = await db.query(
+      `SELECT ${INCIDENT_SELECT_FIELDS} FROM cyber_incidents ci WHERE ci.id = $1`,
+      [incidentId],
+    );
+    const srcRes = await db.query(
+      `SELECT id, incident_id, source_name, title, canonical_url, published_at_utc, attribution_label
+         FROM cyber_incident_sources
+        WHERE incident_id = $1
+        ORDER BY published_at_utc DESC`,
+      [incidentId],
+    );
+    return sendJson(response, 200, {
+      incident: {
+        ...updatedRes.rows[0],
+        sources: srcRes.rows,
+      },
+    });
+  }
+
+  // 10d. POST / DELETE /api/cyber-incidents/:id/save — Persist or remove from saved_cyber_incidents table
+  const saveMatch = path.match(/^\/api\/cyber-incidents\/([^/]+)\/save$/);
+  if (saveMatch && (method === "POST" || method === "DELETE")) {
+    const db = requirePool(pool);
+    const incidentId = saveMatch[1];
+    if (method === "DELETE") {
+      await db.query(
+        `DELETE FROM saved_cyber_incidents WHERE owner_oid = $1 AND incident_id = $2`,
+        [ownerOid, incidentId],
+      );
+      return sendJson(response, 200, { saved: false, incidentId });
+    }
+    const existsRes = await db.query(`SELECT id FROM cyber_incidents WHERE id = $1`, [incidentId]);
+    if (!existsRes.rowCount) {
+      throw new ApiError(404, "Cyber incident not found.");
+    }
+    const body = (await readJson(request, 32_000).catch(() => ({}))) as Record<string, any>;
+    const notes = typeof body?.notes === "string" ? body.notes.slice(0, 2000) : "";
+    const ins = await db.query<{ saved_at: string }>(
+      `INSERT INTO saved_cyber_incidents (id, owner_oid, incident_id, notes)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (owner_oid, incident_id) DO UPDATE
+         SET saved_at = NOW(),
+             notes = CASE WHEN EXCLUDED.notes <> '' THEN EXCLUDED.notes ELSE saved_cyber_incidents.notes END
+       RETURNING saved_at`,
+      [randomUUID(), ownerOid, incidentId, notes],
+    );
+    return sendJson(response, 200, {
+      saved: true,
+      incidentId,
+      savedAt: ins.rows[0]?.saved_at ?? new Date().toISOString(),
+    });
+  }
+
+  // 11. PATCH /api/cyber-incidents/:id — Triage status, GTM action & analyst notes
+  const incidentMatch = path.match(/^\/api\/cyber-incidents\/([^/]+)$/);
+  if (method === "PATCH" && incidentMatch) {
+    const db = requirePool(pool);
+    const incidentId = incidentMatch[1];
+    const body = (await readJson(request, 32_000)) as Record<string, any>;
+
+    const updates: string[] = [`last_seen_at = last_seen_at`];
+    const params: any[] = [incidentId];
+
+    if (typeof body?.triage_status === "string") {
+      if (!VALID_TRIAGE_STATUSES.has(body.triage_status)) {
+        throw new ApiError(400, "Invalid triage_status.");
+      }
+      params.push(body.triage_status);
+      updates.push(`triage_status = $${params.length}`);
+    }
+    if (typeof body?.notes === "string") {
+      params.push(body.notes.slice(0, 2000));
+      updates.push(`notes = $${params.length}`);
+    }
+    if (typeof body?.next_action === "string") {
+      if (!VALID_NEXT_ACTIONS.has(body.next_action)) {
+        throw new ApiError(400, "Invalid next_action.");
+      }
+      params.push(body.next_action);
+      updates.push(`next_action = $${params.length}`);
+    }
+    if (typeof body?.outreach_sensitivity === "string") {
+      if (!VALID_SENSITIVITIES.has(body.outreach_sensitivity)) {
+        throw new ApiError(400, "Invalid outreach_sensitivity.");
+      }
+      params.push(body.outreach_sensitivity);
+      updates.push(`outreach_sensitivity = $${params.length}`);
+    }
+    if (typeof body?.is_material === "boolean") {
+      params.push(body.is_material);
+      updates.push(`is_material = $${params.length}`);
+    }
+    if (updates.length === 1) {
+      throw new ApiError(400, "Provide at least one updatable field.");
+    }
+
+    const res = await db.query(
+      `UPDATE cyber_incidents ci
+          SET ${updates.join(", ")}
+        WHERE ci.id = $1
+        RETURNING ${INCIDENT_SELECT_FIELDS}`,
+      params,
+    );
+    if (!res.rowCount) {
+      throw new ApiError(404, "Cyber incident not found.");
+    }
+    return sendJson(response, 200, { incident: res.rows[0] });
+  }
+
+  throw new ApiError(404, `Unknown cyber-incidents route: ${method} ${path}`);
+}

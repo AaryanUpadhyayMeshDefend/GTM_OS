@@ -1,0 +1,21 @@
+export type TrackerTarget = { profileUrl: string; username: string; name: string };
+export type TrackerPost = {
+  id: string;
+  contentHash: string;
+  postUrl: string;
+  authorName: string;
+  authorHeadline: string;
+  authorProfileUrl: string;
+  authorAvatarUrl: string;
+  postType: string;
+  postedAt: string;
+  text: string;
+  stats: Record<string, unknown>;
+  media: unknown;
+  article: unknown;
+  document: unknown;
+  resharedPost: unknown;
+  payload: Record<string, unknown>;
+};
+export type TrackerTerm = { phrase: string; group: string };
+export type TrackerClassification = { relevant: boolean; topic: string; matchedTerms: string[]; reason: string };

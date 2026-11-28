@@ -14,7 +14,7 @@ Inbound release capabilities:
 1. Competitor and market signal discovery by country across public company websites, Google Search results through Serper.dev, public YouTube, X, LinkedIn Company Pages, publisher feeds, events, and permitted industry sources.
 2. Industry newsletter research and original WTR newsletter drafting.
 3. Blog research and original SEO/GEO briefs and drafts.
-4. Founder thought leadership and podcast research/repurposing, with the relevant person approving their own attributed opinions.
+4. Founder thought leadership and podcast research/repurposing using approved founder voice rules, with one designated GTM approver controlling all company actions and founder social posting remaining manual.
 5. A shared evidence store, retrieval system, source health view, and one authorized GTM approver for all company-controlled inbound publishing decisions.
 
 **Not in this release:** outbound prospecting and outreach, sales buying-signal workflows, RFP actions, contact list generation, account briefs, meeting intelligence, CRM writes, and monitoring MeshDefend-owned URLs or posts. Do not set up owned-site search or web analytics. CMS receipts may be saved to prove an approved publish action happened; they are execution records, not a monitoring or performance analytics system.
@@ -41,6 +41,7 @@ The country register at [COUNTRY_REGISTER.csv](./COUNTRY_REGISTER.csv) has 248 c
 | Layer | Selected component | Responsibility in the inbound release |
 |---|---|---|
 | Application and API | Next.js, React, TypeScript, Node.js | The authenticated team dashboard and its server-side API routes are the product surface for the full GTM OS. No separate service dashboard. |
+| Dashboard UI | Shadcn UI and TanStack Table | High-density, white-standard campaign-manager/financial-terminal layout. This is the target UI; these packages and the described workflows are not yet wired into the current dashboard. |
 | Login and roles | Microsoft Entra ID with Auth.js | Single-tenant sign-in; protected reads and actions are checked server-side against database roles. No public signup. |
 | Agent orchestration | LangGraph.js | Stateful multi-agent workflows with resumable runs, bounded retries, human review interrupts, and saved checkpoints. |
 | LLM gateway | LiteLLM | Central provider routing, credentials, model aliases, spend limits, and usage logs. |
@@ -52,27 +53,33 @@ The country register at [COUNTRY_REGISTER.csv](./COUNTRY_REGISTER.csv) has 248 c
 | Public web extraction | Crawl4AI worker | Keep the Python crawler isolated behind a worker endpoint called by the Node application for registered external public sources. Pin a version; do not bypass access controls, logins, paywalls, challenges, source terms, or rate limits. |
 | Background work | pg-boss on PostgreSQL | Run scheduled collection and retries outside interactive dashboard requests; surface run status in the dashboard. |
 | Environment settings | Workspace-root `.env` in local development; hosting secret manager in production | Values stay server-side. Admin shows whether configuration exists, without displaying values or claiming connectivity. |
-| Human approval | Authenticated review API; Teams is a candidate surface | Teams notification may open the review UI, but the backend verifies the approver, exact version, decision, expiry, and action. Confirm the tenant and workflow owner. |
-| Content execution | CMS and newsletter ESP | Provider and scopes remain to be confirmed. Start draft-first; publish/send only after exact-version approval. |
+| Human approval | Authenticated dashboard inbox | One designated Entra ID user is the approver for all company-controlled inbound actions. The server verifies approver identity, exact version/hash, destination, decision, expiry, and action. |
+| Content execution | CMS and newsletter ESP | Providers and scopes remain to be confirmed. CMS and ESP draft creation are non-publishing actions; public publishing or newsletter sending requires exact-version approval and a receipt. Founder social posting stays manual. |
 
 The Gemini provider choice is recorded. Local values are loaded server-side from the ignored workspace-root `.env` during development and must not be committed. Because those values were shared in chat, rotate/reissue them before any provider API call. The specific active model ID must be confirmed against the project before agent implementation; put production credentials in the secret manager. The embedding model for pgvector is separate, has not been selected, and must be decided before vector records are created.
 
-### 3.1 Agent boundaries
+### 3.1 Dashboard shell and UI target
 
-A LangGraph.js run may discover, fetch, normalize, resolve entities, check evidence, score relevance, and draft a proposal. Each step stores inputs, outputs, source IDs, timestamps, model/provider, and state. Retry only transient failures, keep each agent's tool set narrow, and stop at review when identity, country, source rights, or factual confidence is uncertain.
+The dashboard is a high-density task manager, not a chatbot. Use a 56px white top header with the Entra user profile and active-environment badge on the right; a fixed 240px dark-slate sidebar (`#0F172A`); a light-gray workspace (`#F8FAFC`); and white cards and data tables (`#FFFFFF`). Use Shadcn UI primitives and TanStack Table with compact rows, sticky table headers where useful, restrained borders, and explicit action buttons. These are planned UI requirements, not claims about the current implementation.
 
-The LLM cannot set approval state, alter source rights, obtain secrets, or execute publishing. Deterministic Node server routes validate the designated approver decision against the exact content version before an execution job can publish or send. An edit creates a new version and cancels the old approval. Use an idempotency key and save a receipt for every approved external action.
+The five active navigation areas are **Central Approval Inbox**, **Competitor Radar**, **Content Studio: SEO/GEO Blog**, **Content Studio: WTR Newsletter**, and **Founder Hub**. Show **Outbound Engines 05–10** as a disabled, muted, locked group labeled **Deferred / Coming Soon**. Do not expose active data collection or actions in those modules.
 
-### 3.2 PostgreSQL and pgvector
+### 3.2 Agent boundaries
+
+A LangGraph.js run may discover, fetch, normalize, resolve entities, check evidence, score relevance, and draft a proposal. Each step stores inputs, outputs, source IDs, timestamps, model/provider, and state. Retry only transient failures, keep each agent's tool set narrow, and stop at review when identity, country, source rights, or factual support is uncertain. Authenticated Next.js server routes start or resume graph runs; the browser never calls the LLM or provider keys directly.
+
+The LLM cannot set approval state, alter source rights, obtain secrets, or execute publishing. Editing creates an immutable content version with a new `version_id` and `payload_hash`, and invalidates any approval for the prior version. Rejecting a version records the reason and invokes a LangGraph `correction_node`; Gemini via LiteLLM creates a new version for review, never an auto-approved replacement. A proposed company-wide `disallowed_claims` rule remains a proposal until the designated approver confirms it. Deterministic Node server routes validate the approver decision against the exact content version before an execution job runs. Use an idempotency key and save a receipt for every provider action.
+
+### 3.3 PostgreSQL and pgvector
 
 PostgreSQL remains the canonical store. Enable the pgvector extension in Phase 1 and store message chunks and their embedding vectors alongside their source/version/approval metadata. Do not copy secret values, private personal data, or unapproved claims into the RAG corpus.
 
 Minimum entities:
 
 - organizations, competitor aliases, country relationships, sources, source permissions, queries, and source health;
-- observations, evidence, claims, topic clusters, and country relevance;
+- observations, evidence, factual claims, claim-to-evidence links, topic clusters, and country relevance;
 - approved Sitemap messaging matrix versions, message chunks, embedding model/version, and retrieval metadata;
-- agent runs/checkpoints, content opportunities, briefs, drafts, versions, approval requests, audit events, and execution receipts.
+- agent runs/checkpoints, correction feedback and proposed durable rules, content opportunities, briefs, drafts, versions and payload hashes, approval requests, audit events, execution receipts, and a `historical_founder_posts` record with separate copied and manually-published states.
 
 RAG ingestion sequence:
 
@@ -138,37 +145,94 @@ Use “trend” narrowly: compare repeated query snapshots, result URLs/position
 
 Serper's terms say it is not affiliated with Google, returns third-party content, and does not warrant result accuracy or completeness. Before production retention, confirm the account terms cover our use, permitted storage/display, attribution, and jurisdiction. Prefer result metadata and source links; do not mirror SERP content or republish snippets.
 
-## 5. Inbound engine workflows
+## 5. Feature Walkthroughs: UI & Automation Mechanics
 
-### Engine 01 — Competitor social and content opportunity discovery
+Each walkthrough uses the same structure: **The Problem**, **The Automation Engine**, and **The User Interface (UI)**. These describe the target product flow; they are not claims that agents or provider integrations are already running.
 
-Collect permitted website, search, public social, video, event, and press signals. Detect material changes, cluster duplicates, identify audience and message, compare with the approved Sitemap messaging matrix, and propose original MeshDefend angles. Do not copy competitor wording or infer their private metrics.
+### Engine 01 — Competitor Radar
 
-### Engine 02 — Industry newsletter monitoring and original WTR newsletter
+#### The Problem
 
-Ingest permitted RSS/publisher/subscribed newsletter material, deduplicate syndication, rank by buyer relevance and novelty, produce a source-linked weekly editorial shortlist, draft the original issue and CTA, and request exact-version approval. If rights or evidence are insufficient, produce a research note rather than a send-ready draft.
+The team cannot manually inspect every approved competitor source and country route for meaningful product, pricing, positioning, and market changes. It needs a review queue of material, evidence-linked changes rather than a feed of punctuation and formatting noise.
 
-### Engine 03 — Blog research and SEO/GEO planning
+#### The Automation Engine
 
-Build an English buyer-question and topic backlog from Serper results, competitor coverage, public industry sources, and approved knowledge. Produce original briefs and drafts with audience, question, search intent, evidence, outline, CTA, and review needs. Do not use competitor copies or claim search demand from SERP positions alone. This release does not monitor MeshDefend URLs, posts, indexing, traffic, or search performance.
+1. A recurring `pg-boss` job loads only registered sources and approved Serper.dev competitor queries. No source is called monitored until its route has permission and a successful check.
+2. Node.js dispatches each route to its appropriate adapter: Crawl4AI for registered, permitted public pages; Serper.dev for Google Search snapshots; and approved RSS/API or manual-review routes for other sources. LinkedIn member profiles are not scraped.
+3. The collector canonicalizes URLs, records country evidence, timestamps, rights and route status, deduplicates repeated items, and stores versioned observations and evidence in PostgreSQL.
+4. A normalized comparison suppresses punctuation-only or presentation-only edits while retaining meaningful numeric, product, and claim changes. Gemini via LiteLLM classifies whether a substantive difference is material and drafts a concise change summary with its evidence links; model classification is not treated as proof.
+5. Material changes appear in Competitor Radar. Selecting **[Draft Counter-Blog]** calls an authenticated Next.js server route, starts a LangGraph workflow, retrieves approved MVC and messaging chunks from pgvector, and creates an original evidence-linked draft for the Central Approval Inbox. Competitor wording is not copied.
 
-### Engine 04 — Founder thought leadership and podcast reuse
+#### The User Interface (UI)
 
-Create founder drafts only from verified public facts and approved views. The named founder approves their own attributed opinions. For podcast work, store guest/source research, recording consent, transcript status, quote permission, reuse rights, edits, episode assets, and approved cross-channel reuse. No synthetic personal experience or unapproved quotes.
+Show a compact Shadcn/TanStack data table with Country, Competitor, and Severity filters. Columns are **Competitor | Country | Change Detected | Source Link | Detected At | Severity | Actions**. Only changes classified as material appear in the default list; users can inspect lower-priority items through filters. **[Review Evidence]** opens a side drawer with old/new Crawl4AI snapshots when available, or the corresponding prior/current evidence for other source types. **[Draft Counter-Blog]** starts the workflow above and reports its run status.
 
-## 6. Inbound content approval and execution
+### Engine 02 — WTR Newsletter
 
-Use the states: idea → evidence review → brief → draft → review → approved exact version → staged → published/sent → receipt. Rejected, expired, or superseded versions cannot execute.
+#### The Problem
 
-One authorized GTM approver can approve the company-controlled channels. Specialist input can be requested, but the source plan does not create extra mandatory approver roles. The approver sees exact text/media, citations, rights notes, destination, audience, CTA, timing, and requested action. If no approval arrives, defer the slot.
+Reviewing a week of industry reporting, removing syndicated duplicates, and turning it into a consistent newsletter takes repeated manual research and editing.
 
-Publishing controls:
+#### The Automation Engine
 
-- CMS integration begins with draft/staging access. A publish action is disabled until exact-version approval and duplicate-execution protection are implemented.
-- Newsletter sending requires consent records, suppression/unsubscribe handling, sender-domain checks, exact issue approval, and a receipt.
-- Founder social publication remains manual unless the exact official access path and required permissions are available.
-- For every action, save the approved payload hash, reviewer identity, time, destination, idempotency key, provider response, and receipt.
-- Do not add owned-URL or post-performance monitoring in this release.
+1. A weekly `pg-boss` job fetches only permitted RSS, public publisher, event, and subscribed newsletter sources.
+2. Node.js normalizes source metadata and groups duplicate or syndicated stories. Gemini via LiteLLM summarizes the clusters, ranks buyer-relevant candidates, and returns the top three with source links and uncertainty notes.
+3. The editor selects, edits, or replaces suggestions and assembles **The Big Shift**, **3 Signals**, and **Practical Tool** into a versioned issue.
+4. **[Create ESP Draft]** queues an authenticated job to create an unsent campaign draft in the selected ESP. It does not send. Any later send requires its own exact-version approval, consent and suppression checks, sender-domain checks, and an execution receipt.
+
+#### The User Interface (UI)
+
+Use a single-page structured form with the three fixed sections on the left and a **Suggested Clusters** panel on the right. Show the top three deduplicated news clusters with publisher, date, evidence link, and a drag-and-drop action into a section. The editor can edit every field and source selection. **[Create ESP Draft]** shows queue status and the provider receipt; the issue stays unsent until the separately approved send action.
+
+### Engine 03 — SEO/GEO Blog Studio
+
+#### The Problem
+
+Finding useful buyer questions, checking them against market evidence, and writing original content that uses approved MeshDefend messaging takes time and makes unsupported claims easy to miss.
+
+#### The Automation Engine
+
+1. An authenticated action or scheduled research job reads only approved Serper.dev topic queries and permitted external evidence; owned-site URLs, GSC, and GA4 are not inputs.
+2. Node.js stores query context and linked source evidence. **[Generate Brief]** calls a Next.js server route that starts a LangGraph workflow; Gemini via LiteLLM produces an outline (H1, H2s, audience, question, intent, and candidate keywords) grounded in that evidence.
+3. The graph retrieves approved Sitemap messaging chunks from pgvector, drafts original copy, attaches claim-to-evidence links, and marks unsupported inferences for review. No competitor text is reused.
+4. An edit creates a new immutable version and `payload_hash`. The designated approver can use the common approval flow to authorize CMS draft creation. A worker rechecks the approved version/hash and uses an idempotency key to create a CMS draft; public publishing is a separate action and never automatic.
+
+#### The User Interface (UI)
+
+Show a Kanban board with **Ideas → Drafting → In Review → Staged/Published**. Each card identifies the topic, country/audience, source evidence, and status. Opening a card shows a split-screen Markdown editor on the left and **Source Citations** on the right, with claim-level links and inferred text highlighted in yellow. **[Generate Brief]** starts the graph and shows run progress. **[Approve & Push to CMS]** is available only to the designated approver; it authorizes staging the exact approved version as a CMS draft, not public publishing.
+
+### Engine 04 — Founder Hub
+
+#### The Problem
+
+Founders need useful, consistent LinkedIn drafts and podcast research/reuse without spending time reworking every approved blog or episode by hand. The system must avoid repeatedly suggesting the same text, hook, or claim and must track consent and reuse rights for podcast material.
+
+#### The Automation Engine
+
+1. A user selects approved source material and a founder profile with approved voice rules. Missing voice rules block generation rather than being invented. Podcast research follows permitted public sources and records guest/source research, recording consent, transcript status, quote permission, and reuse rights before any clip or quote is proposed.
+2. An authenticated Next.js server route starts a LangGraph workflow. Gemini via LiteLLM creates three short variations, grounded in the selected source and the approved voice profile.
+3. The graph checks exact hashes and historical founder-post topics/hooks/claims in PostgreSQL's `historical_founder_posts` history and uses pgvector for semantic similarity warnings. It returns source links and repetition warnings with the three editable variants.
+4. **[Regenerate Tone]** starts a new graph run with the selected voice feedback and creates a new version. **[Copy to Clipboard]** records the copied text's `content_id`, actor/approver ID when available, exact `payload_hash`, and timestamp. Copying does not assert that a post was published. **[Mark Posted]** records the user's manual confirmation as `manually_published` and adds the version to the published founder-post history. No LinkedIn auto-posting is enabled.
+
+#### The User Interface (UI)
+
+Show a simple list of cards with the approved source article, founder profile, and three editable LinkedIn variations. Each variation shows its evidence links and repetition warning. Podcast research/reuse cards show guest/source, transcript, consent, and quote/reuse-rights status; missing rights block quote/clip actions. Provide **[Regenerate Tone]**, **[Copy to Clipboard]**, and **[Mark Posted]** with separate statuses for draft, approved, copied, and manually published. Only the designated approver can approve company-controlled content; the final LinkedIn action remains manual.
+
+## 6. Central Approval Inbox and execution controls
+
+The Inbox is the human-control center, not a chat window. Its live filters are **All**, **Blogs**, **Newsletters**, and **Founder Posts**; displayed counts come from stored work items and are not hard-coded examples. The dense TanStack table columns are **Type | Topic | Generated At | Evidence Score | Actions**. Selecting a row opens the exact content version beside **Evidence Links** and **Rights Notes**, with destination and run/version status visible.
+
+**Evidence Score is a traceability metric, not Gemini confidence.** Compute it as the count of material factual claims linked to accepted, reviewable source evidence divided by the total material factual claims. For example, 4 supported claims out of 4 is `4/4 (100%)`; inferred or unsupported claims are highlighted yellow and are not counted as supported. Show N/A when the draft has no factual claims. The score indicates citation coverage, not that a claim is true; the approver still checks the cited source.
+
+Inbox actions:
+
+- **[Edit]** saves an immutable new version with a new `version_id` and recomputed `payload_hash`. Any prior approval is invalid for the changed version.
+- **[Reject]** opens a Shadcn modal with a reason category (including hallucinated capability, wrong tone, or incorrect competitor) and optional details. The server marks that exact version rejected, invalidates its approvals, and starts the LangGraph `correction_node` with the prior draft, evidence, and rejection reason. Gemini via LiteLLM creates a new version for the Inbox. Failed correction runs stay visible as failed and do not revive approval.
+- A correction may create a proposed company-wide `disallowed_claims` rule. The proposal is shown to the approver and is not active in future runs until explicitly confirmed.
+- **[Approve & Authorize]** writes `approval_state = approved` and an approval/audit record with `approver_id`, exact `version_id`, `payload_hash`, action, and destination in PostgreSQL, then enqueues a `pg-boss` execution job. If queueing fails, show an authorized-but-not-executed failure state and allow safe retry; do not claim the action completed.
+- Before calling a CMS or ESP, the worker revalidates the designated approver, version, payload hash, action, destination, and approval status. A hash mismatch, revoked/expired approval, or failed validation blocks execution. Use an idempotency key, persist provider response and receipt, and surface retries/failures in the Inbox.
+
+CMS draft creation and ESP campaign-draft creation are non-public actions. CMS publish and newsletter send are separate exact-version actions with their own authorization and checks. Founder LinkedIn posting remains manual: copy is logged separately from **[Mark Posted]** confirmation. No action auto-approves, auto-publishes, or auto-sends.
 
 ## 7. API access and provider setup
 
@@ -203,7 +267,7 @@ Phases align with [TASK.md](./TASK.md).
 
 ### Phase 1 — Secure dashboard foundation, stack, and mandatory RAG (current)
 
-Create the authenticated Next.js/React/TypeScript dashboard and Node.js API, configure Microsoft Entra roles, and provision PostgreSQL with pgvector. Add LangGraph.js state/checkpoint persistence and pg-boss scheduled-work support. The local shell, schema, login gate, role checks, read-only register preview, source-based company/people tables, country-by-country evidence matrix, and Admin environment-status view now exist; external credentials and database access remain unconfigured. Use only the supplied planning files for initial account details. Locate and approve the actual Sitemap messaging matrix, select the embedding model, index the approved chunks, and document retrieval provenance. Validate that the requested LLM model versions are usable; obtain an approved active-model route before production. No own-site crawling or analytics.
+Create the authenticated Next.js/React/TypeScript dashboard and Node.js API, configure Microsoft Entra roles, and provision PostgreSQL with pgvector. Add LangGraph.js state/checkpoint persistence and pg-boss scheduled-work support. The local shell, schema, login gate, role checks, read-only register preview, source-based company/people tables, country-by-country evidence matrix, and Admin environment-status view now exist; external credentials and database access remain unconfigured. Shadcn UI, TanStack Table, the 56px/240px dashboard shell, and the described engine workflows are target requirements, not wired features. Use only the supplied planning files for initial account details. Locate and approve the actual Sitemap messaging matrix, select the embedding model, index the approved chunks, and document retrieval provenance. Validate that the requested LLM model versions are usable; obtain an approved active-model route before production. No own-site crawling or analytics.
 
 **Exit:** the canonical database, vector extension, matrix version, embedding model, retrieved evidence format, approval boundary, and viable model IDs are recorded; no secrets are in project files.
 
@@ -217,19 +281,19 @@ Review the 248-country register against the 13 company blog accounts supplied in
 
 Build Node.js source adapters and LangGraph.js runs, scheduled through pg-boss, for external public pages, Serper results, and approved public-channel/provider sources. Use Crawl4AI only on registered external pages. Route all current inbound agent roles through Gemini via LiteLLM after the key has been rotated and a model ID confirmed. Normalize identity/country, deduplicate, store evidence and source versions, classify material changes, maintain query snapshots, and alert on source failures. Connect the four inbound engines to the shared signal/evidence layer. Do not create outbound agents or monitor MeshDefend's own URLs/posts.
 
-**Exit:** repeated source runs do not create duplicate observations; country/evidence/provenance and source errors are visible; each proposal can be traced to retrieved evidence.
+**Exit:** repeated source runs do not create duplicate observations; punctuation-only changes do not become material alerts; country/evidence/provenance and source errors are visible; every proposed claim links to evidence or is visibly marked inferred.
 
 ### Phase 4 — Inbound content agents and approval workflow
 
-Build content opportunities, original angles, briefs, drafts, newsletter issues, founder post options, and podcast reuse proposals from verified signals plus RAG-retrieved approved messaging. Add source-backed fact checks, rights/consent checks, exact-version edits, single-approver review, and refusal paths for missing evidence. Connect Teams notifications if selected. Keep CMS publishing and email sending blocked until Phase 5.
+Build the Inbox, Competitor Radar, Blog Studio, Newsletter Studio, and Founder Hub workflows described in Section 5. Add claim-level evidence links and the traceability score, exact-version edits, the single-approver gate, rejection-reason capture, and LangGraph correction-node creation of a new pending version. A proposed durable `disallowed_claims` rule remains inactive until approved. Connect only permitted sources and approved RAG messaging. Keep CMS/ESP provider execution blocked until Phase 5.
 
-**Exit:** one sample brief/draft for each active inbound channel can be reviewed, edited, rejected, and approved with evidence and version history.
+**Exit:** one sample for each active inbound engine can be reviewed, edited, rejected, corrected into a new pending version, and approved with evidence and version history; edits invalidate prior approval and model-only claims never count as supported evidence.
 
 ### Phase 5 — Controlled inbound publishing
 
-Connect the selected CMS and newsletter provider using minimum scopes. Implement exact-version approval, idempotency, draft-first behavior, send/publish receipts, and failure handling. Keep founder social manual unless the approved official API route is confirmed. Record only execution outcomes needed to prove the action happened; do not add owned-site URL/post monitoring or performance analytics.
+Connect the selected CMS and newsletter ESP using minimum scopes. Implement idempotent CMS draft creation and unsent ESP campaign-draft creation, plus separate exact-version approvals for any later publish or newsletter send. The worker must validate the approved payload hash and destination and save an execution receipt. Keep founder social manual; log clipboard copy separately from a user's **[Mark Posted]** confirmation. Do not add owned-site URL/post monitoring or performance analytics.
 
-**Exit:** an approved draft/send executes once and has an audit receipt; rejected, changed, or expired content cannot publish.
+**Exit:** an approved exact version creates at most one intended CMS/ESP draft or separately approved send, with an audit receipt; rejected, changed, expired, revoked, or hash-mismatched content cannot execute, and provider failures remain visible and retryable.
 
 ### Phase 6 — Global coverage and operating cadence
 
@@ -263,13 +327,14 @@ GitLab's CVE role is as a CVE Numbering Authority for a defined scope; the CVE i
 | PostgreSQL + pgvector in Phase 1 | One database handles canonical records and required RAG retrieval over approved messaging; avoids a separate vector store. |
 | Apollo.io for future outbound contact research | It is the selected contact-data API, but coverage, credits, plan access, data rights, and country quality remain measurable constraints. |
 | Crawl4AI for public web extraction | Isolated Python worker called by the Node application; use only on permitted external URLs and preserve provenance. |
+| Shadcn UI and TanStack Table | The requested high-density, campaign-manager interface makes evidence and next actions scannable; these components are a target, not yet installed or wired. |
 | No own-site monitoring now | Keeps MeshDefend URLs/posts out of the monitoring corpus. The approved messaging matrix is a static internal RAG asset, not a live site-monitoring target. |
-| Evidence-first and one human approver | Prevents model inference from being presented as fact and prevents unintended publishing or outreach. |
+| Evidence-first and one human approver | Keeps traceability visible, prevents model inference from being presented as verified, and prevents unintended publishing or outreach. |
 
 ## 11. Operating measures for this release
 
 - **Source coverage:** verified competitor-country-source rows; fresh/stale/blocked/manual counts; Serper query coverage by country; successful source runs.
-- **Evidence quality:** duplicate rate, wrong entity/country rate, unsupported claim rate, citation completeness, correction rate.
+- **Evidence quality:** duplicate rate, wrong entity/country rate, unsupported claim rate, claim traceability score, correction rate, and time to approve/reject a correction.
 - **Agent reliability:** run completion/failure, retries, checkpoint recovery, provider errors, token/credit use, approval latency.
 - **Editorial quality:** original-angle acceptance, factual corrections, rights/consent exceptions, reviewer time, draft acceptance/rewrite rate.
 - **Execution integrity:** approved-version hash match, duplicate publish/send prevention, provider receipts, failed/expired action rate.
@@ -281,13 +346,15 @@ Do not track owned-site rankings, page analytics, or own-post engagement in this
 
 1. **Proxycurl is unavailable.** Its operator announced the shutdown on July 4, 2025. No key can be created and the provider cannot deliver the requested LinkedIn data. The current work must leave this as a blocker rather than use a scraper or silently substitute another service.
 2. **The development keys were shared in chat.** Keep them out of tracked files and rotate them before production. Confirm an active Gemini model ID; Gemini 2.5 Flash access is limited for new projects.
+3. **The UI and agent workflows are planned, not wired.** Shadcn UI and TanStack Table are not dependencies in the current dashboard; LangGraph runs, pg-boss schedules, and provider connections remain future implementation work.
 4. **Embedding model is unselected.** The RAG table cannot be defined until model, vector dimensions, and cost/retention are known.
 5. **Sitemap messaging matrix is missing from the files reviewed.** Its location/owner and approved version are required to complete Phase 1 RAG.
-6. **DPA is not expanded in the supplied DOCX files.** It stays in the later outbound roadmap with a working label until defined.
+6. **DPA is not expanded in the supplied source material.** It stays in the later outbound roadmap with a working label until defined.
 7. **Serper terms, retention, accuracy, country/language coverage, and cost must be checked before production.** Search results are snapshots, not complete market coverage or search-volume data.
-8. **Apollo and channel coverage varies by plan, endpoint, country, and credits.** A provider key does not prove source rights or completeness.
-9. **LinkedIn collection remains restricted.** Use a permitted manual or licensed route; do not scrape member profiles or simulate user activity.
-10. **The competitor universe is not provably exhaustive.** The system reports observed coverage and known gaps instead of claiming “every competitor” or “every post.”
+8. **CMS and ESP providers remain unselected.** Keep integrations generic until a provider and minimum required scopes are approved.
+9. **Apollo and channel coverage varies by plan, endpoint, country, and credits.** A provider key does not prove source rights or completeness.
+10. **LinkedIn collection remains restricted.** Use a permitted manual or licensed route; do not scrape member profiles or simulate user activity.
+11. **The competitor universe is not provably exhaustive.** The system reports observed coverage and known gaps instead of claiming “every competitor” or “every post.”
 
 ## Research references
 
@@ -312,5 +379,3 @@ Do not track owned-site rankings, page analytics, or own-post engagement in this
 - [X Developer Platform](https://developer.x.com/)
 - [Microsoft Teams Workflows webhook guidance](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook)
 - [UN Statistics Division M49 country and area codes](https://unstats.un.org/unsd/methodology/m49/overview/)
-- [Supplied inbound playbook](./MD%20Inbound%20Engine.docx)
-- [Supplied GTM OS implementation plan](./MeshDefend%20GTM%20OS%20-%20Implementation%20Plan.docx)

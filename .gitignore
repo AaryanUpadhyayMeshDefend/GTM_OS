@@ -2,6 +2,15 @@
 .env.*
 !.env.example
 node_modules/
+.venv/
+.venv-linkedin-skills/
+__pycache__/
+vendor/linkedin-skills/.cache/
+vendor/linkedin-skills/testing/
 .next/
 out/
+dist/
 coverage/
+*.tsbuildinfo
+supabase-db-ca.crt
+prod-ca-2021.crt

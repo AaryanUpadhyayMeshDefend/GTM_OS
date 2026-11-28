@@ -1,20 +1,23 @@
 import { LockKeyhole, ShieldCheck, TriangleAlert } from "lucide-react";
-import { isEntraConfigured } from "@/auth";
+import { isDevLoginConfigured, isEntraConfigured } from "@/auth";
 import { LoginButton } from "@/components/login-button";
+import { DevLoginForm } from "@/components/dev-login-form";
 
 export const dynamic = "force-dynamic";
 
 export default function LoginPage() {
-  const configured = isEntraConfigured && Boolean(process.env.DATABASE_URL);
+  const databaseConfigured = Boolean(process.env.DATABASE_URL);
+  const devLoginConfigured = isDevLoginConfigured && databaseConfigured;
+  const entraConfigured = isEntraConfigured && databaseConfigured;
   return <main className="login-page">
     <section className="login-card">
       <div className="login-brand"><span className="brand-symbol"><span /><span /><span /></span><div><strong>meshdefend</strong><small>GTM OPERATING SYSTEM</small></div></div>
       <div className="login-icon"><LockKeyhole size={22} /></div>
       <p className="eyebrow">INTERNAL TEAM WORKSPACE</p>
       <h1>Sign in to GTM OS</h1>
-      <p className="login-intro">Use your assigned MeshDefend Microsoft work account to access market intelligence, inbound workflows, and approvals.</p>
-      {configured ? <LoginButton /> : <div className="login-setup"><TriangleAlert size={17} /><span>Microsoft Entra and PostgreSQL are not configured. Add the server-side values listed in <code>.env.example</code> before enabling sign-in.</span></div>}
-      <div className="login-security"><ShieldCheck size={16} /><span>Single-tenant access · assigned team members only · no public signup</span></div>
+      <p className="login-intro">{devLoginConfigured ? "Use the temporary local MeshDefend account to access the workspace." : "Use your assigned MeshDefend Microsoft work account to access market intelligence, inbound workflows, and approvals."}</p>
+      {devLoginConfigured ? <DevLoginForm /> : entraConfigured ? <LoginButton /> : <div className="login-setup"><TriangleAlert size={17} /><span>Sign-in is not configured. Set the server-side values listed in <code>.env.example</code>.</span></div>}
+      <div className="login-security"><ShieldCheck size={16} /><span>{devLoginConfigured ? "Local development only · member permissions · no public signup" : "Single-tenant access · assigned team members only · no public signup"}</span></div>
       <div className="login-divider" />
       <div className="login-footer"><span>Inbound engines active in this build phase</span><span>Outbound modules are roadmap-only</span></div>
     </section>

@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/sergebulaev/linkedin-skills",
+  "commit": "32083c0733e8850d3517bfe691b1e9870d37ba51",
+  "integration": "Original skill documents and Python library; application bridge lives outside this folder."
+}

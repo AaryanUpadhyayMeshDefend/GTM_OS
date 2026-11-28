@@ -1,0 +1,418 @@
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import { ChatOpenAI } from "@langchain/openai";
+import type { Pool } from "pg";
+import { z } from "zod";
+
+export type AgentMessage = ["system" | "human", string];
+export type AgentStatus = "success" | "failed" | "retried";
+
+export function stripReasoningBlocks(text: string): string {
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+
+export function modelFor(agent: "fast" | "draft" | "voice" | "embedding") {
+  const groqActive =
+    process.env.LLM_CHAT_PROVIDER === "groq" ||
+    (!process.env.LLM_CHAT_PROVIDER && Boolean(process.env.GROQ_API_KEY) && !process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY);
+  const defaultGroqModel = process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
+
+  if (agent === "embedding") return process.env.LLM_EMBEDDING_MODEL || "gemini-embedding-2";
+  if (agent === "voice") {
+    return (!groqActive && process.env.TEJAS_FINE_TUNED_MODEL_ID) || process.env.LLM_VOICE_MODEL || (groqActive ? defaultGroqModel : "gemini-3.5-flash-lite");
+  }
+  if (agent === "draft") {
+    return process.env.LLM_DRAFT_MODEL || (groqActive ? defaultGroqModel : "gemini-3.5-flash-lite");
+  }
+  return process.env.LLM_FAST_MODEL || (groqActive ? defaultGroqModel : "gemini-3.5-flash-lite");
+}
+
+export const isOpenAIModel = (model: string) => model.startsWith("gpt-") || model.startsWith("ft:gpt-");
+
+export function groqApiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = [
+    env.GROQ_API_KEY,
+    env.GROQ_API_KEY_2,
+    ...(env.GROQ_API_KEYS ? env.GROQ_API_KEYS.split(",") : []),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const key = (item ?? "").trim();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+export function groqClientConfigs(
+  env: NodeJS.ProcessEnv = process.env,
+  model = "",
+): Array<{ apiKey: string; baseURL: string }> {
+  const keys = groqApiKeys(env);
+  if (keys.length === 0) return [];
+  const baseURL = "https://api.groq.com/openai/v1";
+  const useGroq =
+    env.LLM_CHAT_PROVIDER === "groq" ||
+    (!env.LLM_CHAT_PROVIDER && keys.length > 0 && !isOpenAIModel(model) && !env.GEMINI_API_KEY && !env.LITELLM_API_KEY);
+  return useGroq ? keys.map((apiKey) => ({ apiKey, baseURL })) : [];
+}
+
+export function chatClientConfig(env: NodeJS.ProcessEnv = process.env, model = "", keyIndex = 0) {
+  const groqKeys = groqApiKeys(env);
+  const useGroq =
+    env.LLM_CHAT_PROVIDER === "groq" ||
+    (!env.LLM_CHAT_PROVIDER && groqKeys.length > 0 && !isOpenAIModel(model) && !env.GEMINI_API_KEY && !env.LITELLM_API_KEY);
+  if (useGroq) {
+    if (groqKeys.length === 0) return null;
+    const idx = ((keyIndex % groqKeys.length) + groqKeys.length) % groqKeys.length;
+    return { apiKey: groqKeys[idx], baseURL: "https://api.groq.com/openai/v1" };
+  }
+  if (isOpenAIModel(model)) {
+    return env.OPENAI_API_KEY ? { apiKey: env.OPENAI_API_KEY, baseURL: "https://api.openai.com/v1" } : null;
+  }
+  const useGemini = env.LLM_CHAT_PROVIDER === "gemini" || (!env.LITELLM_BASE_URL && Boolean(env.GEMINI_API_KEY));
+  const apiKey = useGemini ? env.GEMINI_API_KEY : env.LITELLM_API_KEY;
+  if (!apiKey) return null;
+  return {
+    apiKey,
+    baseURL: (useGemini
+      ? "https://generativelanguage.googleapis.com/v1beta/openai"
+      : env.LITELLM_BASE_URL || "http://127.0.0.1:4000/v1").replace(/\/+$/, ""),
+  };
+}
+
+export function isChatModelConfigured(env: NodeJS.ProcessEnv = process.env, model = "") {
+  return chatClientConfig(env, model) !== null;
+}
+
+function chat(model: string) {
+  const config = chatClientConfig(process.env, model);
+  if (!config) throw new Error(isOpenAIModel(model) ? "Configure OPENAI_API_KEY for the selected OpenAI model." : "Configure GROQ_API_KEY, GEMINI_API_KEY, or LITELLM_API_KEY for the configured LLM endpoint.");
+  const useOpenAIResponses = config.baseURL === "https://api.openai.com/v1" && isOpenAIModel(model);
+  const isGroq = config.baseURL.includes("api.groq.com");
+  return new ChatOpenAI({
+    model,
+    ...(useOpenAIResponses
+      ? { useResponsesApi: true, ...(model.startsWith("gpt-6") ? { reasoning: { effort: "low" as const } } : {}) }
+      : { temperature: 0, maxTokens: isGroq ? 850 : 2500 }),
+    timeout: 120_000, maxRetries: 2,
+    apiKey: config.apiKey,
+    configuration: { baseURL: config.baseURL },
+  });
+}
+
+async function logAgent(pool: Pool, runId: string, agentName: string, model: string, started: number, status: AgentStatus, retryAttempt: number, summary: unknown) {
+  await pool.query(
+    `INSERT INTO agent_execution_logs (run_id, agent_name, model_used, latency_ms, retry_attempt, status, output_summary)
+     VALUES ($1::uuid,$2,$3,$4,$5,$6,$7::jsonb)`,
+    [runId, agentName, model, Math.max(0, Math.round(performance.now() - started)), retryAttempt, status, JSON.stringify({ ...(typeof summary === "object" && summary !== null ? summary : { result: summary }), ...(model.startsWith("gpt-") ? { reasoningEffort: "low" } : {}) })],
+  );
+}
+
+export async function addAgentLogOutcome(pool: Pool, runId: string, agentName: string, summary: Record<string, unknown>) {
+  await pool.query(
+    `UPDATE agent_execution_logs SET output_summary=output_summary || $3::jsonb
+     WHERE id=(SELECT id FROM agent_execution_logs WHERE run_id=$1::uuid AND agent_name=$2 ORDER BY created_at DESC LIMIT 1)`,
+    [runId, agentName, JSON.stringify(summary)],
+  );
+}
+
+export function structuredOutputSchema(schema: z.ZodType) {
+  // Gemini's grammar compiler can reject bounded strings inside fixed-size arrays; validate bounds locally instead.
+  return JSON.parse(JSON.stringify(z.toJSONSchema(schema), (key, value) =>
+    ["$schema", "minLength", "maxLength", "minItems", "maxItems"].includes(key) || (key === "format" && value === "uri") ? undefined : value,
+  )) as Record<string, unknown>;
+}
+
+function formatJsonSchemaHint(schema: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(schema);
+  } catch {
+    return "";
+  }
+}
+
+export function parseGroqJsonObjectPayload(rawText: string): unknown {
+  const cleaned = stripReasoningBlocks(rawText)
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  const slice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  return JSON.parse(slice);
+}
+
+export async function invokeStructured<T>(input: {
+  pool: Pool;
+  runId: string;
+  agentName: string;
+  model: string;
+  schema: z.ZodType<T>;
+  messages: AgentMessage[];
+  summary: (value: T) => Record<string, unknown>;
+  retryAttempt?: number;
+  fallbackModel?: string;
+  onValidationFailure?: (output:unknown)=>T;
+}): Promise<T> {
+  const { pool, runId, agentName, model, schema, messages } = input;
+  const retryAttempt = input.retryAttempt ?? 0;
+  const outputSchema = structuredOutputSchema(schema);
+  const attemptModel = async (modelId: string, fallback = false): Promise<T> => {
+    const config = chatClientConfig(process.env, modelId);
+    const isGroq = Boolean(config?.baseURL.includes("api.groq.com"));
+    let conversation = isGroq
+      ? [
+          ...messages,
+          [
+            "system",
+            `Return a single complete JSON object matching this exact JSON Schema (never truncate text mid-sentence): ${formatJsonSchemaHint(outputSchema)}`,
+          ] as AgentMessage,
+        ]
+      : messages;
+    for (let correction = 0; correction <= 1; correction++) {
+      const started = performance.now();
+      let usage: unknown = null;
+      try {
+        let response: { parsed: unknown; raw?: any };
+        for (let rateAttempt = 0; rateAttempt <= 2; rateAttempt++) {
+          try {
+            if (isGroq && config) {
+              // Groq strict json_schema (XGrammar) truncates string fields around ~1,460 chars; json_object + Zod preserves full completions.
+              const useOpenAIResponses = false;
+              void useOpenAIResponses;
+              const groqClient = new ChatOpenAI({
+                model: modelId,
+                temperature: 0,
+                maxTokens: 850,
+                timeout: 120_000,
+                maxRetries: 2,
+                apiKey: config.apiKey,
+                configuration: { baseURL: config.baseURL },
+                modelKwargs: { response_format: { type: "json_object" } },
+              });
+              const rawMsg = await groqClient.invoke(conversation);
+              const rawText =
+                typeof rawMsg.content === "string"
+                  ? rawMsg.content
+                  : Array.isArray(rawMsg.content)
+                    ? rawMsg.content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("")
+                    : String(rawMsg.content ?? "");
+              let parsedCandidate: unknown = null;
+              try {
+                parsedCandidate = parseGroqJsonObjectPayload(rawText);
+              } catch {
+                parsedCandidate = { __parseError: rawText.slice(0, 300) };
+              }
+              response = { parsed: parsedCandidate, raw: rawMsg };
+            } else {
+              response = await chat(modelId).withStructuredOutput(outputSchema, { name: "agent_output", method: "jsonSchema", strict: true, includeRaw: true }).invoke(conversation);
+            }
+            break;
+          } catch (invokeErr: any) {
+            const errMsg = invokeErr instanceof Error ? invokeErr.message : String(invokeErr || "");
+            const status = invokeErr?.status ?? invokeErr?.lc_error_code;
+            const isRateLimit = status === 429 || /\b429\b|rate limit|tokens per minute|try again in/i.test(errMsg);
+            if (!isRateLimit || rateAttempt === 2) throw invokeErr;
+            const matchSec = /try again in\s+(\d+(?:\.\d+)?)\s*s/i.exec(errMsg);
+            const waitMs = matchSec ? Math.min(25_000, Math.max(2_000, Math.ceil(Number(matchSec[1]) * 1000) + 500)) : (rateAttempt + 1) * 7_000;
+            await delay(waitMs);
+          }
+        }
+        usage = response!.raw && "usage_metadata" in response!.raw ? response!.raw.usage_metadata : null;
+        const parsed = schema.safeParse(response!.parsed);
+        if (!parsed.success) {
+          await logAgent(pool,runId,agentName,modelId,started,correction === 0 ? "retried" : "failed",retryAttempt,
+            { validationAttempt:correction,error:parsed.error.message.slice(0,500),usage });
+          if (correction === 1) {
+            if(input.onValidationFailure){
+              const safe=input.onValidationFailure(response!.parsed);
+              await logAgent(pool,runId,agentName,modelId,started,"retried",retryAttempt,{...input.summary(safe),validationSanitized:true,usage});
+              return safe;
+            }
+            throw parsed.error;
+          }
+          conversation = [...conversation,["human", `Your JSON response failed validation. Return corrected JSON only. Resolve each constraint: ${JSON.stringify(parsed.error.issues.map(({path,message})=>({path,message})))}`]];
+          continue;
+        }
+        await logAgent(pool,runId,agentName,modelId,started,retryAttempt || correction || fallback ? "retried" : "success",retryAttempt,
+          { ...input.summary(parsed.data),validationAttempt:correction,usage });
+        return parsed.data;
+      } catch (error) {
+        if (!(error instanceof z.ZodError)) await logAgent(pool,runId,agentName,modelId,started,"failed",retryAttempt,
+          { error:error instanceof Error ? error.message.slice(0,300) : "LLM call failed",usage });
+        throw error;
+      }
+    }
+    throw new Error("Structured response validation failed.");
+  };
+  try { return await attemptModel(model); }
+  catch (error) {
+    const fallback=input.fallbackModel;
+    if (!fallback || fallback===model || !isChatModelConfigured(process.env,fallback)) throw error;
+    return attemptModel(fallback,true);
+  }
+}
+
+export function vectorLiteral(vector: number[]) {
+  if (vector.length !== 1536 || vector.some((value) => !Number.isFinite(value))) throw new Error("The embedding provider returned an invalid 1536-dimensional vector.");
+  return `[${vector.join(",")}]`;
+}
+
+export type EmbeddingPurpose = "document" | "query";
+
+export function isEmbeddingConfigured() {
+  return modelFor("embedding") === "text-embedding-3-small"
+    ? Boolean(process.env.OPENAI_API_KEY)
+    : modelFor("embedding") === "gemini-embedding-2" && Boolean(process.env.GEMINI_API_KEY);
+}
+
+async function requestOpenAIEmbeddings(texts: string[]): Promise<number[][]> {
+  const response = await fetch("https://api.openai.com/v1/embeddings", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "text-embedding-3-small", input: texts, dimensions: 1536 }),
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!response.ok) throw new Error(response.status === 403
+    ? "The OpenAI project does not have access to text-embedding-3-small. Enable this model for the project or configure a key with embedding access."
+    : `OpenAI embeddings request failed (HTTP ${response.status}).`);
+  const parsed = z.object({ data: z.array(z.object({ index: z.number().int(), embedding: z.array(z.number()) })) }).parse(await response.json());
+  const ordered = parsed.data.sort((a, b) => a.index - b.index);
+  if (ordered.length !== texts.length || ordered.some((item, index) => item.index !== index)) throw new Error("OpenAI returned an incomplete embedding batch.");
+  return ordered.map(({ embedding }) => { vectorLiteral(embedding); return embedding; });
+}
+
+export function embeddingInput(text: string, purpose: EmbeddingPurpose) {
+  return purpose === "document" ? `title: none | text: ${text}` : `task: search result | query: ${text}`;
+}
+
+async function requestGeminiEmbeddings(texts: string[], purpose: EmbeddingPurpose): Promise<number[][]> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelFor("embedding")}:batchEmbedContents`;
+  const body = JSON.stringify({
+    requests: texts.map((text) => ({
+      model: `models/${modelFor("embedding")}`,
+      content: { parts: [{ text: embeddingInput(text, purpose) }] },
+      embedContentConfig: { outputDimensionality: 1536 },
+    })),
+  });
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "x-goog-api-key": process.env.GEMINI_API_KEY!, "Content-Type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (response.ok) {
+      const parsed = z.object({ embeddings: z.array(z.object({ values: z.array(z.number()) }).passthrough()) }).passthrough().parse(await response.json());
+      if (parsed.embeddings.length !== texts.length) throw new Error("Gemini returned an incomplete embedding batch.");
+      return parsed.embeddings.map(({ values }) => {
+        vectorLiteral(values);
+        return values;
+      });
+    }
+    const message = await response.text();
+    if (response.status === 400 && texts.length > 1) {
+      const middle = Math.ceil(texts.length / 2);
+      return [
+        ...await requestGeminiEmbeddings(texts.slice(0, middle), purpose),
+        ...await requestGeminiEmbeddings(texts.slice(middle), purpose),
+      ];
+    }
+    if (![429, 500, 502, 503, 504].includes(response.status) || attempt >= 3 || /per day|daily quota|limit:\s*0/i.test(message)) {
+      throw new Error(`Gemini embeddings request failed (HTTP ${response.status}).`);
+    }
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const retryInBody = Number(/retry in\s+([\d.]+)s/i.exec(message)?.[1]);
+    const waitMs = Number.isFinite(retryInBody) && retryInBody > 0
+      ? retryInBody * 1000 + 250
+      : Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * (2 ** attempt);
+    await delay(Math.min(waitMs, 60_000));
+  }
+}
+
+export async function embedTexts(
+  texts: string[],
+  trace?: { pool: Pool; runId: string; agentName: string },
+  purpose: EmbeddingPurpose = "document",
+): Promise<(number[] | null)[]> {
+  if (!texts.length) return [];
+  if (!isEmbeddingConfigured()) throw new Error("Configure the API key for the selected embedding model before ingestion.");
+  const started = performance.now();
+  try {
+    const vectors: number[][] = [];
+    for (let offset = 0; offset < texts.length; offset += 16) {
+      const batch = texts.slice(offset, offset + 16);
+      vectors.push(...await (modelFor("embedding") === "text-embedding-3-small" ? requestOpenAIEmbeddings(batch) : requestGeminiEmbeddings(batch, purpose)));
+    }
+    if (trace) await logAgent(trace.pool, trace.runId, trace.agentName, modelFor("embedding"), started, "success", 0, { inputCount: texts.length, vectorCount: vectors.length });
+    return vectors;
+  } catch (error) {
+    if (trace) await logAgent(trace.pool, trace.runId, trace.agentName, modelFor("embedding"), started, "failed", 0, { inputCount: texts.length, error: error instanceof Error ? error.message.slice(0, 300) : "Embedding request failed" });
+    throw error;
+  }
+}
+
+export function trimChatHistoryForBudget(
+  messages: Array<{ role: "user" | "assistant"; content: string }>,
+  opts?: { maxHistoryChars?: number; latestTurnPrefix?: string; latestCap?: number },
+): Array<["human" | "assistant", string]> {
+  const maxHistoryChars = opts?.maxHistoryChars ?? 2_200;
+  const latestCap = opts?.latestCap ?? 1_200;
+  const recent = messages.slice(-6);
+  if (recent.length === 0) return [];
+
+  const out: Array<["human" | "assistant", string]> = [];
+  let usedChars = 0;
+
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const m = recent[i];
+    const role: "human" | "assistant" = m.role === "assistant" ? "assistant" : "human";
+    const isLatest = i === recent.length - 1;
+    const perTurnCap = isLatest ? latestCap : role === "assistant" ? 420 : 500;
+    const prefix = isLatest && role === "human" && opts?.latestTurnPrefix ? opts.latestTurnPrefix : "";
+    const text = `${prefix}${m.content.trim().slice(0, perTurnCap)}`;
+
+    if (!isLatest && usedChars + text.length > maxHistoryChars) break;
+    usedChars += text.length;
+    out.unshift([role, text]);
+  }
+  return out;
+}
+
+export function normalizeChatRateLimitError(err: unknown): Error {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (/413|429|ITPM|OTPM|TPM|rate[_\s-]*limit|Request too large|tokens per minute/i.test(msg)) {
+    return new Error(
+      "Groq per-minute input/output token quota (7K input / 1K output TPM) is temporarily busy — wait ~15–20 seconds and retry.",
+    );
+  }
+  return err instanceof Error ? err : new Error(msg || "AI chat request failed.");
+}
+
+export async function invokeWithGroqCooldown<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    const status = (err as any)?.status ?? (err as any)?.lc_error_code;
+    const isQuota =
+      status === 429 ||
+      status === 413 ||
+      /413|429|ITPM|OTPM|TPM|rate[_\s-]*limit|try again in/i.test(msg);
+    if (!isQuota) throw err;
+    const matchSec = /try again in\s+(\d+(?:\.\d+)?)\s*s/i.exec(msg);
+    const waitMs = matchSec
+      ? Math.min(12_000, Math.max(2_000, Math.ceil(Number(matchSec[1]) * 1000) + 400))
+      : 4_500;
+    await delay(waitMs);
+    try {
+      return await fn();
+    } catch (retryErr) {
+      throw normalizeChatRateLimitError(retryErr);
+    }
+  }
+}

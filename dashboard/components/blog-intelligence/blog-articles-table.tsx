@@ -1,0 +1,607 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  tableFeatures,
+  useTable,
+  type ColumnDef,
+} from "@tanstack/react-table";
+import {
+  Search,
+  Bookmark,
+  BookOpen,
+  PenSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { BlogArticle } from "@/lib/blog-types";
+
+type BlogArticlesTableProps = {
+  articles: BlogArticle[];
+  onSelectArticle: (article: BlogArticle) => void;
+  onToggleSave: (articleId: string) => void;
+  selectedIds: Set<string>;
+  onSelectionChange: (selected: Set<string>) => void;
+};
+
+const features = tableFeatures({});
+
+type SortField = "date" | "title" | "source" | "reading_time";
+type SortOrder = "asc" | "desc";
+
+export function BlogArticlesTable({
+  articles,
+  onSelectArticle,
+  onToggleSave,
+  selectedIds,
+  onSelectionChange,
+}: BlogArticlesTableProps) {
+  const [searchTerm, setSearchTerm] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "past-month" | "past-week" | "today">("all");
+  const [sortField, setSortField] = useState<SortField>("date");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortOrder(field === "date" ? "desc" : "asc");
+    }
+    setPageIndex(0);
+  };
+
+  const filteredData = useMemo(() => {
+    let result = articles;
+    if (categoryFilter !== "all") {
+      if (categoryFilter === "saved") {
+        result = result.filter((a) => a.is_saved);
+      } else if (categoryFilter === "competitor") {
+        result = result.filter((a) => a.domain !== "meshdefend.com");
+      }
+    }
+    if (dateFilter !== "all") {
+      const now = Date.now();
+      const cutoffDays = dateFilter === "today" ? 1 : dateFilter === "past-week" ? 7 : 30;
+      const cutoffMs = now - cutoffDays * 24 * 60 * 60 * 1000;
+      result = result.filter((a) => {
+        const time = new Date(a.published_at).getTime();
+        return !Number.isNaN(time) && time >= cutoffMs;
+      });
+    }
+    if (searchTerm.trim()) {
+      const q = searchTerm.toLowerCase();
+      result = result.filter(
+        (a) =>
+          a.title.toLowerCase().includes(q) ||
+          a.author.toLowerCase().includes(q) ||
+          a.domain.toLowerCase().includes(q) ||
+          (a.summary && a.summary.toLowerCase().includes(q)) ||
+          (Array.isArray(a.tags) && a.tags.some((t) => t.toLowerCase().includes(q)))
+      );
+    }
+
+    // Apply Sorting
+    result = [...result].sort((a, b) => {
+      if (sortField === "date") {
+        const timeA = new Date(a.published_at).getTime() || 0;
+        const timeB = new Date(b.published_at).getTime() || 0;
+        return sortOrder === "asc" ? timeA - timeB : timeB - timeA;
+      }
+      if (sortField === "title") {
+        return sortOrder === "asc"
+          ? a.title.localeCompare(b.title)
+          : b.title.localeCompare(a.title);
+      }
+      if (sortField === "source") {
+        return sortOrder === "asc"
+          ? a.domain.localeCompare(b.domain)
+          : b.domain.localeCompare(a.domain);
+      }
+      if (sortField === "reading_time") {
+        const rA = a.reading_time_minutes || 0;
+        const rB = b.reading_time_minutes || 0;
+        return sortOrder === "asc" ? rA - rB : rB - rA;
+      }
+      return 0;
+    });
+
+    return result;
+  }, [articles, categoryFilter, dateFilter, searchTerm, sortField, sortOrder]);
+
+  const pagedData = useMemo(() => {
+    const start = pageIndex * pageSize;
+    return filteredData.slice(start, start + pageSize);
+  }, [filteredData, pageIndex]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredData.length / pageSize));
+
+  const toggleSelectAll = (checked: boolean) => {
+    if (checked) {
+      onSelectionChange(new Set(filteredData.map((a) => a.id)));
+    } else {
+      onSelectionChange(new Set());
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    const next = new Set(selectedIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onSelectionChange(next);
+  };
+
+  const columns = useMemo<ColumnDef<typeof features, BlogArticle>[]>(
+    () => [
+      {
+        id: "select",
+        header: () => (
+          <input
+            type="checkbox"
+            checked={
+              filteredData.length > 0 &&
+              filteredData.every((item) => selectedIds.has(item.id))
+            }
+            onChange={(e) => toggleSelectAll(e.target.checked)}
+            aria-label="Select all articles"
+            className="size-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
+          />
+        ),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            checked={selectedIds.has(row.original.id)}
+            onChange={(e) => {
+              e.stopPropagation();
+              toggleSelectOne(row.original.id);
+            }}
+            aria-label={`Select ${row.original.title}`}
+            className="size-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
+          />
+        ),
+      },
+      {
+        accessorKey: "published_at",
+        header: () => (
+          <button
+            type="button"
+            onClick={() => handleSort("date")}
+            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+          >
+            <span>Published</span>
+            {sortField === "date" ? (
+              sortOrder === "asc" ? (
+                <ArrowUp size={11} className="text-slate-900" />
+              ) : (
+                <ArrowDown size={11} className="text-slate-900" />
+              )
+            ) : (
+              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+            )}
+          </button>
+        ),
+        cell: ({ row }) => {
+          const date = new Date(row.original.published_at);
+          return (
+            <span className="text-slate-400 whitespace-nowrap text-[11px] font-mono">
+              {date.toLocaleDateString("en-IN", { month: "short", day: "2-digit" })}
+            </span>
+          );
+        },
+      },
+      {
+        accessorKey: "domain",
+        header: () => (
+          <button
+            type="button"
+            onClick={() => handleSort("source")}
+            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+          >
+            <span>Source</span>
+            {sortField === "source" ? (
+              sortOrder === "asc" ? (
+                <ArrowUp size={11} className="text-slate-900" />
+              ) : (
+                <ArrowDown size={11} className="text-slate-900" />
+              )
+            ) : (
+              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+            )}
+          </button>
+        ),
+        cell: ({ row }) => (
+          <span className="inline-flex items-center rounded border border-slate-200/70 bg-slate-100/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+            {row.original.domain}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "title",
+        header: () => (
+          <button
+            type="button"
+            onClick={() => handleSort("title")}
+            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+          >
+            <span>Article Title & Synthesis</span>
+            {sortField === "title" ? (
+              sortOrder === "asc" ? (
+                <ArrowUp size={11} className="text-slate-900" />
+              ) : (
+                <ArrowDown size={11} className="text-slate-900" />
+              )
+            ) : (
+              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+            )}
+          </button>
+        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div
+              className="cursor-pointer group min-w-[320px] py-1"
+              onClick={() => onSelectArticle(item)}
+            >
+              <div className="flex items-center gap-2">
+                <span className="truncate text-xs font-medium text-slate-900 group-hover:text-blue-600 transition-colors">
+                  {item.title}
+                </span>
+                {item.is_saved && (
+                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.2 text-[9px] font-medium text-slate-700 border border-slate-200">
+                    Saved
+                  </span>
+                )}
+              </div>
+              {item.summary && (
+                <p className="line-clamp-1 text-[11px] text-slate-500 mt-0.5">
+                  {item.summary}
+                </p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "author",
+        header: "Author",
+        cell: ({ row }) => (
+          <span className="truncate block max-w-[130px] text-slate-500 text-[11px]">
+            {row.original.author}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "reading_time_minutes",
+        header: () => (
+          <button
+            type="button"
+            onClick={() => handleSort("reading_time")}
+            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+          >
+            <span>Read</span>
+            {sortField === "reading_time" ? (
+              sortOrder === "asc" ? (
+                <ArrowUp size={11} className="text-slate-900" />
+              ) : (
+                <ArrowDown size={11} className="text-slate-900" />
+              )
+            ) : (
+              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+            )}
+          </button>
+        ),
+        cell: ({ row }) => (
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-mono">
+            <Clock size={11} /> {row.original.reading_time_minutes}m
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="block text-right">Actions</span>,
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSave(item.id);
+                }}
+                className={`grid size-7 place-items-center rounded-md transition-colors ${
+                  item.is_saved
+                    ? "text-slate-900 hover:bg-slate-100"
+                    : "text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                }`}
+                title={item.is_saved ? "Remove bookmark" : "Save to library"}
+              >
+                <Bookmark size={13} className={item.is_saved ? "fill-slate-900" : ""} />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectArticle(item);
+                }}
+                className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                title="Read article drawer"
+              >
+                <BookOpen size={13} />
+              </button>
+            </div>
+          );
+        },
+      },
+    ],
+    [filteredData, selectedIds, onSelectArticle, onToggleSave, sortField, sortOrder]
+  );
+
+  const table = useTable({
+    features,
+    data: pagedData,
+    columns,
+  });
+
+  const selectedRefParams = Array.from(selectedIds).join(",");
+
+  return (
+    <div className="space-y-3 relative pb-16">
+      {/* Table Toolbar */}
+      <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 shadow-2xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Search */}
+          <div className="relative flex-1 min-w-[240px] max-w-md">
+            <Search
+              size={13}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setPageIndex(0);
+              }}
+              placeholder="Search titles, authors, keywords..."
+              className="h-8.5 w-full rounded-md border border-slate-200 bg-white pl-9 pr-12 text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 focus:ring-1 focus:ring-slate-400"
+            />
+            <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-mono text-slate-400">
+              ⌘K
+            </kbd>
+          </div>
+
+          {/* Sorting Dropdown */}
+          <div className="flex items-center gap-1.5 rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-2xs">
+            <ArrowUpDown size={12} className="text-slate-400 shrink-0" />
+            <span className="text-[11px] text-slate-500 font-medium">Sort:</span>
+            <select
+              value={`${sortField}-${sortOrder}`}
+              onChange={(e) => {
+                const [f, o] = e.target.value.split("-") as [SortField, SortOrder];
+                setSortField(f);
+                setSortOrder(o);
+                setPageIndex(0);
+              }}
+              aria-label="Sort articles"
+              className="bg-transparent text-xs font-medium text-slate-800 outline-none cursor-pointer pr-1"
+            >
+              <option value="date-desc">Newest First</option>
+              <option value="date-asc">Oldest First</option>
+              <option value="title-asc">Title (A–Z)</option>
+              <option value="title-desc">Title (Z–A)</option>
+              <option value="source-asc">Source (A–Z)</option>
+              <option value="source-desc">Source (Z–A)</option>
+              <option value="reading_time-asc">Read Time (Shortest)</option>
+              <option value="reading_time-desc">Read Time (Longest)</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+          {/* Date Range Filter */}
+          <div className="flex flex-wrap items-center gap-1 rounded-md border border-slate-200/80 bg-slate-100/70 p-0.5">
+            {[
+              { id: "all", label: "Last 3 Months" },
+              { id: "past-month", label: "Past Month (30d)" },
+              { id: "past-week", label: "Past Week (7d)" },
+              { id: "today", label: "Today / 24h" },
+            ].map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => {
+                  setDateFilter(pill.id as any);
+                  setPageIndex(0);
+                }}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-all ${
+                  dateFilter === pill.id
+                    ? "bg-slate-900 text-white shadow-2xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Filter Segmented Control */}
+          <div className="flex items-center gap-1 rounded-md border border-slate-200/80 bg-slate-100/70 p-0.5">
+            {[
+              { id: "all", label: `All Feeds (${articles.length})` },
+              { id: "competitor", label: "Competitors" },
+              { id: "saved", label: `Saved (${articles.filter((a) => a.is_saved).length})` },
+            ].map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => {
+                  setCategoryFilter(pill.id);
+                  setPageIndex(0);
+                }}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-all ${
+                  categoryFilter === pill.id
+                    ? "bg-white text-slate-900 shadow-2xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* High-Density Data Table */}
+      <div className="rounded-lg border border-slate-200/90 bg-white overflow-hidden shadow-2xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <tr
+                  key={headerGroup.id}
+                  className="border-b border-slate-200/80 bg-slate-50/75 text-[11px] font-medium text-slate-500 uppercase tracking-wider"
+                >
+                  {headerGroup.headers.map((header) => (
+                    <th
+                      key={header.id}
+                      className="px-3 py-2.5 first:pl-3.5 last:pr-3.5 select-none"
+                    >
+                      <table.FlexRender header={header} />
+                    </th>
+                  ))}
+                </tr>
+              ))}
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {table.getRowModel().rows.length === 0 ? (
+                <tr>
+                  <td colSpan={columns.length} className="px-4 py-8 text-center text-xs text-slate-400">
+                    No articles found matching your query.
+                  </td>
+                </tr>
+              ) : (
+                table.getRowModel().rows.map((row) => (
+                  <tr
+                    key={row.id}
+                    className={`hover:bg-slate-50/70 transition-colors ${
+                      selectedIds.has(row.original.id) ? "bg-slate-100/60" : ""
+                    }`}
+                  >
+                    {row.getAllCells().map((cell) => (
+                      <td
+                        key={cell.id}
+                        className="px-3 py-2.5 first:pl-3.5 last:pr-3.5 align-middle"
+                      >
+                        <table.FlexRender cell={cell} />
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination Bar */}
+        <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/50 px-3.5 py-2 text-xs text-slate-500">
+          <div>
+            Showing{" "}
+            <span className="font-medium text-slate-700">
+              {pagedData.length}
+            </span>{" "}
+            of{" "}
+            <span className="font-medium text-slate-700">
+              {filteredData.length}
+            </span>{" "}
+            articles
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <span>Per page:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPageIndex(0);
+                }}
+                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 outline-none"
+              >
+                <option value={15}>15</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pageIndex <= 0}
+                onClick={() => setPageIndex((p) => p - 1)}
+                className="h-7 w-7 p-0 border-slate-200"
+                aria-label="Previous page"
+              >
+                <ChevronLeft size={13} />
+              </Button>
+              <span className="text-[11px] font-mono text-slate-500">
+                {pageIndex + 1} / {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pageIndex >= totalPages - 1}
+                onClick={() => setPageIndex((p) => p + 1)}
+                className="h-7 w-7 p-0 border-slate-200"
+                aria-label="Next page"
+              >
+                <ChevronRight size={13} />
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Floating Multi-Select Bottom Action Dock */}
+      {selectedIds.size > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3.5 rounded-full border border-slate-800 bg-slate-900/95 px-4.5 py-2 text-white shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-150">
+          <div className="flex items-center gap-2 pr-2 border-r border-slate-700">
+            <span className="size-2 rounded-full bg-emerald-400"></span>
+            <span className="text-xs font-medium text-slate-200">
+              <strong className="text-white font-semibold">{selectedIds.size}</strong> selected
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/blog-intelligence/draft?ref=${selectedRefParams}`}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1 text-xs font-semibold text-slate-950 hover:bg-slate-100 transition-colors shadow-2xs"
+            >
+              <PenSquare size={13} />
+              Draft Selected
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => onSelectionChange(new Set())}
+              className="text-xs text-slate-400 hover:text-white px-2 py-1 transition-colors"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

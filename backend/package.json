@@ -1,0 +1,31 @@
+{
+  "name": "meshdefend-gtm-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file=../.env --import tsx --watch src/server.ts",
+    "build": "tsc",
+    "test": "node --import tsx --test src/workers/linkedin-ingestion-worker.test.ts src/lib/llm.test.ts src/lib/agents/linkedin-formulas.test.ts src/lib/agents/linkedin-graph.test.ts src/lib/agents/consistency.test.ts src/lib/agents/draft-quality.test.ts src/services/blog-intelligence.test.ts src/services/super-intelligence.test.ts src/lib/skills/skills.test.ts src/services/knowledge-brain.test.ts src/lib/incident-utils.test.ts src/services/incident-pipeline.test.ts src/services/incident-dossier.test.ts src/routes/cyber-incidents.test.ts",
+    "import:retained-apify": "node --env-file=../.env --import tsx scripts/import-retained-apify-results.ts",
+    "import:tejas-knowledge": "node --env-file=../.env --import tsx scripts/import-tejas-knowledge.ts",
+    "import:tejas-derived-knowledge": "node --env-file=../.env --import tsx scripts/import-tejas-derived-knowledge.ts",
+    "test:tejas-memory": "node --env-file=../.env --import tsx scripts/verify-tejas-memory.ts",
+    "retry:corpus-embeddings": "node --env-file=../.env --import tsx scripts/retry-corpus-embeddings.ts",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@auth/core": "0.41.3",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.4",
+    "pg": "8.23.1",
+    "pg-boss": "^12.38.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "@types/pg": "^8.16.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}

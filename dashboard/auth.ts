@@ -1,5 +1,7 @@
 import NextAuth from "next-auth";
+import Credentials from "next-auth/providers/credentials";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
+import { timingSafeEqual } from "node:crypto";
 import { query } from "@/lib/db";
 
 const tenantId = process.env.ENTRA_TENANT_ID;
@@ -7,6 +9,39 @@ const clientId = process.env.ENTRA_CLIENT_ID;
 const clientSecret = process.env.ENTRA_CLIENT_SECRET;
 const accessAppRole = process.env.ENTRA_ACCESS_APP_ROLE ?? "GTM OS Access";
 const entraConfigured = Boolean(tenantId && clientId && clientSecret && process.env.AUTH_SECRET);
+const devEmail = process.env.DEV_LOGIN_EMAIL?.trim().toLowerCase();
+const devPassword = process.env.DEV_LOGIN_PASSWORD;
+const devUserId = "meshdefend-local-dev";
+export const isDevLoginConfigured =
+  (process.env.NODE_ENV !== "production" || process.env.CREDENTIALS_LOGIN_ENABLED === "true")
+  && process.env.DEV_LOGIN_ENABLED === "true"
+  && Boolean(devEmail && devPassword && process.env.AUTH_SECRET);
+
+async function ensureCredentialsUser(email: string): Promise<boolean> {
+  await query(
+    `INSERT INTO app_users (entra_oid, display_name, email)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (entra_oid) DO UPDATE
+     SET email = EXCLUDED.email, updated_at = now()`,
+    [devUserId, "MeshDefend Workspace User", email],
+  );
+  const access = await query<{ active: boolean }>(
+    "SELECT active FROM app_users WHERE entra_oid = $1",
+    [devUserId],
+  );
+  if (!access.rows[0]?.active) return false;
+  await query(
+    "INSERT INTO app_user_roles (entra_oid, role) VALUES ($1, 'member') ON CONFLICT DO NOTHING",
+    [devUserId],
+  );
+  return true;
+}
+
+function matchesSecret(candidate: string, expected: string): boolean {
+  const candidateBytes = Buffer.from(candidate);
+  const expectedBytes = Buffer.from(expected);
+  return candidateBytes.length === expectedBytes.length && timingSafeEqual(candidateBytes, expectedBytes);
+}
 
 type EntraProfile = Record<string, unknown> & {
   oid?: string;
@@ -59,14 +94,38 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   secret: process.env.AUTH_SECRET,
   trustHost: true,
   session: { strategy: "jwt", maxAge: 8 * 60 * 60 },
-  providers: entraConfigured ? [MicrosoftEntraID({
-    clientId: clientId!,
-    clientSecret: clientSecret!,
-    issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
-    authorization: { params: { scope: "openid profile email" } },
-  })] : [],
+  providers: [
+    ...(entraConfigured ? [MicrosoftEntraID({
+      clientId: clientId!,
+      clientSecret: clientSecret!,
+      issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
+      authorization: { params: { scope: "openid profile email" } },
+    })] : []),
+    ...(isDevLoginConfigured ? [Credentials({
+      credentials: {
+        email: { label: "Email", type: "email" },
+        password: { label: "Password", type: "password" },
+      },
+      async authorize(credentials) {
+        const email = typeof credentials.email === "string" ? credentials.email.trim().toLowerCase() : "";
+        const password = typeof credentials.password === "string" ? credentials.password : "";
+        if (!devEmail || !devPassword || email !== devEmail || !matchesSecret(password, devPassword)) return null;
+        return { id: devUserId, email: devEmail, name: "MeshDefend local member" };
+      },
+    })] : []),
+  ],
   callbacks: {
-    async signIn({ profile }) {
+    async signIn({ user, profile, account }) {
+      if (account?.provider === "credentials") {
+        if (!isDevLoginConfigured || user.id !== devUserId || user.email?.toLowerCase() !== devEmail) {
+          return false;
+        }
+        try {
+          return await ensureCredentialsUser(user.email ?? devEmail ?? "");
+        } catch {
+          return false;
+        }
+      }
       if (!entraConfigured || !profile) return false;
       try {
         return await ensureUser(profile as EntraProfile);
@@ -74,7 +133,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         return false;
       }
     },
-    async jwt({ token, profile }) {
+    async jwt({ token, profile, user }) {
+      if (user?.id === devUserId) {
+        token.sub = user.id;
+        token.email = user.email;
+        token.name = user.name;
+        return token;
+      }
       const entra = profile as EntraProfile | undefined;
       if (entra?.oid && entra.tid === tenantId) token.sub = entra.oid;
       return token;
