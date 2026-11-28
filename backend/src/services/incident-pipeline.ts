@@ -912,7 +912,7 @@ export async function runIncidentDigest(
 
       const incidentId = randomUUID();
       const dossierDefaults = buildInitialDossierDefaults(cand, raw.canonical_url);
-      await pool.query(
+      const insRes = await pool.query<{ id: string }>(
         `INSERT INTO cyber_incidents (
            id, group_key, victim, victim_normalized, title, kind, attack_type,
            country, sector, severity, incident_date, reported_date,
@@ -924,7 +924,17 @@ export async function runIncidentDigest(
            outreach_sensitivity, outreach_sensitivity_reason, next_action, is_material
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12::date, NOW(), NOW(), $13, $14, 1,
-                 $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
+                 $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+         ON CONFLICT (kind, group_key) DO UPDATE
+           SET last_seen_at = NOW(),
+               severity = CASE
+                 WHEN (CASE EXCLUDED.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)
+                    > (CASE cyber_incidents.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END)
+                 THEN EXCLUDED.severity
+                 ELSE cyber_incidents.severity
+               END,
+               incident_date = COALESCE(LEAST(cyber_incidents.incident_date, EXCLUDED.incident_date), cyber_incidents.incident_date, EXCLUDED.incident_date)
+         RETURNING id`,
         [
           incidentId,
           cand.group_key,
@@ -959,13 +969,15 @@ export async function runIncidentDigest(
           dossierDefaults.is_material,
         ],
       );
+      const effectiveIncidentId = insRes.rows[0]?.id ?? incidentId;
+      const wasConflictMerged = effectiveIncidentId !== incidentId;
       await pool.query(
         `INSERT INTO cyber_incident_sources (id, incident_id, source_name, title, canonical_url, published_at_utc, attribution_label)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (incident_id, canonical_url) DO NOTHING`,
         [
           randomUUID(),
-          incidentId,
+          effectiveIncidentId,
           raw.source_name,
           raw.title,
           raw.canonical_url,
@@ -973,12 +985,18 @@ export async function runIncidentDigest(
           raw.raw_meta?.attribution ?? null,
         ],
       );
+      if (wasConflictMerged) {
+        await pool.query(
+          `UPDATE cyber_incidents SET source_count = GREATEST(1, (SELECT count(*)::int FROM cyber_incident_sources WHERE incident_id = $1)) WHERE id = $1`,
+          [effectiveIncidentId],
+        );
+      }
       await pool.query(
         `UPDATE incident_raw_items SET digest_status = 'clustered', prefilter_passed = true, incident_id = $2 WHERE id = $1`,
-        [raw.id, incidentId],
+        [raw.id, effectiveIncidentId],
       );
       const insertedCluster: ExistingCluster = {
-        id: incidentId,
+        id: effectiveIncidentId,
         group_key: cand.group_key,
         victim_normalized: cand.victim_normalized,
         kind: cand.kind,
@@ -988,7 +1006,8 @@ export async function runIncidentDigest(
       };
       clusters.push(insertedCluster);
       clusterIndex.add(insertedCluster);
-      incidentsNew += 1;
+      if (wasConflictMerged) incidentsMerged += 1;
+      else incidentsNew += 1;
     };
 
     // Process 0-LLM structured feeds immediately (multi-row batched when > 5 items to avoid RTT bottlenecks)
@@ -1053,13 +1072,9 @@ export async function runIncidentDigest(
         const chunk = toInsert.slice(i, i + chunkSize);
         const incPlaceholders: string[] = [];
         const incParams: unknown[] = [];
-        const srcPlaceholders: string[] = [];
-        const srcParams: unknown[] = [];
-        const rawPlaceholders: string[] = [];
-        const rawParams: unknown[] = [];
 
         for (const item of chunk) {
-          const { incidentId, raw, cand, dossier } = item;
+          const { incidentId, cand, dossier } = item;
           const b = incParams.length;
           incPlaceholders.push(
             `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}, $${b + 7}, $${b + 8}, $${b + 9}, $${b + 10}, $${b + 11}::date, $${b + 12}::date, NOW(), NOW(), $${b + 13}, $${b + 14}, 1, $${b + 15}, $${b + 16}, $${b + 17}, $${b + 18}, $${b + 19}, $${b + 20}, $${b + 21}, $${b + 22}, $${b + 23}, $${b + 24}, $${b + 25}, $${b + 26}, $${b + 27}, $${b + 28}, $${b + 29}, $${b + 30}, $${b + 31})`,
@@ -1097,27 +1112,9 @@ export async function runIncidentDigest(
             dossier.next_action,
             dossier.is_material,
           );
-
-          const sb = srcParams.length;
-          srcPlaceholders.push(
-            `($${sb + 1}, $${sb + 2}, $${sb + 3}, $${sb + 4}, $${sb + 5}, $${sb + 6}, $${sb + 7})`,
-          );
-          srcParams.push(
-            randomUUID(),
-            incidentId,
-            raw.source_name,
-            raw.title,
-            raw.canonical_url,
-            raw.published_at_utc,
-            raw.raw_meta?.attribution ?? null,
-          );
-
-          const rb = rawParams.length;
-          rawPlaceholders.push(`($${rb + 1}, $${rb + 2})`);
-          rawParams.push(raw.id, incidentId);
         }
 
-        await pool.query(
+        const insBulkRes = await pool.query<{ id: string; kind: string; group_key: string }>(
           `INSERT INTO cyber_incidents (
              id, group_key, victim, victim_normalized, title, kind, attack_type,
              country, sector, severity, incident_date, reported_date,
@@ -1129,15 +1126,64 @@ export async function runIncidentDigest(
              outreach_sensitivity, outreach_sensitivity_reason, next_action, is_material
            )
            VALUES ${incPlaceholders.join(", ")}
-           ON CONFLICT (id) DO NOTHING`,
+           ON CONFLICT (kind, group_key) DO UPDATE
+             SET last_seen_at = NOW(),
+                 is_material = cyber_incidents.is_material OR EXCLUDED.is_material
+           RETURNING id, kind, group_key`,
           incParams,
         );
+        const resolvedIdByKey = new Map<string, string>(
+          (insBulkRes.rows ?? []).map((r) => [`${r.kind}:${r.group_key}`, r.id]),
+        );
+
+        const srcPlaceholders: string[] = [];
+        const srcParams: unknown[] = [];
+        const rawPlaceholders: string[] = [];
+        const rawParams: unknown[] = [];
+        const conflictMergedIds: string[] = [];
+
+        for (const item of chunk) {
+          const effectiveId = resolvedIdByKey.get(`${item.cand.kind}:${item.cand.group_key}`) ?? item.incidentId;
+          if (effectiveId !== item.incidentId) {
+            conflictMergedIds.push(effectiveId);
+            incidentsMerged += 1;
+          } else {
+            incidentsNew += 1;
+          }
+
+          const sb = srcParams.length;
+          srcPlaceholders.push(
+            `($${sb + 1}, $${sb + 2}, $${sb + 3}, $${sb + 4}, $${sb + 5}, $${sb + 6}, $${sb + 7})`,
+          );
+          srcParams.push(
+            randomUUID(),
+            effectiveId,
+            item.raw.source_name,
+            item.raw.title,
+            item.raw.canonical_url,
+            item.raw.published_at_utc,
+            item.raw.raw_meta?.attribution ?? null,
+          );
+
+          const rb = rawParams.length;
+          rawPlaceholders.push(`($${rb + 1}, $${rb + 2})`);
+          rawParams.push(item.raw.id, effectiveId);
+        }
+
         await pool.query(
           `INSERT INTO cyber_incident_sources (id, incident_id, source_name, title, canonical_url, published_at_utc, attribution_label)
            VALUES ${srcPlaceholders.join(", ")}
            ON CONFLICT (incident_id, canonical_url) DO NOTHING`,
           srcParams,
         );
+        if (conflictMergedIds.length > 0) {
+          await pool.query(
+            `UPDATE cyber_incidents ci
+                SET source_count = GREATEST(1, (SELECT count(*)::int FROM cyber_incident_sources s WHERE s.incident_id = ci.id))
+              WHERE ci.id = ANY($1::text[])`,
+            [[...new Set(conflictMergedIds)]],
+          );
+        }
         await pool.query(
           `UPDATE incident_raw_items AS r
               SET digest_status = 'clustered',
@@ -1147,7 +1193,6 @@ export async function runIncidentDigest(
             WHERE r.id = v.id`,
           rawParams,
         );
-        incidentsNew += chunk.length;
       }
 
       // Persist merges grouped by target incidentId so same-incident updates apply sequentially while disjoint incidents run concurrently

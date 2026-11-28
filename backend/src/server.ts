@@ -149,6 +149,7 @@ async function initialize() {
     ["011_cyber_incidents", "../db/011_cyber_incidents.sql"],
   ["012_cyber_incidents_briefs", "../db/012_cyber_incidents_briefs.sql"],
   ["013_cyber_incidents_saved", "../db/013_cyber_incidents_saved.sql"],
+  ["014_cyber_incidents_dedupe", "../db/014_cyber_incidents_dedupe.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

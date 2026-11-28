@@ -595,3 +595,68 @@ test("buildGroqEnrichLanes interleaves keys and models and getAdaptiveGroqPacing
   assert.equal(singleKeyPacing.batchSize, 5);
   assert.equal(singleKeyPacing.itemsPerMin, 55);
 });
+
+test("runIncidentDigest resolves ON CONFLICT (kind, group_key) merges cleanly onto existing incident IDs", async () => {
+  const insertedSourceIncidentIds: string[] = [];
+  let capturedInsertSql = "";
+  let recountedId = "";
+
+  const mockPool = {
+    async query(sql: string, params: any[] = []) {
+      if (sql.includes("FROM incident_pipeline_runs")) return { rows: [], rowCount: 0 };
+      if (sql.includes("INSERT INTO incident_pipeline_runs") || sql.includes("UPDATE incident_pipeline_runs")) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("FROM incident_raw_items r")) {
+        return {
+          rows: [
+            {
+              id: "raw-race-1",
+              source_id: "src-1",
+              source_name: "Ransomlook.io",
+              canonical_url: "https://ransomlook.io/victim/race-test",
+              title: "Acme Corp — qilin ransomware leak",
+              normalized_title: "acme corp qilin ransomware leak",
+              snippet: "Leak post",
+              published_at_utc: new Date("2026-11-28T06:00:00Z"),
+              raw_meta: {
+                structured: true,
+                structured_candidate: makeCandidate({
+                  victim: "Acme Corp",
+                  victim_normalized: "acme",
+                  group_key: "qilin-acme-ransomware",
+                }),
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("UPDATE cyber_incidents SET source_count")) {
+        recountedId = params[0];
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("FROM cyber_incident_sources")) return { rows: [], rowCount: 0 };
+      if (sql.includes("FROM cyber_incidents")) return { rows: [], rowCount: 0 };
+      if (sql.includes("FROM incident_sources_registry")) return { rows: [], rowCount: 0 };
+      if (sql.includes("INSERT INTO cyber_incidents")) {
+        capturedInsertSql = sql;
+        // Simulate concurrent worker already holding existing-winner-id for (incident, qilin-acme-ransomware)
+        return { rows: [{ id: "existing-winner-id" }], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO cyber_incident_sources")) {
+        insertedSourceIncidentIds.push(params[1]);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("UPDATE incident_raw_items")) return { rows: [], rowCount: 1 };
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  } as unknown as Pool;
+
+  const out = await runIncidentDigest(mockPool, { maxItemsPerRun: 0, structuredLimit: 20 });
+  assert.match(capturedInsertSql, /ON CONFLICT \(kind, group_key\) DO UPDATE/);
+  assert.deepEqual(insertedSourceIncidentIds, ["existing-winner-id"]);
+  assert.equal(recountedId, "existing-winner-id");
+  assert.equal(out.incidentsNew, 0);
+  assert.equal(out.incidentsMerged, 1);
+});
