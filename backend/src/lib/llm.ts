@@ -30,12 +30,18 @@ export function modelFor(agent: "fast" | "draft" | "voice" | "embedding") {
 export const isOpenAIModel = (model: string) => model.startsWith("gpt-") || model.startsWith("ft:gpt-");
 
 export function groqApiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+  const numbered = Object.keys(env)
+    .map((k) => {
+      const m = k.match(/^GROQ_API_KEY_(\d+)$/);
+      return m ? { idx: Number.parseInt(m[1], 10), val: env[k] } : null;
+    })
+    .filter((x): x is { idx: number; val: string | undefined } => x !== null && Number.isFinite(x.idx))
+    .sort((a, b) => a.idx - b.idx)
+    .map((x) => x.val);
+
   const raw = [
     env.GROQ_API_KEY,
-    env.GROQ_API_KEY_2,
-    env.GROQ_API_KEY_3,
-    env.GROQ_API_KEY_4,
-    env.GROQ_API_KEY_5,
+    ...numbered,
     ...(env.GROQ_API_KEYS ? env.GROQ_API_KEYS.split(",") : []),
   ];
   const seen = new Set<string>();

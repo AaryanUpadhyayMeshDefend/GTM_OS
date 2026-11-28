@@ -359,6 +359,9 @@ export function getAdaptiveGroqPacing(
   // Ignore short <=45s TPM breathers in ETA/delay sizing so live estimates don't swing wildly mid-batch
   const stableHealthy = countHealthyGroqLanes(now, env, 45_000).healthy;
   const active = Math.max(1, healthy || stableHealthy);
+  if (active >= 11) {
+    return { batchSize: 6, batchDelayMs: 450, itemsPerMin: 165, healthyLanes: stableHealthy || healthy, totalLanes: total };
+  }
   if (active >= 7) {
     return { batchSize: 6, batchDelayMs: 900, itemsPerMin: 120, healthyLanes: stableHealthy || healthy, totalLanes: total };
   }
