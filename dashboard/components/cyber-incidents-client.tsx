@@ -1304,11 +1304,13 @@ export function CyberIncidentsClient() {
                       {incidents.map((inc) => {
                         const isSelected = selected?.id === inc.id;
                         return (
-                          <div key={inc.id} className="relative h-full">
+                          <div key={inc.id} className={selected ? "relative" : "relative h-full"}>
                             <button
                               type="button"
                               onClick={() => setSelectedId(inc.id)}
-                              className={`flex h-full w-full flex-col justify-between rounded-xl border p-3.5 text-left transition-all ${
+                              className={`w-full rounded-xl border p-3.5 text-left transition-all ${
+                                !selected ? "flex h-full flex-col justify-between" : ""
+                              } ${
                                 isSelected
                                   ? "border-slate-900 bg-white shadow-sm ring-1 ring-slate-900/10"
                                   : "border-slate-200/80 bg-white hover:border-slate-300"
