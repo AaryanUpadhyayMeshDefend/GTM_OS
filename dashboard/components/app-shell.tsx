@@ -168,6 +168,20 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   }, []);
 
   useEffect(() => {
+    if (pathname === "/login") return;
+    let active = true;
+    void fetch("/api/me", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.user) {
+          setUser((prev) => (prev && !prev.preview && d.user.preview ? prev : d.user));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [pathname]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -198,23 +212,23 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         aria-label={item.label}
         aria-current={active ? "page" : undefined}
         title={collapsed ? item.label : undefined}
-        className={`group relative flex h-9 w-full items-center rounded-md px-2.5 text-left text-xs font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
+        className={`group relative flex h-9.5 w-full items-center rounded-lg px-3 text-left text-[12.5px] font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
           collapsed ? "justify-center gap-0 lg:px-0" : "justify-between"
         } ${
           active
-            ? "bg-slate-900 text-white font-medium shadow-xs"
-            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            ? "bg-slate-900 text-white shadow-sm"
+            : "text-slate-600 hover:bg-slate-100/90 hover:text-slate-900"
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <Icon
-            size={15}
-            strokeWidth={active ? 2 : 1.7}
+            size={16}
+            strokeWidth={active ? 2.1 : 1.75}
             className={`shrink-0 transition-colors ${
-              active ? "text-white" : "text-slate-400 group-hover:text-slate-700"
+              active ? "text-white" : "text-slate-500 group-hover:text-slate-800"
             }`}
           />
-          <span className={collapsed ? "lg:sr-only" : "truncate text-xs tracking-tight"}>
+          <span className={collapsed ? "lg:sr-only" : "truncate text-[12.5px] tracking-tight"}>
             {item.label}
           </span>
         </div>
@@ -225,17 +239,17 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   const signOutButton = (
     <button
       type="button"
-      onClick={() => signOut({ redirectTo: "/login" })}
-      className="grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none"
+      onClick={() => void signOut({ redirectTo: "/login" })}
+      className="grid size-8 shrink-0 place-items-center rounded-lg border border-transparent text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none"
       aria-label="Sign out"
-      title="Sign out"
+      title="Log out"
     >
-      <LogOut size={14} strokeWidth={1.5} />
+      <LogOut size={15} strokeWidth={1.75} />
     </button>
   );
 
-  const displayUserName = !user || user.preview ? `${brandName} Team` : user.name;
-  const displayUserSubtitle = !user || user.preview ? "Internal workspace" : user.email || "Signed in";
+  const displayUserName = user?.name?.trim() || `${brandName} Team`;
+  const displayUserSubtitle = user?.email?.trim() || (user?.preview ? "Local preview" : "Workspace member");
 
   return (
     <ShellContext.Provider value={context}>
@@ -248,27 +262,29 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         >
           {/* Brand Header */}
           <div
-            className={`flex h-13 shrink-0 items-center border-b border-slate-200/80 px-3.5 ${
-              collapsed ? "justify-between gap-0 lg:px-2" : "gap-2.5"
+            className={`flex shrink-0 items-center border-b border-slate-200/80 px-3.5 ${
+              collapsed
+                ? "h-16 justify-between gap-2 lg:h-auto lg:flex-col lg:justify-center lg:gap-1.5 lg:px-2 lg:py-2.5"
+                : "h-16 gap-3"
             }`}
           >
             <Link
               href="/social-intelligence"
-              className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200/80 bg-white p-0.5 shadow-xs"
+              className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs"
             >
-              <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full object-contain" />
+              <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full scale-[1.35] object-contain" />
             </Link>
 
             <div className={`min-w-0 flex-1 ${collapsed ? "lg:hidden" : ""}`}>
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-xs font-semibold text-slate-900 tracking-tight">
+                <span className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
                   {brandName}
                 </span>
-                <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[9px] text-slate-500">
+                <span className="rounded bg-slate-900/5 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-600">
                   GTM
                 </span>
               </div>
-              <div className="truncate text-[10px] text-slate-400 font-normal">Cyber Resilience OS</div>
+              <div className="truncate text-[11px] font-medium text-slate-500">Cyber Resilience OS</div>
             </div>
 
             {/* Collapse button for desktop */}
@@ -315,62 +331,36 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             ))}
           </nav>
 
-          {/* Engine Status + User Footer */}
+          {/* User Footer */}
           <footer
-            className={`shrink-0 border-t border-slate-200/80 px-2.5 pt-2.5 space-y-2.5 ${
-              process.env.NODE_ENV === "development" ? "pb-14" : "pb-12 lg:pb-3"
+            className={`shrink-0 border-t border-slate-200/80 px-2.5 pt-2.5 ${
+              process.env.NODE_ENV === "development" ? "pb-16" : "pb-12 lg:pb-3"
             }`}
           >
-            {!collapsed ? (
-              <button
-                type="button"
-                onClick={() => setCopilotOpen(true)}
-                title="Open Super Intelligence Copilot (Ctrl+K)"
-                className="flex w-full items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100"
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <Sparkles className="size-3.5 text-emerald-600" />
-                  Super Intelligence
-                </span>
-                <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[9px] text-slate-500">
-                  Ctrl+K
-                </kbd>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setCopilotOpen(true)}
-                title="Open Super Intelligence Copilot (Ctrl+K)"
-                className="mx-auto flex size-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100"
-              >
-                <Sparkles className="size-3.5 text-emerald-600" />
-              </button>
-            )}
-
             {collapsed ? (
               <div className="flex flex-col items-center gap-2">
                 <div
-                  title={displayUserName}
-                  className="grid size-7 place-items-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-700 border border-slate-200"
+                  title={`${displayUserName} (${displayUserSubtitle})`}
+                  className="grid size-8 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white"
                 >
                   {initials(displayUserName)}
                 </div>
-                {user && !user.preview && signOutButton}
+                {signOutButton}
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-2 px-1">
-                <div className="grid size-7 shrink-0 place-items-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-700 border border-slate-200">
+              <div className="flex min-w-0 items-center gap-2.5 rounded-xl border border-slate-200/85 bg-slate-50/80 p-2">
+                <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
                   {initials(displayUserName)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-slate-800">
+                  <div className="truncate text-xs font-semibold text-slate-900">
                     {displayUserName}
                   </div>
-                  <div className="truncate text-[10px] text-slate-400">
+                  <div className="truncate text-[10.5px] text-slate-500">
                     {displayUserSubtitle}
                   </div>
                 </div>
-                {user && !user.preview && signOutButton}
+                {signOutButton}
               </div>
             )}
           </footer>
@@ -407,10 +397,10 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                   <Menu size={17} strokeWidth={1.5} />
                 </button>
                 <div className="flex items-center gap-2">
-                  <div className="flex size-6 items-center justify-center overflow-hidden rounded border border-slate-200/80 bg-white p-0.5 shadow-xs">
-                    <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full object-contain" />
+                  <div className="flex size-8 items-center justify-center overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs">
+                    <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full scale-[1.35] object-contain" />
                   </div>
-                  <span className="text-xs font-semibold text-slate-900 tracking-tight">{brandName}</span>
+                  <span className="text-[13px] font-semibold text-slate-900 tracking-tight">{brandName}</span>
                 </div>
               </div>
 

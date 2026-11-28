@@ -582,3 +582,53 @@ test("GET /api/cyber-incidents applies custom from/to date range, oldest sort or
     (err: unknown) => err instanceof ApiError && err.status === 400,
   );
 });
+
+test("POST /api/cyber-incidents/sync-24h runs 2-day collect with autoDeepBrief and GET /sync/status exposes auto schedule", async () => {
+  let capturedCollectDays: number | undefined;
+  let capturedAutoBrief: boolean | undefined;
+  const mockPool = {
+    async query(sql: string) {
+      if (sql.includes("FROM incident_pipeline_runs")) {
+        return { rows: [{ completed_at: new Date("2026-11-28T08:05:00Z") }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const { req, url } = makeReq("POST", "/api/cyber-incidents/sync-24h", {});
+  const out = makeRes();
+  await handleCyberIncidents(req, out.res, url, "owner-1", mockPool, {
+    runCollect: async (_db, opts) => {
+      capturedCollectDays = opts?.daysBack;
+      return { sourcesChecked: 10, itemsFetched: 42, itemsNewRaw: 8, itemsDedupedUrl: 2, alerts: [], records: [] } as any;
+    },
+    runDigest: async (_db, opts) => {
+      if (opts?.autoDeepBrief) capturedAutoBrief = true;
+      return {
+        runId: "r-1",
+        windowStart: "2026-11-28T00:00:00Z",
+        itemsScanned: 10,
+        itemsDeduped: 0,
+        itemsPassedFilter: 8,
+        incidentsNew: 3,
+        incidentsMerged: 2,
+        alerts: [],
+        errors: [],
+      };
+    },
+  });
+  assert.equal(out.json().status, 202);
+  assert.equal(out.json().data.mode, "24h");
+  assert.equal(out.json().data.daysBack, 2);
+
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(capturedCollectDays, 2);
+  assert.equal(capturedAutoBrief, true);
+
+  const stReq = makeReq("GET", "/api/cyber-incidents/sync/status");
+  const stOut = makeRes();
+  await handleCyberIncidents(stReq.req, stOut.res, stReq.url, "owner-1", mockPool);
+  assert.equal(stOut.json().status, 200);
+  assert.match(stOut.json().data.autoSchedule, /Daily 08:00 IST/);
+  assert.equal(stOut.json().data.lastAutoSyncAt !== null, true);
+});

@@ -4,9 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  ArrowUp,
   Bookmark,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Clock,
   Download,
   ExternalLink,
   FlaskConical,
@@ -213,6 +219,28 @@ const COUNTRY_NAME_BY_CODE: Record<string, string> = {
   GLOBAL: "Global",
 };
 
+const PAGE_SIZE = 120;
+
+function buildPageNumbers(current: number, total: number): Array<number | "ellipsis"> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, idx) => idx + 1);
+  }
+  const pages = new Set<number>([1, total, current - 1, current, current + 1]);
+  const sorted = Array.from(pages)
+    .filter((p) => p >= 1 && p <= total)
+    .sort((a, b) => a - b);
+  const out: Array<number | "ellipsis"> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const p = sorted[i]!;
+    const prev = sorted[i - 1];
+    if (prev !== undefined && p - prev > 1) {
+      out.push("ellipsis");
+    }
+    out.push(p);
+  }
+  return out;
+}
+
 function formatCountryDisplay(code?: string | null): string {
   const clean = (code || "").trim();
   if (!clean) return "Unknown";
@@ -235,7 +263,14 @@ export function CyberIncidentsClient() {
   // Data
   const [incidents, setIncidents] = useState<CyberIncident[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageJumpInput, setPageJumpInput] = useState<string>("1");
+  const [showScrollTop, setShowScrollTop] = useState<boolean>(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevFilterRef = useRef<string>("");
+  const hasAutoSelectedRef = useRef<boolean>(false);
   const [telemetry, setTelemetry] = useState<IncidentTelemetry>({
     total24h: 0,
     totalWindow: 0,
@@ -253,8 +288,15 @@ export function CyberIncidentsClient() {
 
   // Action states
   const [loading, setLoading] = useState<boolean>(true);
-  const [loadingMore, setLoadingMore] = useState<boolean>(false);
-  const [syncing, setSyncing] = useState<boolean>(false);
+  const [syncing24h, setSyncing24h] = useState<boolean>(false);
+  const [refreshingFeed, setRefreshingFeed] = useState<boolean>(false);
+  const [syncMeta, setSyncMeta] = useState<{
+    lastAutoSyncAt: string | null;
+    autoSchedule: string;
+  }>({
+    lastAutoSyncAt: null,
+    autoSchedule: "Every 2h & Daily 08:00 IST (Last 24h window)",
+  });
   const [backfilling, setBackfilling] = useState<boolean>(false);
   const [checkingProgress, setCheckingProgress] = useState<boolean>(false);
   const [lastStatusCheckAt, setLastStatusCheckAt] = useState<string | null>(null);
@@ -322,7 +364,7 @@ export function CyberIncidentsClient() {
     return qs;
   }, [timeMode, fromDate, toDate, sortOrder, subTab, kindParamForTab, country, eventFilter, nextActionFilter, searchQuery]);
 
-  const selected = incidents.find((i) => i.id === selectedId) ?? incidents[0] ?? null;
+  const selected = selectedId ? incidents.find((i) => i.id === selectedId) ?? null : null;
 
   useEffect(() => {
     if (selected) {
@@ -332,21 +374,40 @@ export function CyberIncidentsClient() {
     }
   }, [selected?.id, selected?.next_action, selected?.outreach_sensitivity, selected?.notes]);
 
-  const loadIncidents = useCallback(async () => {
+  useEffect(() => {
+    detailScrollRef.current?.scrollTo({ top: 0 });
+  }, [selected?.id]);
+
+  const loadIncidents = useCallback(async (pageToLoad = 1) => {
+    const safeTargetPage = Math.max(1, Math.round(pageToLoad));
     setLoading(true);
     try {
       const qs = buildFilterQs();
-      qs.set("limit", "120");
-      qs.set("offset", "0");
+      qs.set("limit", String(PAGE_SIZE));
+      qs.set("offset", String((safeTargetPage - 1) * PAGE_SIZE));
       const data = await apiFetch<{ incidents: CyberIncident[]; totalCount?: number; telemetry: IncidentTelemetry }>(
         `/api/cyber-incidents?${qs.toString()}`,
       );
+      if (data.incidents.length === 0 && safeTargetPage > 1) {
+        setCurrentPage(1);
+        setPageJumpInput("1");
+        return;
+      }
       setIncidents(data.incidents);
       setTotalCount(data.totalCount ?? data.incidents.length);
       setTelemetry(data.telemetry);
-      setSelectedId((prev) =>
-        prev && data.incidents.some((i) => i.id === prev) ? prev : data.incidents[0]?.id ?? null,
-      );
+      setPageJumpInput(String(safeTargetPage));
+      setSelectedId((prev) => {
+        if (!hasAutoSelectedRef.current) {
+          hasAutoSelectedRef.current = true;
+          return data.incidents[0]?.id ?? null;
+        }
+        if (prev === null) return null;
+        return data.incidents.some((i) => i.id === prev) ? prev : data.incidents[0]?.id ?? null;
+      });
+      listScrollRef.current?.scrollTo({ top: 0 });
+      detailScrollRef.current?.scrollTo({ top: 0 });
+      setShowScrollTop(false);
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not load incidents." });
     } finally {
@@ -354,27 +415,27 @@ export function CyberIncidentsClient() {
     }
   }, [buildFilterQs]);
 
-  const handleLoadMore = async () => {
-    setLoadingMore(true);
-    try {
-      const qs = buildFilterQs();
-      qs.set("limit", "120");
-      qs.set("offset", String(incidents.length));
-      const data = await apiFetch<{ incidents: CyberIncident[]; totalCount?: number }>(
-        `/api/cyber-incidents?${qs.toString()}`,
-      );
-      setIncidents((prev) => {
-        const seen = new Set(prev.map((p) => p.id));
-        return [...prev, ...data.incidents.filter((it) => !seen.has(it.id))];
-      });
-      if (typeof data.totalCount === "number") {
-        setTotalCount(data.totalCount);
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStart = totalCount === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const pageEnd = totalCount === 0 ? 0 : Math.min(pageStart + incidents.length - 1, totalCount);
+  const pageNumbers = buildPageNumbers(safePage, totalPages);
+
+  const goToPage = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.min(Math.max(1, Math.round(nextPage)), totalPages);
+      setPageJumpInput(String(clamped));
+      if (clamped !== currentPage) {
+        setCurrentPage(clamped);
+      } else {
+        listScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
       }
-    } catch (err) {
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not load more incidents." });
-    } finally {
-      setLoadingMore(false);
-    }
+    },
+    [currentPage, totalPages],
+  );
+
+  const scrollListToTop = () => {
+    listScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const refreshBackfillStatus = useCallback(async () => {
@@ -440,8 +501,17 @@ export function CyberIncidentsClient() {
   }, []);
 
   useEffect(() => {
-    void loadIncidents();
-  }, [loadIncidents]);
+    const filterSig = buildFilterQs().toString();
+    if (prevFilterRef.current !== filterSig) {
+      prevFilterRef.current = filterSig;
+      if (currentPage !== 1) {
+        setCurrentPage(1);
+        setPageJumpInput("1");
+        return;
+      }
+    }
+    void loadIncidents(currentPage);
+  }, [buildFilterQs, currentPage, loadIncidents]);
 
   useEffect(() => {
     if (subTab === "sources") {
@@ -486,11 +556,33 @@ export function CyberIncidentsClient() {
                 ? `Structured 180-day sources synced (${st.totalIncidents} total incidents). ${st.pendingUnstructured} news reports queued for background AI classification.`
                 : `180-day backfill completed (${st.totalIncidents} total incidents).`,
           });
-          await loadIncidents();
+          await loadIncidents(currentPage);
         }
       }
     }, 4000);
   }, [loadIncidents, refreshBackfillStatus, stopBackfillPolling]);
+
+  const refreshSyncStatus = useCallback(async () => {
+    try {
+      const st = await apiFetch<{
+        running: boolean;
+        lastAutoSyncAt?: string | null;
+        autoSchedule?: string;
+      }>("/api/cyber-incidents/sync/status");
+      setSyncMeta({
+        lastAutoSyncAt: st.lastAutoSyncAt ?? null,
+        autoSchedule: st.autoSchedule ?? "Every 2h & Daily 08:00 IST (Last 24h window)",
+      });
+      if (st.running) setSyncing24h(true);
+      return st;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSyncStatus();
+  }, [refreshSyncStatus]);
 
   useEffect(() => {
     void refreshBackfillStatus().then((st) => {
@@ -528,44 +620,41 @@ export function CyberIncidentsClient() {
     };
   }, [stopSyncPolling, stopBackfillPolling]);
 
-  const handleBackfill180d = async () => {
-    setBackfilling(true);
-    setFromDate("");
-    setToDate("");
-    setTimeMode("all");
-    setNotice({
-      kind: "info",
-      text: "Starting 180-day historical collection across structured and news feeds...",
-    });
+  const handleRefreshFeed = async () => {
+    setRefreshingFeed(true);
     try {
-      await apiFetch("/api/cyber-incidents/backfill-180d", { method: "POST" });
-      await refreshBackfillStatus();
-      startBackfillPolling();
-    } catch (err) {
-      setBackfilling(false);
-      setNotice({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Could not start 180-day backfill.",
-      });
+      await Promise.all([loadIncidents(currentPage), refreshSyncStatus()]);
+      setNotice({ kind: "success", text: "Feed refreshed with latest reports." });
+    } finally {
+      setRefreshingFeed(false);
     }
   };
 
-  const handleSyncFeed = async () => {
-    setSyncing(true);
-    setNotice({ kind: "info", text: "Refreshing feeds and clustering new reports in background..." });
+  const handleSyncLast24h = async () => {
+    setSyncing24h(true);
+    setFromDate("");
+    setToDate("");
+    setTimeMode("24h");
+    setNotice({ kind: "info", text: "Scraping last 24h disclosures & clustering new reports..." });
     try {
-      await apiFetch("/api/cyber-incidents/sync", { method: "POST" });
+      await apiFetch("/api/cyber-incidents/sync-24h", { method: "POST" });
       stopSyncPolling();
       syncPollRef.current = setInterval(async () => {
         try {
           const st = await apiFetch<{
             running: boolean;
             lastError: string | null;
+            lastAutoSyncAt?: string | null;
+            autoSchedule?: string;
             lastSummary: { incidentsNew: number; incidentsMerged: number; itemsFetched: number } | null;
           }>("/api/cyber-incidents/sync/status");
+          setSyncMeta({
+            lastAutoSyncAt: st.lastAutoSyncAt ?? null,
+            autoSchedule: st.autoSchedule ?? "Every 2h & Daily 08:00 IST (Last 24h window)",
+          });
           if (!st.running) {
             stopSyncPolling();
-            setSyncing(false);
+            setSyncing24h(false);
             if (st.lastError) {
               setNotice({ kind: "error", text: st.lastError });
             } else {
@@ -573,20 +662,20 @@ export function CyberIncidentsClient() {
               setNotice({
                 kind: "success",
                 text: s
-                  ? `Feed refreshed: ${s.incidentsNew} new reports, ${s.incidentsMerged} updates.`
-                  : "Feed refresh completed.",
+                  ? `Last 24h sync done: ${s.itemsFetched} items scanned, ${s.incidentsNew} new, ${s.incidentsMerged} updates.`
+                  : "Last 24h sync completed.",
               });
-              await loadIncidents();
+              await loadIncidents(currentPage);
             }
           }
         } catch {
           stopSyncPolling();
-          setSyncing(false);
+          setSyncing24h(false);
         }
       }, 3000);
     } catch (err) {
-      setSyncing(false);
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Sync failed." });
+      setSyncing24h(false);
+      setNotice({ kind: "error", text: err instanceof Error ? err.message : "24h sync failed." });
     }
   };
 
@@ -606,30 +695,27 @@ export function CyberIncidentsClient() {
     }
   };
 
-  const handleSaveDecision = async (dismiss = false) => {
+  const handleSaveDecision = async () => {
     if (!selected) return;
     setSaving(true);
     try {
       const res = await apiFetch<{ incident: CyberIncident }>(`/api/cyber-incidents/${selected.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          dismiss
-            ? { triage_status: "dismissed", next_action: "DISMISS", is_material: false }
-            : {
-                next_action: editNextAction,
-                outreach_sensitivity: editSensitivity,
-                notes: editNotes,
-                triage_status: editNextAction === "DISMISS" ? "dismissed" : "reviewing",
-              },
-        ),
+        body: JSON.stringify({
+          next_action: editNextAction,
+          outreach_sensitivity: editSensitivity,
+          notes: editNotes,
+          triage_status: editNextAction === "DISMISS" ? "dismissed" : "reviewing",
+        }),
       });
-      if (dismiss || res.incident.next_action === "DISMISS") {
+      if (res.incident.next_action === "DISMISS") {
         setIncidents((prev) => {
           const next = prev.filter((it) => it.id !== selected.id);
           setSelectedId(next[0]?.id ?? null);
           return next;
         });
+        setTotalCount((n) => Math.max(0, n - 1));
         setNotice({ kind: "success", text: `Removed "${selected.victim}" from feed.` });
       } else {
         setIncidents((prev) => prev.map((it) => (it.id === selected.id ? { ...it, ...res.incident } : it)));
@@ -662,6 +748,7 @@ export function CyberIncidentsClient() {
           }
           return filtered;
         });
+        setTotalCount((n) => Math.max(0, n - 1));
       } else {
         setIncidents((prev) =>
           prev.map((it) => (it.id === inc.id ? { ...it, is_saved: nextSaved } : it)),
@@ -795,21 +882,28 @@ export function CyberIncidentsClient() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">Cyber Incidents</h1>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Verified breach disclosures, operational disruption tracking, and outreach guidance.
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
+              <span>Verified breach disclosures, operational disruption tracking, and outreach guidance.</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                Auto 24h Sync: {syncMeta.autoSchedule}
+                {syncMeta.lastAutoSyncAt
+                  ? ` · Last sync ${new Date(syncMeta.lastAutoSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                  : ""}
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
-              onClick={handleBackfill180d}
-              disabled={backfilling}
+              onClick={handleRefreshFeed}
+              disabled={refreshingFeed}
               className="gap-1.5 bg-white text-xs"
-              title="Collect & classify 180 days of historical cyber incidents across all structured & news feeds"
+              title="Reload latest reports from the database"
             >
-              {backfilling ? <LoaderCircle size={14} className="animate-spin" /> : <History size={14} />}
-              Backfill 180d
+              {refreshingFeed ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              Refresh Feed
             </Button>
             <Button
               variant="outline"
@@ -823,12 +917,13 @@ export function CyberIncidentsClient() {
             </Button>
             <Button
               size="sm"
-              onClick={handleSyncFeed}
-              disabled={syncing}
+              onClick={handleSyncLast24h}
+              disabled={syncing24h}
               className="gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
+              title="Scrape and classify the last 24 hours of disclosures across all active sources"
             >
-              {syncing ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-              Refresh Feed
+              {syncing24h ? <LoaderCircle size={14} className="animate-spin" /> : <Clock size={14} />}
+              Last 24h Sync
             </Button>
           </div>
         </div>
@@ -1146,110 +1241,251 @@ export function CyberIncidentsClient() {
                 <ShieldAlert size={26} className="mx-auto text-slate-300" />
                 <p className="mt-2 text-sm font-medium text-slate-700">No matching reports found</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Adjust the time window or click Refresh Feed to pull recent disclosures.
+                  Adjust the time window or click Last 24h Sync to pull recent disclosures.
                 </p>
               </div>
             ) : (
               /* Master-Detail Independent Dual-Scroll Intelligence Workspace */
               <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-                {/* Left Column: Clean Scannable List with Bookmark Save Action */}
-                <div className="no-scrollbar space-y-2 lg:col-span-5 lg:max-h-[calc(100vh-17.5rem)] lg:min-h-[380px] lg:overflow-y-auto lg:pr-0.5">
-                  {incidents.map((inc) => {
-                    const isSelected = selected?.id === inc.id;
-                    return (
-                      <div key={inc.id} className="relative">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedId(inc.id)}
-                          className={`w-full rounded-xl border p-3.5 text-left transition-all ${
-                            isSelected
-                              ? "border-slate-900 bg-white shadow-sm ring-1 ring-slate-900/10"
-                              : "border-slate-200/80 bg-white hover:border-slate-300"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2 pr-8">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="truncate text-sm font-semibold text-slate-900">{inc.victim}</span>
-                                {inc.event_type === "UPDATE" && (
-                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                    UPDATE
+                {/* Left Column: Framed 120-per-Page Scrollable List with Pinned Pagination */}
+                <div
+                  className={`flex flex-col rounded-xl border border-slate-200/90 bg-slate-50/50 shadow-xs lg:h-[calc(100vh-11.5rem)] lg:min-h-[480px] lg:max-h-[840px] ${
+                    selected ? "lg:col-span-5" : "lg:col-span-12"
+                  }`}
+                >
+                  {/* Top Range & Quick Page Header */}
+                  <div className="flex shrink-0 items-center justify-between gap-2 rounded-t-xl border-b border-slate-200/80 bg-white px-3 py-2 text-xs text-slate-600">
+                    <div className="min-w-0 truncate">
+                      <span className="font-semibold text-slate-900">
+                        {pageStart.toLocaleString()}–{pageEnd.toLocaleString()}
+                      </span>{" "}
+                      of <span className="font-semibold text-slate-900">{totalCount.toLocaleString()}</span>
+                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                        {PAGE_SIZE}/pg
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => goToPage(safePage - 1)}
+                        disabled={safePage <= 1}
+                        aria-label="Previous page"
+                        title="Previous page"
+                        className="grid size-6.5 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <ChevronLeft size={13} />
+                      </button>
+                      <span className="min-w-[4.5rem] text-center text-[11px] font-medium text-slate-700">
+                        Page {safePage} / {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => goToPage(safePage + 1)}
+                        disabled={safePage >= totalPages}
+                        aria-label="Next page"
+                        title="Next page"
+                        className="grid size-6.5 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scrollable Feed Items */}
+                  <div className="relative min-h-0 lg:flex-1">
+                    <div
+                      ref={listScrollRef}
+                      onScroll={(e) => setShowScrollTop(e.currentTarget.scrollTop > 200)}
+                      className="feed-scrollbar h-full space-y-2 p-2 lg:overflow-y-auto lg:overscroll-contain"
+                    >
+                      {incidents.map((inc) => {
+                        const isSelected = selected?.id === inc.id;
+                        return (
+                          <div key={inc.id} className="relative">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedId(inc.id)}
+                              className={`w-full rounded-xl border p-3.5 text-left transition-all ${
+                                isSelected
+                                  ? "border-slate-900 bg-white shadow-sm ring-1 ring-slate-900/10"
+                                  : "border-slate-200/80 bg-white hover:border-slate-300"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2 pr-8">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-semibold text-slate-900">{inc.victim}</span>
+                                    {inc.event_type === "UPDATE" && (
+                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                        UPDATE
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 text-xs text-slate-500">
+                                    {inc.country} · {inc.sector} · {inc.reported_date}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 text-[11px] text-slate-400">
+                                  {inc.source_count} {inc.source_count === 1 ? "source" : "sources"}
+                                </span>
+                              </div>
+
+                              <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                                {inc.verified_attack_facts || inc.summary}
+                              </p>
+
+                              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                      ACTION_STYLE[inc.next_action] ?? ACTION_STYLE.INVESTIGATE
+                                    }`}
+                                  >
+                                    {inc.next_action}
                                   </span>
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                                      SENSITIVITY_STYLE[inc.outreach_sensitivity] ?? SENSITIVITY_STYLE.MODERATE
+                                    }`}
+                                  >
+                                    {inc.outreach_sensitivity} Sensitivity
+                                  </span>
+                                </div>
+                                {inc.deep_brief_status === "ready" && (
+                                  <span className="text-[10px] font-medium text-emerald-700">Full Brief Ready</span>
                                 )}
                               </div>
-                              <div className="mt-0.5 text-xs text-slate-500">
-                                {inc.country} · {inc.sector} · {inc.reported_date}
-                              </div>
-                            </div>
-                            <span className="shrink-0 text-[11px] text-slate-400">
-                              {inc.source_count} {inc.source_count === 1 ? "source" : "sources"}
-                            </span>
-                          </div>
+                            </button>
 
-                          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">
-                            {inc.verified_attack_facts || inc.summary}
-                          </p>
-
-                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                                  ACTION_STYLE[inc.next_action] ?? ACTION_STYLE.INVESTIGATE
-                                }`}
-                              >
-                                {inc.next_action}
-                              </span>
-                              <span
-                                className={`rounded border px-1.5 py-0.5 text-[10px] ${
-                                  SENSITIVITY_STYLE[inc.outreach_sensitivity] ?? SENSITIVITY_STYLE.MODERATE
-                                }`}
-                              >
-                                {inc.outreach_sensitivity} Sensitivity
-                              </span>
-                            </div>
-                            {inc.deep_brief_status === "ready" && (
-                              <span className="text-[10px] font-medium text-emerald-700">Full Brief Ready</span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleSaveIncident(inc);
+                              }}
+                              disabled={bookmarkingId === inc.id}
+                              aria-label={inc.is_saved ? `Unsave ${inc.victim}` : `Save ${inc.victim}`}
+                              title={inc.is_saved ? "Remove from Saved" : "Save incident"}
+                              className={`absolute right-3 top-3 rounded-md p-1.5 transition-colors ${
+                                inc.is_saved
+                                  ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
+                                  : "text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              }`}
+                            >
+                              <Bookmark size={14} fill={inc.is_saved ? "currentColor" : "none"} />
+                            </button>
                           </div>
+                        );
+                      })}
+                    </div>
+
+                    {showScrollTop && (
+                      <button
+                        type="button"
+                        onClick={scrollListToTop}
+                        aria-label="Scroll list to top"
+                        title="Back to top of page"
+                        className="absolute bottom-3 right-4 z-10 inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/95 px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur-xs transition-all hover:bg-slate-900 hover:text-white"
+                      >
+                        <ArrowUp size={12} />
+                        Top
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Pinned Bottom Pagination Controls (120 per page) */}
+                  {totalCount > 0 && (
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-slate-200/80 bg-white px-2.5 py-2 text-xs">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => goToPage(1)}
+                          disabled={safePage <= 1}
+                          aria-label="First page"
+                          title="First page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <ChevronsLeft size={13} />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => goToPage(safePage - 1)}
+                          disabled={safePage <= 1}
+                          aria-label="Previous page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <ChevronLeft size={13} />
+                        </button>
+
+                        {pageNumbers.map((item, idx) =>
+                          item === "ellipsis" ? (
+                            <span key={`el-${idx}`} className="px-1 text-[11px] text-slate-400">
+                              …
+                            </span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => goToPage(item)}
+                              aria-current={item === safePage ? "page" : undefined}
+                              className={`grid h-6.5 min-w-6.5 place-items-center rounded-md px-1.5 text-[11px] font-medium transition-colors ${
+                                item === safePage
+                                  ? "bg-slate-900 text-white"
+                                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              {item}
+                            </button>
+                          ),
+                        )}
 
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleToggleSaveIncident(inc);
-                          }}
-                          disabled={bookmarkingId === inc.id}
-                          aria-label={inc.is_saved ? `Unsave ${inc.victim}` : `Save ${inc.victim}`}
-                          title={inc.is_saved ? "Remove from Saved" : "Save incident"}
-                          className={`absolute right-3 top-3 rounded-md p-1.5 transition-colors ${
-                            inc.is_saved
-                              ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
-                              : "text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                          }`}
+                          onClick={() => goToPage(safePage + 1)}
+                          disabled={safePage >= totalPages}
+                          aria-label="Next page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <Bookmark size={14} fill={inc.is_saved ? "currentColor" : "none"} />
+                          <ChevronRight size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => goToPage(totalPages)}
+                          disabled={safePage >= totalPages}
+                          aria-label="Last page"
+                          title="Last page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <ChevronsRight size={13} />
                         </button>
                       </div>
-                    );
-                  })}
-                  {totalCount > 0 && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-600">
-                      <span>
-                        Showing <span className="font-medium text-slate-900">{incidents.length}</span> of{" "}
-                        <span className="font-medium text-slate-900">{totalCount}</span> reports
-                      </span>
-                      {incidents.length < totalCount && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={handleLoadMore}
-                          disabled={loadingMore}
-                          className="h-7 gap-1.5 bg-white px-2.5 text-xs"
+
+                      {totalPages > 1 && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const n = Number.parseInt(pageJumpInput, 10);
+                            if (Number.isFinite(n)) goToPage(n);
+                          }}
+                          className="flex items-center gap-1"
                         >
-                          {loadingMore && <LoaderCircle size={12} className="animate-spin" />}
-                          Load More
-                        </Button>
+                          <label htmlFor="incident-page-jump" className="text-[11px] text-slate-500">
+                            Go
+                          </label>
+                          <input
+                            id="incident-page-jump"
+                            type="number"
+                            min={1}
+                            max={totalPages}
+                            value={pageJumpInput}
+                            onChange={(e) => setPageJumpInput(e.target.value)}
+                            className="h-6.5 w-12 rounded-md border border-slate-200 bg-slate-50 px-1.5 text-center text-[11px] text-slate-800 focus:border-slate-900 focus:bg-white focus:outline-none"
+                          />
+                          <Button type="submit" variant="outline" size="sm" className="h-6.5 px-2 text-[11px]">
+                            Go
+                          </Button>
+                        </form>
                       )}
                     </div>
                   )}
@@ -1257,7 +1493,10 @@ export function CyberIncidentsClient() {
 
                 {/* Right Column: Independent Scrollable Full Intelligence Brief */}
                 {selected && (
-                  <div className="no-scrollbar rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-7 lg:max-h-[calc(100vh-17.5rem)] lg:min-h-[380px] lg:overflow-y-auto">
+                  <div
+                    ref={detailScrollRef}
+                    className="feed-scrollbar rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-7 lg:h-[calc(100vh-11.5rem)] lg:min-h-[480px] lg:max-h-[840px] lg:overflow-y-auto lg:overscroll-contain"
+                  >
                     {/* Report Header */}
                     <div className="border-b border-slate-100 p-5">
                       <div className="flex items-start justify-between gap-4">
@@ -1321,12 +1560,14 @@ export function CyberIncidentsClient() {
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
-                            onClick={() => handleSaveDecision(true)}
-                            disabled={saving}
-                            className="text-xs text-slate-500 hover:text-rose-700"
+                            variant="outline"
+                            onClick={() => setSelectedId(null)}
+                            aria-label="Close detail card"
+                            title="Close detail view"
+                            className="gap-1.5 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                           >
-                            Dismiss
+                            <X size={13} />
+                            Close
                           </Button>
                         </div>
                       </div>
@@ -1562,7 +1803,7 @@ export function CyberIncidentsClient() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <Button
                             size="sm"
-                            onClick={() => handleSaveDecision(false)}
+                            onClick={() => void handleSaveDecision()}
                             disabled={saving}
                             className="bg-slate-900 text-xs text-white hover:bg-slate-800"
                           >

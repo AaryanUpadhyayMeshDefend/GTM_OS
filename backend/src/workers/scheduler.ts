@@ -187,8 +187,12 @@ export async function registerBackgroundSchedulers(input: {
       retryDelay: 60,
     });
     await boss.work(incidentCollectQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
-      await runIncidentCollect(pool, { daysBack: 45 });
-      await drainPendingIncidentsWithLock(pool, { maxNewsItems: 48 });
+      await runIncidentCollect(pool, { daysBack: 2 });
+      await drainPendingIncidentsWithLock(pool, {
+        maxNewsItems: 48,
+        autoDeepBrief: true,
+        autoDeepBriefLimit: 4,
+      });
     });
     await boss.schedule(incidentCollectQueue, "0 */2 * * *", {}, {
       tz,
@@ -226,10 +230,11 @@ export async function registerBackgroundSchedulers(input: {
       retryDelay: 60,
     });
     await boss.work(incidentDigestQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+      await runIncidentCollect(pool, { daysBack: 2 });
       await drainPendingIncidentsWithLock(pool, {
-        maxNewsItems: 96,
+        maxNewsItems: 120,
         autoDeepBrief: true,
-        autoDeepBriefLimit: 5,
+        autoDeepBriefLimit: 10,
       });
     });
     await boss.schedule(incidentDigestQueue, "0 8 * * *", {}, {
@@ -240,7 +245,7 @@ export async function registerBackgroundSchedulers(input: {
       retryLimit: 1,
       retryDelay: 60,
     });
-    console.log(`Cyber Incidents collect (0 */2 * * *), 15m backlog drain (*/15 * * * *), and daily digest (0 8 * * * ${tz}) scheduled.`);
+    console.log(`Cyber Incidents 24h auto-collect (0 */2 * * *), 15m drain (*/15 * * * *), and daily 24h digest + briefs (0 8 * * * ${tz}) scheduled.`);
     void resumeBackfill180dIfPending(pool);
   } catch (err) {
     console.warn("[Cyber Incidents] Could not schedule collect/digest jobs:", err);

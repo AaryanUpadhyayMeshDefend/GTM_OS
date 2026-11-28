@@ -56,12 +56,14 @@ export type CyberIncidentRouteDeps = {
 
 const syncState: {
   running: boolean;
+  mode: "24h" | "full";
   startedAt: string | null;
   finishedAt: string | null;
   lastError: string | null;
   lastSummary: { incidentsNew: number; incidentsMerged: number; itemsFetched: number } | null;
 } = {
   running: false,
+  mode: "24h",
   startedAt: null,
   finishedAt: null,
   lastError: null,
@@ -785,9 +787,30 @@ export async function handleCyberIncidents(
     });
   }
 
-  // 8a. GET /api/cyber-incidents/sync/status — Poll non-blocking background sync progress
+  // 8a. GET /api/cyber-incidents/sync/status — Poll non-blocking background sync & daily 24h auto-scrape schedule
   if (method === "GET" && path === "/api/cyber-incidents/sync/status") {
-    return sendJson(response, 200, syncState);
+    let lastAutoSyncAt: string | null = syncState.finishedAt;
+    if (pool) {
+      try {
+        const lastRunRes = await pool.query<{ completed_at: Date | string }>(
+          `SELECT completed_at
+             FROM incident_pipeline_runs
+            WHERE status = 'completed' AND completed_at IS NOT NULL
+            ORDER BY completed_at DESC
+            LIMIT 1`,
+        );
+        const dbAt = lastRunRes.rows[0]?.completed_at;
+        if (dbAt) {
+          const iso = dbAt instanceof Date ? dbAt.toISOString() : new Date(dbAt).toISOString();
+          if (!lastAutoSyncAt || iso > lastAutoSyncAt) lastAutoSyncAt = iso;
+        }
+      } catch {}
+    }
+    return sendJson(response, 200, {
+      ...syncState,
+      lastAutoSyncAt,
+      autoSchedule: "Every 2h & Daily 08:00 IST (Last 24h window)",
+    });
   }
 
   // 8a-2. GET /api/cyber-incidents/backfill-180d/status — Poll full 180-day backfill & Groq queue drain telemetry
@@ -797,22 +820,34 @@ export async function handleCyberIncidents(
     return sendJson(response, 200, st);
   }
 
-  // 8b. POST /api/cyber-incidents/sync — Non-blocking Collect + Digest background run (prevents Next.js proxy 30s timeout)
-  if (method === "POST" && path === "/api/cyber-incidents/sync") {
+  // 8b. POST /api/cyber-incidents/sync (or /sync-24h) — Non-blocking Last-24h Collect + Digest + Deep Brief run
+  if (method === "POST" && (path === "/api/cyber-incidents/sync" || path === "/api/cyber-incidents/sync-24h")) {
     const db = requirePool(pool);
     if (syncState.running) {
       return sendJson(response, 202, { started: false, ...syncState });
     }
+    const body = (await readJson(request, 16_000).catch(() => ({}))) as Record<string, any>;
+    const rawDays = Number(url.searchParams.get("daysBack") ?? body?.daysBack);
+    const modeParam = (url.searchParams.get("mode") ?? body?.mode ?? "").toString().toLowerCase();
+    const is24hMode = path === "/api/cyber-incidents/sync-24h" || modeParam === "24h" || !Number.isFinite(rawDays);
+    const daysBack = is24hMode ? 2 : Math.min(45, Math.max(1, Math.round(rawDays)));
+    const enableDeepBrief = is24hMode || body?.autoDeepBrief === true;
+
     syncState.running = true;
+    syncState.mode = is24hMode ? "24h" : "full";
     syncState.startedAt = new Date().toISOString();
     syncState.finishedAt = null;
     syncState.lastError = null;
 
     void (async () => {
       try {
-        const col = await runCollect(db, { daysBack: 45 });
-        const dig1 = await runDigest(db, { maxItemsPerRun: 45 });
-        const dig2 = await runDigest(db, { maxItemsPerRun: 45 });
+        const col = await runCollect(db, { daysBack });
+        const dig1 = await runDigest(db, {
+          maxItemsPerRun: 60,
+          autoDeepBrief: enableDeepBrief,
+          autoDeepBriefLimit: 6,
+        });
+        const dig2 = await runDigest(db, { maxItemsPerRun: 60, autoDeepBrief: false });
         syncState.lastSummary = {
           incidentsNew: dig1.incidentsNew + dig2.incidentsNew,
           incidentsMerged: dig1.incidentsMerged + dig2.incidentsMerged,
@@ -826,7 +861,13 @@ export async function handleCyberIncidents(
       }
     })();
 
-    return sendJson(response, 202, { started: true, running: true, startedAt: syncState.startedAt });
+    return sendJson(response, 202, {
+      started: true,
+      running: true,
+      mode: syncState.mode,
+      daysBack,
+      startedAt: syncState.startedAt,
+    });
   }
 
   // 8c. POST /api/cyber-incidents/backfill-180d — Non-blocking 180-day historical collect + 0-LLM structured backfill + continuous AI drain
