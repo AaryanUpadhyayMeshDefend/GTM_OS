@@ -352,6 +352,82 @@ export function inferCountryFromText(text: string, fallback = "Unknown"): string
   return fallback;
 }
 
+const COUNTRY_CODE_MAP: Record<string, string> = {
+  US: "US",
+  USA: "US",
+  "U.S.": "US",
+  "U.S.A.": "US",
+  "UNITED STATES": "US",
+  "UNITED STATES OF AMERICA": "US",
+  AMERICA: "US",
+  IN: "IN",
+  IND: "IN",
+  INDIA: "IN",
+  UK: "UK",
+  GB: "UK",
+  GBR: "UK",
+  BRITAIN: "UK",
+  "GREAT BRITAIN": "UK",
+  ENGLAND: "UK",
+  "UNITED KINGDOM": "UK",
+  EU: "EU",
+  EUROPE: "EU",
+  "EUROPEAN UNION": "EU",
+  GLOBAL: "GLOBAL",
+  WORLDWIDE: "GLOBAL",
+  INTERNATIONAL: "GLOBAL",
+  UNKNOWN: "Unknown",
+  "N/A": "Unknown",
+  NONE: "Unknown",
+  NA: "Unknown",
+  AU: "AU",
+  AUS: "AU",
+  AUSTRALIA: "AU",
+  CA: "CA",
+  CAN: "CA",
+  CANADA: "CA",
+  DE: "DE",
+  GERMANY: "DE",
+  FR: "FR",
+  FRANCE: "FR",
+  JP: "JP",
+  JPN: "JP",
+  JAPAN: "JP",
+  SG: "SG",
+  SINGAPORE: "SG",
+  AE: "AE",
+  UAE: "AE",
+  "UNITED ARAB EMIRATES": "AE",
+  BR: "BR",
+  BRAZIL: "BR",
+  KR: "KR",
+  "SOUTH KOREA": "KR",
+  CN: "CN",
+  CHINA: "CN",
+  RU: "RU",
+  RUSSIA: "RU",
+  IL: "IL",
+  ISRAEL: "IL",
+  NL: "NL",
+  NETHERLANDS: "NL",
+  IT: "IT",
+  ITALY: "IT",
+  ES: "ES",
+  SPAIN: "ES",
+};
+
+/** Maps LLM country variants ("USA", "United States", "India", "GB") to canonical short codes. */
+export function normalizeIncidentCountry(raw: string | null | undefined): string {
+  const cleaned = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!cleaned) return "Unknown";
+  const upper = cleaned.toUpperCase();
+  if (COUNTRY_CODE_MAP[upper]) return COUNTRY_CODE_MAP[upper];
+  const parenIso = upper.match(/\(([A-Z]{2,4})\)$/);
+  if (parenIso && COUNTRY_CODE_MAP[parenIso[1]]) return COUNTRY_CODE_MAP[parenIso[1]];
+  if (/^[A-Z]{2}$/.test(upper)) return upper;
+  return upper.slice(0, 16);
+}
+
 export function mapCisaKevToIncident(entry: {
   cveID: string;
   vendorProject?: string;

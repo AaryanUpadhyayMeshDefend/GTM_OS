@@ -28,15 +28,17 @@ test("Groq routes all project models to api.groq.com when LLM_CHAT_PROVIDER=groq
   });
   assert.equal(chatClientConfig({ LLM_CHAT_PROVIDER: "groq" }, "qwen/qwen3.8-27b"), null);
 
-  const dualEnv = {
+  const multiEnv = {
     LLM_CHAT_PROVIDER: "groq",
     GROQ_API_KEY: "groq-key-1",
     GROQ_API_KEY_2: "groq-key-2",
+    GROQ_API_KEY_3: "groq-key-3",
   };
-  assert.deepEqual(groqApiKeys(dualEnv), ["groq-key-1", "groq-key-2"]);
-  assert.equal(groqClientConfigs(dualEnv, "qwen/qwen3.8-27b").length, 2);
-  assert.equal(chatClientConfig(dualEnv, "qwen/qwen3.8-27b", 0)?.apiKey, "groq-key-1");
-  assert.equal(chatClientConfig(dualEnv, "qwen/qwen3.8-27b", 1)?.apiKey, "groq-key-2");
+  assert.deepEqual(groqApiKeys(multiEnv), ["groq-key-1", "groq-key-2", "groq-key-3"]);
+  assert.equal(groqClientConfigs(multiEnv, "qwen/qwen3.8-27b").length, 3);
+  assert.equal(chatClientConfig(multiEnv, "qwen/qwen3.8-27b", 0)?.apiKey, "groq-key-1");
+  assert.equal(chatClientConfig(multiEnv, "qwen/qwen3.8-27b", 1)?.apiKey, "groq-key-2");
+  assert.equal(chatClientConfig(multiEnv, "qwen/qwen3.8-27b", 2)?.apiKey, "groq-key-3");
 });
 
 test("Luna uses the OpenAI key even when collection uses Gemini", () => {

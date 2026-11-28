@@ -3,12 +3,17 @@ import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import {
   ClusterIndex,
+  buildGroqEnrichLanes,
+  countHealthyGroqLanes,
   datesWithinDays,
   findMatchingCluster,
+  getAdaptiveGroqPacing,
+  parseGroqCooldownMs,
   prefilterAndDedupePendingNews,
+  resetGroqLaneCooldowns,
   runIncidentDigest,
 } from "./incident-pipeline.js";
-import type { NormalizedEnrichedCandidate } from "../lib/incident-utils.js";
+import { normalizeIncidentCountry, type NormalizedEnrichedCandidate } from "../lib/incident-utils.js";
 
 function makeCandidate(overrides: Partial<NormalizedEnrichedCandidate> = {}): NormalizedEnrichedCandidate {
   return {
@@ -502,4 +507,85 @@ test("prefilterAndDedupePendingNews drops noise and +/-21d duplicate titles whil
   assert.equal(out.scanned, 4);
   assert.deepEqual(markedFiltered, ["news-noise"]);
   assert.deepEqual(markedDups, ["news-dup"]);
+});
+
+test("normalizeIncidentCountry canonicalizes full country names and variants to ISO codes", () => {
+  assert.equal(normalizeIncidentCountry("United States"), "US");
+  assert.equal(normalizeIncidentCountry("USA"), "US");
+  assert.equal(normalizeIncidentCountry("United States (US)"), "US");
+  assert.equal(normalizeIncidentCountry("India"), "IN");
+  assert.equal(normalizeIncidentCountry("United Kingdom"), "UK");
+  assert.equal(normalizeIncidentCountry("Great Britain"), "UK");
+  assert.equal(normalizeIncidentCountry("European Union"), "EU");
+  assert.equal(normalizeIncidentCountry("sg"), "SG");
+  assert.equal(normalizeIncidentCountry("N/A"), "Unknown");
+  assert.equal(normalizeIncidentCountry(""), "Unknown");
+});
+
+test("parseGroqCooldownMs accurately separates TPD, TPM, ms suffixes, and 404s", () => {
+  const tpd = parseGroqCooldownMs(
+    "429 Rate limit reached for model qwen/qwen3.8-27b on tokens per day (TPD): Please try again in 7m59.21s.",
+  );
+  assert.equal(tpd.isRateLimitOrModelDead, true);
+  assert.equal(tpd.cooldownMs, 480_710);
+
+  const msOnly = parseGroqCooldownMs("429 Rate limit reached on tokens per minute (TPM): Please try again in 420ms.");
+  assert.equal(msOnly.isRateLimitOrModelDead, true);
+  assert.equal(msOnly.cooldownMs, 5_000); // clamped to minimum 5s TPM floor, NOT 420 minutes
+
+  const missingModel = parseGroqCooldownMs("404 The model `llama-3.1-8b-instant` does not exist or you do not have access.");
+  assert.equal(missingModel.isRateLimitOrModelDead, true);
+  assert.equal(missingModel.cooldownMs, 3_600_000);
+
+  const nonQuota = parseGroqCooldownMs("ZodError: invalid json field");
+  assert.equal(nonQuota.isRateLimitOrModelDead, false);
+  assert.equal(nonQuota.cooldownMs, 0);
+});
+
+test("buildGroqEnrichLanes interleaves keys and models and getAdaptiveGroqPacing scales with healthy lanes", () => {
+  resetGroqLaneCooldowns();
+  const triEnv = {
+    GROQ_API_KEY: "gsk_test_key_one",
+    GROQ_API_KEY_2: "gsk_test_key_two",
+    GROQ_API_KEY_3: "gsk_test_key_three",
+    GROQ_MODEL: "qwen/qwen3.8-27b",
+  } as NodeJS.ProcessEnv;
+
+  const lanes = buildGroqEnrichLanes(triEnv);
+  assert.equal(lanes.length, 9);
+  assert.deepEqual(
+    lanes.map((l) => l.laneId),
+    [
+      "groq-k0:openai/gpt-oss-120b",
+      "groq-k1:openai/gpt-oss-120b",
+      "groq-k2:openai/gpt-oss-120b",
+      "groq-k0:openai/gpt-oss-20b",
+      "groq-k1:openai/gpt-oss-20b",
+      "groq-k2:openai/gpt-oss-20b",
+      "groq-k0:qwen/qwen3.8-27b",
+      "groq-k1:qwen/qwen3.8-27b",
+      "groq-k2:qwen/qwen3.8-27b",
+    ],
+  );
+
+  const triFull = getAdaptiveGroqPacing(Date.now(), triEnv);
+  assert.equal(triFull.batchSize, 4);
+  assert.equal(triFull.healthyLanes, 9);
+  assert.equal(triFull.itemsPerMin, 95);
+
+  const dualEnv = {
+    GROQ_API_KEY: "gsk_test_key_one",
+    GROQ_API_KEY_2: "gsk_test_key_two",
+    GROQ_MODEL: "qwen/qwen3.8-27b",
+  } as NodeJS.ProcessEnv;
+  const dualFull = getAdaptiveGroqPacing(Date.now(), dualEnv);
+  assert.equal(dualFull.batchSize, 4);
+  assert.equal(dualFull.healthyLanes, 6);
+  assert.equal(dualFull.itemsPerMin, 70);
+
+  const count = countHealthyGroqLanes(Date.now(), { GROQ_API_KEY: "gsk_single" } as NodeJS.ProcessEnv);
+  assert.equal(count.total, 3);
+  const singleKeyPacing = getAdaptiveGroqPacing(Date.now(), { GROQ_API_KEY: "gsk_single" } as NodeJS.ProcessEnv);
+  assert.equal(singleKeyPacing.batchSize, 4);
+  assert.equal(singleKeyPacing.itemsPerMin, 48);
 });

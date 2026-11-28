@@ -7,13 +7,13 @@ import {
   chatClientConfig,
   groqApiKeys,
   groqClientConfigs,
-  invokeWithGroqCooldown,
   modelFor,
   parseGroqJsonObjectPayload,
   stripReasoningBlocks,
 } from "../lib/llm.js";
 import {
   buildInitialDossierDefaults,
+  normalizeIncidentCountry,
   normalizeVictimName,
   passesIncidentKeywordPrefilter,
   slugifyGroupKey,
@@ -315,37 +315,191 @@ export type UnstructuredBatchItem = {
   reportedDate: string;
 };
 
-let groqBatchKeyCursor = 0;
+export type GroqEnrichLane = {
+  laneId: string;
+  apiKey: string;
+  baseURL: string;
+  model: string;
+};
 
-/** Stage 6 multi-Groq-key round-robin & failover micro-batched enrichment with prompt-injection guard & Zod retry. */
+const DEFAULT_GROQ_ENRICH_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"] as const;
+
+let groqBatchKeyCursor = 0;
+const groqLaneBlockedUntil = new Map<string, number>();
+
+/** Clears in-memory Groq (key, model) lane cooldowns and rotation cursor (used in tests). */
+export function resetGroqLaneCooldowns(): void {
+  groqLaneBlockedUntil.clear();
+  groqBatchKeyCursor = 0;
+}
+
+/** Resolves ordered distinct Groq models for batch classification (gpt-oss buckets + configured fast model). */
+export function resolveGroqEnrichModels(env: NodeJS.ProcessEnv = process.env): string[] {
+  const rawOverride = env.GROQ_BATCH_MODELS?.trim();
+  const configuredFast = env.GROQ_MODEL?.trim() || modelFor("fast");
+  const list = rawOverride
+    ? rawOverride.split(",").map((s) => s.trim()).filter(Boolean)
+    : [...DEFAULT_GROQ_ENRICH_MODELS, configuredFast];
+  return [...new Set(list)];
+}
+
+/** Parses Groq HTTP 429/413/404 messages into per-lane cooldown durations distinguishing TPM vs TPD limits. */
+export function parseGroqCooldownMs(message: string): { isRateLimitOrModelDead: boolean; cooldownMs: number } {
+  const isModelOrAuthDead =
+    /\b(401|403|404)\b|model[_\s-]*not[_\s-]*found|decommissioned|invalid[_\s-]*api[_\s-]*key|does not exist/i.test(
+      message,
+    );
+  if (isModelOrAuthDead) {
+    return { isRateLimitOrModelDead: true, cooldownMs: 60 * 60_000 };
+  }
+  const isQuota =
+    /413|429|ITPM|OTPM|TPM|TPD|RPM|RPD|tokens per day|requests per day|rate[_\s-]*limit|quota|try again in/i.test(
+      message,
+    );
+  if (!isQuota) {
+    return { isRateLimitOrModelDead: false, cooldownMs: 0 };
+  }
+
+  const waitMatch = message.match(
+    /try again in\s+(?:(\d+(?:\.\d+)?)h)?\s*(?:(\d+(?:\.\d+)?)m(?!s))?\s*(?:(\d+(?:\.\d+)?)ms|(\d+(?:\.\d+)?)s)?/i,
+  );
+  let parsedMs = 0;
+  if (waitMatch && (waitMatch[1] || waitMatch[2] || waitMatch[3] || waitMatch[4])) {
+    const hours = Number(waitMatch[1] || 0);
+    const mins = Number(waitMatch[2] || 0);
+    const msecs = Number(waitMatch[3] || 0);
+    const secs = Number(waitMatch[4] || 0);
+    parsedMs = Math.ceil(hours * 3_600_000 + mins * 60_000 + secs * 1_000 + msecs) + 1_500;
+  }
+
+  const isDaily = /TPD|RPD|tokens per day|requests per day/i.test(message);
+  if (isDaily) {
+    return {
+      isRateLimitOrModelDead: true,
+      cooldownMs: Math.min(60 * 60_000, Math.max(5 * 60_000, parsedMs || 15 * 60_000)),
+    };
+  }
+  return {
+    isRateLimitOrModelDead: true,
+    cooldownMs: Math.min(5 * 60_000, Math.max(5_000, parsedMs || 20_000)),
+  };
+}
+
+/** Builds interleaved (model x Groq API key) lanes so consecutive batches balance both keys and model quotas. */
+export function buildGroqEnrichLanes(env: NodeJS.ProcessEnv = process.env): GroqEnrichLane[] {
+  const models = resolveGroqEnrichModels(env);
+  const keyConfigs = groqClientConfigs(env, models[0] || "openai/gpt-oss-120b");
+  const lanes: GroqEnrichLane[] = [];
+  for (const mdl of models) {
+    for (let keyIdx = 0; keyIdx < keyConfigs.length; keyIdx++) {
+      const cfg = keyConfigs[keyIdx];
+      lanes.push({
+        laneId: `groq-k${keyIdx}:${mdl}`,
+        apiKey: cfg.apiKey,
+        baseURL: cfg.baseURL,
+        model: mdl,
+      });
+    }
+  }
+  return lanes;
+}
+
+/** Returns ready vs total Groq lanes at a given timestamp (optional graceMs counts brief TPM breathers as available for ETA). */
+export function countHealthyGroqLanes(
+  now = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
+  graceMs = 0,
+): { total: number; healthy: number } {
+  const lanes = buildGroqEnrichLanes(env);
+  if (lanes.length === 0) return { total: 0, healthy: 0 };
+  const healthy = lanes.filter((l) => (groqLaneBlockedUntil.get(l.laneId) ?? 0) <= now + graceMs).length;
+  return { total: lanes.length, healthy };
+}
+
+/** Computes optimal batch size (~1.2K tok/batch), inter-batch pacing, and stable ETA throughput across active Groq lanes. */
+export function getAdaptiveGroqPacing(
+  now = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
+): { batchSize: number; batchDelayMs: number; itemsPerMin: number; healthyLanes: number; totalLanes: number } {
+  const { total, healthy } = countHealthyGroqLanes(now, env, 0);
+  if (total === 0) {
+    return { batchSize: 6, batchDelayMs: 1_500, itemsPerMin: 72, healthyLanes: 1, totalLanes: 1 };
+  }
+  // Ignore short <=45s TPM breathers in ETA/delay sizing so live estimates don't swing wildly mid-batch
+  const stableHealthy = countHealthyGroqLanes(now, env, 45_000).healthy;
+  const active = Math.max(1, healthy || stableHealthy);
+  if (active >= 7) {
+    return { batchSize: 4, batchDelayMs: 900, itemsPerMin: 95, healthyLanes: stableHealthy || healthy, totalLanes: total };
+  }
+  if (active >= 5) {
+    return { batchSize: 4, batchDelayMs: 1_600, itemsPerMin: 70, healthyLanes: stableHealthy || healthy, totalLanes: total };
+  }
+  if (active >= 3) {
+    return { batchSize: 4, batchDelayMs: 2_800, itemsPerMin: 48, healthyLanes: stableHealthy || healthy, totalLanes: total };
+  }
+  if (active === 2) {
+    return { batchSize: 4, batchDelayMs: 6_000, itemsPerMin: 26, healthyLanes: stableHealthy || healthy, totalLanes: total };
+  }
+  return { batchSize: 3, batchDelayMs: 14_000, itemsPerMin: 12, healthyLanes: stableHealthy || healthy, totalLanes: total };
+}
+
+/** Stage 6 multi-(key x model) Groq round-robin & per-lane cooldown failover enrichment with prompt-injection guard & Zod retry. */
 export async function enrichIncidentBatchWithLlm(
   batch: UnstructuredBatchItem[],
 ): Promise<Map<number, NormalizedEnrichedCandidate>> {
   const result = new Map<number, NormalizedEnrichedCandidate>();
   if (batch.length === 0) return result;
 
-  const model = modelFor("fast");
-  const groqConfigs = groqClientConfigs(process.env, model);
-  const fallbackConfig = groqConfigs.length === 0 ? chatClientConfig(process.env, model) : null;
-  if (groqConfigs.length === 0 && !fallbackConfig) {
+  const defaultModel = modelFor("fast");
+  const groqLanes = buildGroqEnrichLanes(process.env);
+  const fallbackConfig = groqLanes.length === 0 ? chatClientConfig(process.env, defaultModel) : null;
+  if (groqLanes.length === 0 && !fallbackConfig) {
     throw new Error("Configure GROQ_API_KEY in .env to run LLM incident enrichment.");
   }
 
-  const orderedConfigs =
-    groqConfigs.length > 0
-      ? (() => {
-          const start = groqBatchKeyCursor % groqConfigs.length;
-          groqBatchKeyCursor = (groqBatchKeyCursor + 1) % groqConfigs.length;
-          return groqConfigs.map((_, idx) => groqConfigs[(start + idx) % groqConfigs.length]);
-        })()
-      : [fallbackConfig!];
+  const allLanes: GroqEnrichLane[] =
+    groqLanes.length > 0
+      ? groqLanes
+      : [
+          {
+            laneId: `fallback:${defaultModel}`,
+            apiKey: fallbackConfig!.apiKey,
+            baseURL: fallbackConfig!.baseURL,
+            model: defaultModel,
+          },
+        ];
+
+  const selectOrderedLanes = (): GroqEnrichLane[] => {
+    const now = Date.now();
+    const ready = allLanes.filter((l) => (groqLaneBlockedUntil.get(l.laneId) ?? 0) <= now);
+    if (ready.length === 0) return [];
+    const start = groqBatchKeyCursor % ready.length;
+    groqBatchKeyCursor = (groqBatchKeyCursor + 1) % ready.length;
+    return ready.map((_, idx) => ready[(start + idx) % ready.length]);
+  };
+
+  let orderedLanes = selectOrderedLanes();
+  if (orderedLanes.length === 0) {
+    const now = Date.now();
+    const nextReadyAt = Math.min(...allLanes.map((l) => groqLaneBlockedUntil.get(l.laneId) ?? now));
+    const waitMs = Math.max(0, nextReadyAt - now);
+    if (waitMs > 30_000) {
+      const waitMins = Math.max(1, Math.ceil(waitMs / 60_000));
+      throw new Error(`All Groq enrichment lanes rate-limited; next lane resets in ~${waitMins}m.`);
+    }
+    await delay(waitMs + 300);
+    orderedLanes = selectOrderedLanes();
+    if (orderedLanes.length === 0) {
+      orderedLanes = allLanes.slice(0, 1);
+    }
+  }
 
   const itemsBlock = batch
     .map(
       (b) =>
         `<<<UNTRUSTED_FEED_ITEM idx=${b.idx} source="${b.sourceName}" reported="${b.reportedDate}">>>
-TITLE: ${b.title.slice(0, 180)}
-SNIPPET: ${b.snippet.slice(0, 260)}
+TITLE: ${b.title.slice(0, 150)}
+SNIPPET: ${b.snippet.slice(0, 175)}
 <<</UNTRUSTED_FEED_ITEM>>>`,
     )
     .join("\n\n");
@@ -358,7 +512,7 @@ Return ONLY compact valid JSON: {"items":[{
   "kind": "incident" | "vulnerability" | "threat_report" | "advisory" | "not_relevant",
   "type": "ransomware" | "data_breach" | "ddos" | "malware" | "phishing" | "espionage" | "supply_chain" | "vulnerability" | "other",
   "victim": string (affected organization or product, max 50 chars),
-  "country": string (ISO code "IN"|"US"|"UK"|"EU"|"GLOBAL"|"Unknown"),
+  "country": string (ISO-2 code "US"|"IN"|"UK"|"EU"|"AU"|"CA"|"DE"|"FR"|"JP"|"SG"|"GLOBAL"|"Unknown"),
   "sector": string (e.g. "BFSI"|"Healthcare"|"Energy"|"Government"|"IT/SaaS"|"Manufacturing"|"Retail"|"Unknown"),
   "severity": "low"|"medium"|"high"|"critical",
   "incident_date": "YYYY-MM-DD"|null,
@@ -375,24 +529,30 @@ Classification rules:
 - "advisory": Official CERT/gov alert.
 - "not_relevant": REJECT podcasts, webinars, hiring, funding, deals, opinion, guides, or routine non-security bug fixes.`;
 
-  const runWithConfig = async (cfg: { apiKey: string; baseURL: string }, useJsonMode: boolean) => {
+  const runWithConfig = async (cfg: GroqEnrichLane, useJsonMode: boolean) => {
     const isGroq = cfg.baseURL.includes("api.groq.com");
+    const isGptOss = cfg.model.startsWith("openai/gpt-oss");
+    const modelKwargs =
+      isGroq && useJsonMode
+        ? { response_format: { type: "json_object" }, ...(isGptOss ? { reasoning_effort: "low" } : {}) }
+        : isGroq && isGptOss
+          ? { reasoning_effort: "low" }
+          : undefined;
+
     const activeClient = new ChatOpenAI({
-      model,
+      model: cfg.model,
       temperature: 0,
-      maxTokens: isGroq ? 850 : 2200,
+      maxTokens: isGroq ? Math.max(950, batch.length * 260) : 2200,
       apiKey: cfg.apiKey,
       configuration: { baseURL: cfg.baseURL },
-      ...(isGroq && useJsonMode ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
+      ...(modelKwargs ? { modelKwargs } : {}),
       timeout: 45_000,
-      maxRetries: 1,
+      maxRetries: allLanes.length > 1 ? 0 : 1,
     });
-    const rawMsg = await invokeWithGroqCooldown(() =>
-      activeClient.invoke([
-        ["system", systemPrompt],
-        ["human", `Classify ALL ${batch.length} items below into JSON:\n\n${itemsBlock}`],
-      ]),
-    );
+    const rawMsg = await activeClient.invoke([
+      ["system", systemPrompt],
+      ["human", `Classify ALL ${batch.length} items below into JSON:\n\n${itemsBlock}`],
+    ]);
     const rawText =
       typeof rawMsg.content === "string"
         ? rawMsg.content
@@ -405,7 +565,7 @@ Classification rules:
 
   let parsed: z.infer<typeof LlmBatchResponseSchema> | null = null;
   let lastErr: unknown = null;
-  for (const cfg of orderedConfigs) {
+  for (const cfg of orderedLanes) {
     const isGroq = cfg.baseURL.includes("api.groq.com");
     try {
       parsed = await runWithConfig(cfg, isGroq);
@@ -413,9 +573,10 @@ Classification rules:
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isQuota = /413|429|ITPM|OTPM|TPM|rate[_\s-]*limit|quota|try again in/i.test(msg);
-      if (isQuota) {
-        // Fail over to the next Groq API key cleanly rather than hammering an exhausted key
+      const cooldown = parseGroqCooldownMs(msg);
+      if (cooldown.isRateLimitOrModelDead) {
+        // Put just this (key, model) bucket in cooldown and immediately fail over to the next healthy lane
+        groqLaneBlockedUntil.set(cfg.laneId, Date.now() + cooldown.cooldownMs);
         continue;
       }
       if (isGroq) {
@@ -424,6 +585,10 @@ Classification rules:
           break;
         } catch (retryErr) {
           lastErr = retryErr;
+          const retryCooldown = parseGroqCooldownMs(retryErr instanceof Error ? retryErr.message : String(retryErr));
+          if (retryCooldown.isRateLimitOrModelDead) {
+            groqLaneBlockedUntil.set(cfg.laneId, Date.now() + retryCooldown.cooldownMs);
+          }
         }
       }
     }
@@ -448,7 +613,7 @@ Classification rules:
       victim: cleanVictim,
       victim_normalized: normalizeVictimName(cleanVictim),
       title: src.title,
-      country: row.country.toUpperCase().slice(0, 16),
+      country: normalizeIncidentCountry(row.country),
       sector: row.sector,
       severity: row.severity,
       incident_date: row.incident_date && /^\d{4}-\d{2}-\d{2}$/.test(row.incident_date) ? row.incident_date : null,
@@ -1130,11 +1295,11 @@ export async function runIncidentDigest(
       }
     }
 
-    // Stage 6: Micro-batched Groq enrichment (3 items/batch; dual-key round-robin 10s pacing = ~20s/key)
+    // Stage 6: Adaptive multi-(key x model) micro-batched Groq enrichment
     const enrichFn = opts?.enrichFn ?? enrichIncidentBatchWithLlm;
-    const groqKeyTotal = groqApiKeys().length;
-    const batchDelayMs = opts?.batchDelayMs ?? (groqKeyTotal >= 2 ? 10_000 : 22_000);
-    const batchSize = 3;
+    const pacing = getAdaptiveGroqPacing();
+    const batchDelayMs = opts?.batchDelayMs ?? pacing.batchDelayMs;
+    const batchSize = pacing.batchSize;
 
     for (let i = 0; i < unstructuredQueue.length; i += batchSize) {
       if (i > 0 && batchDelayMs > 0) {
@@ -1156,8 +1321,9 @@ export async function runIncidentDigest(
           enrichedMap = await enrichFn(batchInput);
         } catch (firstErr) {
           const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-          if (/429|TPM|quota|rate.?limit/i.test(firstMsg) && batchDelayMs > 0) {
-            await delay(Math.max(batchDelayMs, 22_000));
+          const isAllExhaustedLong = /resets in ~\d+m/i.test(firstMsg);
+          if (!isAllExhaustedLong && /429|TPM|TPD|quota|rate.?limit/i.test(firstMsg) && batchDelayMs > 0) {
+            await delay(Math.min(Math.max(batchDelayMs * 2, 6_000), 12_000));
             enrichedMap = await enrichFn(batchInput);
           } else {
             throw firstErr;
@@ -1516,9 +1682,9 @@ export async function getBackfill180dStatus(pool: Pool): Promise<Backfill180dSta
   const c = countsRes.rows[0];
   const pendingUnstructured = Number(c?.pending_unstructured ?? 0);
   const groqKeyCount = groqApiKeys().length;
-  // 3 items/batch: 22s pacing per key (~9 items/min/key; ~18 items/min with >=2 keys)
-  const itemsPerMin = groqKeyCount >= 2 ? 18 : 9;
-  const estimatedMinutesRemaining = pendingUnstructured > 0 ? Math.max(1, Math.ceil(pendingUnstructured / itemsPerMin)) : 0;
+  const pacing = getAdaptiveGroqPacing();
+  const estimatedMinutesRemaining =
+    pendingUnstructured > 0 ? Math.max(1, Math.ceil(pendingUnstructured / pacing.itemsPerMin)) : 0;
   return {
     ...backfillState,
     pendingStructured: Number(c?.pending_structured ?? 0),
@@ -1575,8 +1741,6 @@ export async function startBackfill180dBackground(
       let pausedOnError = false;
       for (let waitTry = 0; waitTry < 18 && !lockAttemptDone; waitTry++) {
         const drainOutcome = await withDrainLock(pool, async () => {
-          const groqKeyTotal = groqApiKeys().length;
-          const batchDelayMs = groqKeyTotal >= 2 ? 10_000 : 22_000;
           for (let iter = 0; iter < 1500; iter++) {
             const remRes = await pool.query<{ cnt: number }>(
               `SELECT count(*)::int AS cnt
@@ -1588,8 +1752,7 @@ export async function startBackfill180dBackground(
             if ((remRes.rows[0]?.cnt ?? 0) === 0) break;
 
             const pass = await runIncidentDigest(pool, {
-              maxItemsPerRun: 9,
-              batchDelayMs,
+              maxItemsPerRun: 25,
               autoDeepBrief: false,
             });
             backfillState.newsProcessed += pass.itemsScanned;
@@ -1597,18 +1760,24 @@ export async function startBackfill180dBackground(
             backfillState.newsMerged += pass.incidentsMerged;
 
             if (pass.errors.length > 0 && pass.incidentsNew === 0 && pass.incidentsMerged === 0) {
-              // Cool down 35s once if Groq keys hit transient TPM limits before pausing
-              await delay(35_000);
+              const firstErrMsg = pass.errors[0]?.error ?? "Groq rate limit pause";
+              if (/resets in ~\d+m/i.test(firstErrMsg)) {
+                backfillState.lastError = firstErrMsg;
+                backfillState.phase = "paused_error";
+                pausedOnError = true;
+                break;
+              }
+              // Cool down briefly once if Groq lanes hit transient TPM limits before pausing
+              await delay(15_000);
               const retryPass = await runIncidentDigest(pool, {
-                maxItemsPerRun: 12,
-                batchDelayMs,
+                maxItemsPerRun: 25,
                 autoDeepBrief: false,
               });
               backfillState.newsProcessed += retryPass.itemsScanned;
               backfillState.newsNew += retryPass.incidentsNew;
               backfillState.newsMerged += retryPass.incidentsMerged;
               if (retryPass.errors.length > 0 && retryPass.incidentsNew === 0 && retryPass.incidentsMerged === 0) {
-                backfillState.lastError = retryPass.errors[0]?.error ?? "Groq rate limit pause";
+                backfillState.lastError = retryPass.errors[0]?.error ?? firstErrMsg;
                 backfillState.phase = "paused_error";
                 pausedOnError = true;
                 break;

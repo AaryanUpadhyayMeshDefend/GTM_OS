@@ -33,6 +33,9 @@ export function groqApiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = [
     env.GROQ_API_KEY,
     env.GROQ_API_KEY_2,
+    env.GROQ_API_KEY_3,
+    env.GROQ_API_KEY_4,
+    env.GROQ_API_KEY_5,
     ...(env.GROQ_API_KEYS ? env.GROQ_API_KEYS.split(",") : []),
   ];
   const seen = new Set<string>();
