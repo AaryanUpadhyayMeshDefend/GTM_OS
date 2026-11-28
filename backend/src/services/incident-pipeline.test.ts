@@ -522,12 +522,18 @@ test("normalizeIncidentCountry canonicalizes full country names and variants to 
   assert.equal(normalizeIncidentCountry(""), "Unknown");
 });
 
-test("parseGroqCooldownMs accurately separates TPD, TPM, ms suffixes, and 404s", () => {
+test("parseGroqCooldownMs accurately separates TPD, short rolling TPD waits, TPM, ms suffixes, and 404s", () => {
   const tpd = parseGroqCooldownMs(
     "429 Rate limit reached for model qwen/qwen3.8-27b on tokens per day (TPD): Please try again in 7m59.21s.",
   );
   assert.equal(tpd.isRateLimitOrModelDead, true);
   assert.equal(tpd.cooldownMs, 480_710);
+
+  const shortRollingTpd = parseGroqCooldownMs(
+    "429 Rate limit reached for model qwen/qwen3.8-27b on tokens per day (TPD): Limit 200000, Used 198973, Requested 1037. Please try again in 4.32s.",
+  );
+  assert.equal(shortRollingTpd.isRateLimitOrModelDead, true);
+  assert.equal(shortRollingTpd.cooldownMs, 5_820);
 
   const msOnly = parseGroqCooldownMs("429 Rate limit reached on tokens per minute (TPM): Please try again in 420ms.");
   assert.equal(msOnly.isRateLimitOrModelDead, true);
@@ -569,9 +575,9 @@ test("buildGroqEnrichLanes interleaves keys and models and getAdaptiveGroqPacing
   );
 
   const triFull = getAdaptiveGroqPacing(Date.now(), triEnv);
-  assert.equal(triFull.batchSize, 4);
+  assert.equal(triFull.batchSize, 6);
   assert.equal(triFull.healthyLanes, 9);
-  assert.equal(triFull.itemsPerMin, 95);
+  assert.equal(triFull.itemsPerMin, 120);
 
   const dualEnv = {
     GROQ_API_KEY: "gsk_test_key_one",
@@ -579,13 +585,13 @@ test("buildGroqEnrichLanes interleaves keys and models and getAdaptiveGroqPacing
     GROQ_MODEL: "qwen/qwen3.8-27b",
   } as NodeJS.ProcessEnv;
   const dualFull = getAdaptiveGroqPacing(Date.now(), dualEnv);
-  assert.equal(dualFull.batchSize, 4);
+  assert.equal(dualFull.batchSize, 6);
   assert.equal(dualFull.healthyLanes, 6);
-  assert.equal(dualFull.itemsPerMin, 70);
+  assert.equal(dualFull.itemsPerMin, 90);
 
   const count = countHealthyGroqLanes(Date.now(), { GROQ_API_KEY: "gsk_single" } as NodeJS.ProcessEnv);
   assert.equal(count.total, 3);
   const singleKeyPacing = getAdaptiveGroqPacing(Date.now(), { GROQ_API_KEY: "gsk_single" } as NodeJS.ProcessEnv);
-  assert.equal(singleKeyPacing.batchSize, 4);
-  assert.equal(singleKeyPacing.itemsPerMin, 48);
+  assert.equal(singleKeyPacing.batchSize, 5);
+  assert.equal(singleKeyPacing.itemsPerMin, 55);
 });

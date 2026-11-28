@@ -472,7 +472,7 @@ export function parseGroqCooldownMs(message: string): { isRateLimitOrModelDead: 
   if (isDaily) {
     return {
       isRateLimitOrModelDead: true,
-      cooldownMs: Math.min(60 * 60_000, Math.max(5 * 60_000, parsedMs || 15 * 60_000)),
+      cooldownMs: Math.min(60 * 60_000, Math.max(5_000, parsedMs || 10 * 60_000)),
     };
   }
   return {
