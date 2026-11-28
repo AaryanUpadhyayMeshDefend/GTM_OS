@@ -5,9 +5,11 @@ import {
   CSV_REPORT_HEADERS,
   CSV_REPORT_TITLE,
   escapeCsvCell,
+  extractArticleTextAndLinks,
   formatIncidentsCsv,
   generateDeepIncidentDossier,
   isOfficialDisclosureUrl,
+  resolveGoogleNewsUrl,
 } from "./incident-dossier.js";
 
 test("formatIncidentsCsv emits exact 18-column MeshDefend header, BOM, formula guard, and escapes commas/quotes", () => {
@@ -147,6 +149,8 @@ test("generateDeepIncidentDossier grounds prompt in ephemeral fetch, blocks hall
         outreach_sensitivity: "HIGH",
         outreach_sensitivity_reason: "HIGH: Manufacturing recovery active; defer outreach.",
         next_action: "DEFER UNTIL RECOVERY",
+        resoc_operational_fit: "HYPOTHESIS: Phased clean-room validation fits.",
+        clean_headline: "Osaki Electric confirms ransomware disruption at Saitama plant",
       };
     },
   });
@@ -155,7 +159,56 @@ test("generateDeepIncidentDossier grounds prompt in ephemeral fetch, blocks hall
   // Must replace hallucinated URL with real allowlisted official source URL
   assert.equal(out.dossier.official_source_url, "https://www.osaki.co.jp/ja/notice/20261120.html");
   assert.equal(out.dossier.next_action, "DEFER UNTIL RECOVERY");
+  assert.equal(out.dossier.resoc_operational_fit, "HYPOTHESIS: Phased clean-room validation fits.");
   assert.equal(savedParams[0], "inc-osaki");
   assert.equal(savedParams[12], "https://www.osaki.co.jp/ja/notice/20261120.html");
   assert.equal(savedParams[18], "DEFER UNTIL RECOVERY");
+  assert.equal(savedParams[19], "HYPOTHESIS: Phased clean-room validation fits.");
+  assert.equal(savedParams[20], "Osaki Electric confirms ransomware disruption at Saitama plant");
+});
+
+test("resolveGoogleNewsUrl unwraps DotsSplashUi batchexecute payloads safely", async () => {
+  const mockFetch = (async (url: string) => {
+    if (String(url).includes("/rss/articles/")) {
+      return {
+        ok: true,
+        url: String(url),
+        text: async () =>
+          `<div data-n-a-sg="sig123" data-n-a-ts="1795857144" data-n-a-id="CBMtest123"></div>`,
+      };
+    }
+    return {
+      ok: true,
+      url: String(url),
+      text: async () =>
+        `)]}'\n[["wrb.fr","Fbv4je","[\\"garturlres\\",\\"https://www.equinor.com/news/20261711-equinor-detected-cyber-attack\\",1]"]]`,
+    };
+  }) as unknown as typeof fetch;
+
+  const decoded = await resolveGoogleNewsUrl(
+    "https://news.google.com/rss/articles/CBMtest123?oc=5",
+    mockFetch,
+  );
+  assert.equal(decoded, "https://www.equinor.com/news/20261711-equinor-detected-cyber-attack");
+});
+
+test("extractArticleTextAndLinks tolerates empty article shells and captures outbound official notice URLs", () => {
+  const html = `
+    <html>
+      <body>
+        <nav>Menu Home Contact</nav>
+        <article></article>
+        <div class="content">
+          <p>Norwegian energy firm Equinor confirmed an IT cyberattack on 17 November 2026 18:55 CET and stated operations remained normal in its official update.</p>
+          <a href="https://www.equinor.com/news/20261711-equinor-detected-cyber-attack">Official statement</a>
+          <a href="https://twitter.com/share">Tweet</a>
+        </div>
+        <footer>Copyright notice</footer>
+      </body>
+    </html>
+  `;
+  const out = extractArticleTextAndLinks(html, "https://therecord.media/equinor-attack", "Equinor ASA", 2000);
+  assert.match(out.text, /Norwegian energy firm Equinor confirmed an IT cyberattack/);
+  assert.equal(out.text.includes("Menu Home"), false);
+  assert.deepEqual(out.outboundOfficialLinks, ["https://www.equinor.com/news/20261711-equinor-detected-cyber-attack"]);
 });

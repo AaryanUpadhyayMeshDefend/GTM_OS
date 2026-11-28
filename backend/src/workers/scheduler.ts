@@ -205,7 +205,11 @@ export async function registerBackgroundSchedulers(input: {
       retryLimit: 0,
     });
     await boss.work(incidentBacklogDrainQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
-      await drainPendingIncidentsWithLock(pool, { maxNewsItems: 28 });
+      await drainPendingIncidentsWithLock(pool, {
+        maxNewsItems: 28,
+        autoDeepBrief: true,
+        autoDeepBriefLimit: 4,
+      });
     });
     await boss.schedule(incidentBacklogDrainQueue, "*/15 * * * *", {}, {
       tz,

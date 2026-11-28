@@ -190,6 +190,35 @@ function hostnameLabel(url: string): string {
   }
 }
 
+const COUNTRY_NAME_BY_CODE: Record<string, string> = {
+  US: "United States (US)",
+  IN: "India (IN)",
+  UK: "United Kingdom (UK)",
+  NO: "Norway (NO)",
+  EU: "Europe (EU)",
+  AU: "Australia (AU)",
+  CA: "Canada (CA)",
+  DE: "Germany (DE)",
+  FR: "France (FR)",
+  JP: "Japan (JP)",
+  SG: "Singapore (SG)",
+  KR: "South Korea (KR)",
+  NL: "Netherlands (NL)",
+  IT: "Italy (IT)",
+  ES: "Spain (ES)",
+  BR: "Brazil (BR)",
+  AE: "UAE (AE)",
+  IL: "Israel (IL)",
+  SI: "Slovenia (SI)",
+  GLOBAL: "Global",
+};
+
+function formatCountryDisplay(code?: string | null): string {
+  const clean = (code || "").trim();
+  if (!clean) return "Unknown";
+  return COUNTRY_NAME_BY_CODE[clean.toUpperCase()] ?? clean;
+}
+
 export function CyberIncidentsClient() {
   const [subTab, setSubTab] = useState<ActiveSubTab>("incidents");
 
@@ -1243,13 +1272,19 @@ export function CyberIncidentsClient() {
                             >
                               {selected.event_type || "NEW"}
                             </span>
+                            {" "}
                             <span className="text-xs font-medium text-slate-500">
-                              {selected.country} · {selected.sector}
+                              {formatCountryDisplay(selected.country)} · {selected.sector}
                             </span>
                             <span className="text-xs text-slate-400">·</span>
                             <span className="text-xs capitalize text-slate-500">
                               {selected.attack_type.replace("_", " ")}
                             </span>
+                            {selected.deep_brief_status === "ready" && (
+                              <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                Deep Brief Ready
+                              </span>
+                            )}
                           </div>
                           <h2 className="text-lg font-semibold text-slate-900">{selected.victim}</h2>
                           <p className="text-xs text-slate-600">{selected.title}</p>
@@ -1371,6 +1406,16 @@ export function CyberIncidentsClient() {
                         </section>
                       )}
 
+                      {/* ResOC / Operational Fit Hypothesis */}
+                      {selected.resoc_operational_fit && (
+                        <section className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 px-3.5 py-2.5">
+                          <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-indigo-900">
+                            ResOC / Operational Fit Hypothesis
+                          </h3>
+                          <p className="leading-relaxed text-indigo-950">{selected.resoc_operational_fit}</p>
+                        </section>
+                      )}
+
                       {/* GTM Buying Roles & Outreach Guidance */}
                       <section className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
                         <div>
@@ -1426,6 +1471,30 @@ export function CyberIncidentsClient() {
                             </a>
                           )}
 
+                          {splitUrlList(selected.additional_source_urls)
+                            .filter(
+                              (u) =>
+                                u !== selected.official_source_url &&
+                                !selected.sources.some((s) => s.canonical_url === u),
+                            )
+                            .map((u) => (
+                              <a
+                                key={`add-${u}`}
+                                href={u}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 hover:bg-slate-50"
+                              >
+                                <div className="min-w-0 leading-relaxed">
+                                  <span className="mr-2 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                                    Direct Article
+                                  </span>
+                                  <span className="truncate text-slate-700">{hostnameLabel(u)}</span>
+                                </div>
+                                <ExternalLink size={13} className="shrink-0 text-slate-400" />
+                              </a>
+                            ))}
+
                           {selected.sources
                             .filter((s) => s.canonical_url !== selected.official_source_url)
                             .map((src) => (
@@ -1446,20 +1515,6 @@ export function CyberIncidentsClient() {
                                     </span>
                                   )}
                                 </div>
-                                <ExternalLink size={13} className="shrink-0 text-slate-400" />
-                              </a>
-                            ))}
-
-                          {selected.sources.length === 0 &&
-                            splitUrlList(selected.additional_source_urls).map((u) => (
-                              <a
-                                key={u}
-                                href={u}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50"
-                              >
-                                <span className="truncate text-slate-700">{u}</span>
                                 <ExternalLink size={13} className="shrink-0 text-slate-400" />
                               </a>
                             ))}

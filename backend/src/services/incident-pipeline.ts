@@ -4,12 +4,15 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
+  buildGroqModelLanes,
   chatClientConfig,
   groqApiKeys,
-  groqClientConfigs,
   modelFor,
+  parseGroqCooldownMs,
   parseGroqJsonObjectPayload,
+  resolveGroqEnrichModels,
   stripReasoningBlocks,
+  type GroqModelLane,
 } from "../lib/llm.js";
 import {
   buildInitialDossierDefaults,
@@ -315,14 +318,8 @@ export type UnstructuredBatchItem = {
   reportedDate: string;
 };
 
-export type GroqEnrichLane = {
-  laneId: string;
-  apiKey: string;
-  baseURL: string;
-  model: string;
-};
-
-const DEFAULT_GROQ_ENRICH_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"] as const;
+export type GroqEnrichLane = GroqModelLane;
+export { parseGroqCooldownMs, resolveGroqEnrichModels };
 
 let groqBatchKeyCursor = 0;
 const groqLaneBlockedUntil = new Map<string, number>();
@@ -333,75 +330,9 @@ export function resetGroqLaneCooldowns(): void {
   groqBatchKeyCursor = 0;
 }
 
-/** Resolves ordered distinct Groq models for batch classification (gpt-oss buckets + configured fast model). */
-export function resolveGroqEnrichModels(env: NodeJS.ProcessEnv = process.env): string[] {
-  const rawOverride = env.GROQ_BATCH_MODELS?.trim();
-  const configuredFast = env.GROQ_MODEL?.trim() || modelFor("fast");
-  const list = rawOverride
-    ? rawOverride.split(",").map((s) => s.trim()).filter(Boolean)
-    : [...DEFAULT_GROQ_ENRICH_MODELS, configuredFast];
-  return [...new Set(list)];
-}
-
-/** Parses Groq HTTP 429/413/404 messages into per-lane cooldown durations distinguishing TPM vs TPD limits. */
-export function parseGroqCooldownMs(message: string): { isRateLimitOrModelDead: boolean; cooldownMs: number } {
-  const isModelOrAuthDead =
-    /\b(401|403|404)\b|model[_\s-]*not[_\s-]*found|decommissioned|invalid[_\s-]*api[_\s-]*key|does not exist/i.test(
-      message,
-    );
-  if (isModelOrAuthDead) {
-    return { isRateLimitOrModelDead: true, cooldownMs: 60 * 60_000 };
-  }
-  const isQuota =
-    /413|429|ITPM|OTPM|TPM|TPD|RPM|RPD|tokens per day|requests per day|rate[_\s-]*limit|quota|try again in/i.test(
-      message,
-    );
-  if (!isQuota) {
-    return { isRateLimitOrModelDead: false, cooldownMs: 0 };
-  }
-
-  const waitMatch = message.match(
-    /try again in\s+(?:(\d+(?:\.\d+)?)h)?\s*(?:(\d+(?:\.\d+)?)m(?!s))?\s*(?:(\d+(?:\.\d+)?)ms|(\d+(?:\.\d+)?)s)?/i,
-  );
-  let parsedMs = 0;
-  if (waitMatch && (waitMatch[1] || waitMatch[2] || waitMatch[3] || waitMatch[4])) {
-    const hours = Number(waitMatch[1] || 0);
-    const mins = Number(waitMatch[2] || 0);
-    const msecs = Number(waitMatch[3] || 0);
-    const secs = Number(waitMatch[4] || 0);
-    parsedMs = Math.ceil(hours * 3_600_000 + mins * 60_000 + secs * 1_000 + msecs) + 1_500;
-  }
-
-  const isDaily = /TPD|RPD|tokens per day|requests per day/i.test(message);
-  if (isDaily) {
-    return {
-      isRateLimitOrModelDead: true,
-      cooldownMs: Math.min(60 * 60_000, Math.max(5 * 60_000, parsedMs || 15 * 60_000)),
-    };
-  }
-  return {
-    isRateLimitOrModelDead: true,
-    cooldownMs: Math.min(5 * 60_000, Math.max(5_000, parsedMs || 20_000)),
-  };
-}
-
 /** Builds interleaved (model x Groq API key) lanes so consecutive batches balance both keys and model quotas. */
 export function buildGroqEnrichLanes(env: NodeJS.ProcessEnv = process.env): GroqEnrichLane[] {
-  const models = resolveGroqEnrichModels(env);
-  const keyConfigs = groqClientConfigs(env, models[0] || "openai/gpt-oss-120b");
-  const lanes: GroqEnrichLane[] = [];
-  for (const mdl of models) {
-    for (let keyIdx = 0; keyIdx < keyConfigs.length; keyIdx++) {
-      const cfg = keyConfigs[keyIdx];
-      lanes.push({
-        laneId: `groq-k${keyIdx}:${mdl}`,
-        apiKey: cfg.apiKey,
-        baseURL: cfg.baseURL,
-        model: mdl,
-      });
-    }
-  }
-  return lanes;
+  return buildGroqModelLanes(env);
 }
 
 /** Returns ready vs total Groq lanes at a given timestamp (optional graceMs counts brief TPM breathers as available for ETA). */
@@ -1794,6 +1725,7 @@ export async function startBackfill180dBackground(
       }
 
       if (!pausedOnError) {
+        await generatePendingDeepBriefs(pool, { limit: 10 }).catch(() => {});
         backfillState.phase = "completed";
       }
     } catch (err) {
