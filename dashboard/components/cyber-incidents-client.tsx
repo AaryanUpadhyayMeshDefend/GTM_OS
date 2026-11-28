@@ -1297,45 +1297,49 @@ export function CyberIncidentsClient() {
                     <div
                       ref={listScrollRef}
                       onScroll={(e) => setShowScrollTop(e.currentTarget.scrollTop > 200)}
-                      className="feed-scrollbar h-full space-y-2 p-2 lg:overflow-y-auto lg:overscroll-contain"
+                      className={`feed-scrollbar h-full p-2.5 lg:overflow-y-auto lg:overscroll-contain ${
+                        selected ? "space-y-2" : "grid grid-cols-1 content-start gap-2.5 md:grid-cols-2"
+                      }`}
                     >
                       {incidents.map((inc) => {
                         const isSelected = selected?.id === inc.id;
                         return (
-                          <div key={inc.id} className="relative">
+                          <div key={inc.id} className="relative h-full">
                             <button
                               type="button"
                               onClick={() => setSelectedId(inc.id)}
-                              className={`w-full rounded-xl border p-3.5 text-left transition-all ${
+                              className={`flex h-full w-full flex-col justify-between rounded-xl border p-3.5 text-left transition-all ${
                                 isSelected
                                   ? "border-slate-900 bg-white shadow-sm ring-1 ring-slate-900/10"
                                   : "border-slate-200/80 bg-white hover:border-slate-300"
                               }`}
                             >
-                              <div className="flex items-start justify-between gap-2 pr-8">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="truncate text-sm font-semibold text-slate-900">{inc.victim}</span>
-                                    {inc.event_type === "UPDATE" && (
-                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                        UPDATE
-                                      </span>
-                                    )}
+                              <div className="w-full">
+                                <div className="flex items-start justify-between gap-2 pr-8">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="truncate text-sm font-semibold text-slate-900">{inc.victim}</span>
+                                      {inc.event_type === "UPDATE" && (
+                                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                          UPDATE
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 text-xs text-slate-500">
+                                      {inc.country} · {inc.sector} · {inc.reported_date}
+                                    </div>
                                   </div>
-                                  <div className="mt-0.5 text-xs text-slate-500">
-                                    {inc.country} · {inc.sector} · {inc.reported_date}
-                                  </div>
+                                  <span className="shrink-0 text-[11px] text-slate-400">
+                                    {inc.source_count} {inc.source_count === 1 ? "source" : "sources"}
+                                  </span>
                                 </div>
-                                <span className="shrink-0 text-[11px] text-slate-400">
-                                  {inc.source_count} {inc.source_count === 1 ? "source" : "sources"}
-                                </span>
+
+                                <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                                  {inc.verified_attack_facts || inc.summary}
+                                </p>
                               </div>
 
-                              <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">
-                                {inc.verified_attack_facts || inc.summary}
-                              </p>
-
-                              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <div className="mt-2.5 flex w-full flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5">
                                   <span
                                     className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
