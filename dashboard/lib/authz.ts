@@ -18,7 +18,7 @@ async function resolveSessionUserFromDb(
   sessionVersion: number | undefined,
   fallbackName?: string | null,
   fallbackEmail?: string | null,
-): Promise<{ status: "ok"; user: CurrentUser } | { status: "revoked" } | { status: "missing" }> {
+): Promise<{ status: "ok"; user: CurrentUser } | { status: "revoked" } | { status: "missing" } | { status: "db_error" }> {
   try {
     const result = await query<{
       display_name: string;
@@ -64,8 +64,9 @@ async function resolveSessionUserFromDb(
         roles,
       },
     };
-  } catch {
-    return { status: "missing" };
+  } catch (err) {
+    console.error("[authz] resolveSessionUserFromDb failed:", err instanceof Error ? err.message : err);
+    return { status: "db_error" };
   }
 }
 
@@ -165,7 +166,8 @@ export async function requireUser(): Promise<CurrentUser> {
   );
   if (dbOut.status === "ok") return dbOut.user;
   if (dbOut.status === "revoked") redirect("/login?error=access");
-  redirect("/login?error=setup");
+  if (dbOut.status === "db_error") redirect("/login?error=db");
+  redirect("/login?error=session");
 }
 
 export function hasRole(user: CurrentUser, role: AppRole): boolean {

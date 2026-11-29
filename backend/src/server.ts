@@ -239,8 +239,8 @@ async function initialize() {
       }
     : undefined;
 
-  const poolMax = Math.max(2, Number(process.env.DATABASE_POOL_MAX || 4));
-  const bossMax = Math.max(1, Number(process.env.PGBOSS_POOL_MAX || 2));
+  const poolMax = Math.max(2, Number(process.env.DATABASE_POOL_MAX || 3));
+  const bossMax = Math.max(1, Number(process.env.PGBOSS_POOL_MAX || 1));
 
   pool = new Pool({
     connectionString: databaseUrl,

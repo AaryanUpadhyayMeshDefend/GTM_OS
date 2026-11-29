@@ -33,9 +33,15 @@ export default async function LoginPage({
   const accessError =
     errorCode === "access"
       ? "Only verified @meshdefend.ai or admin-allowlisted accounts can join this workspace."
-      : errorCode === "setup"
-        ? "Database connection is required to verify workspace access."
-        : "";
+      : errorCode === "db"
+        ? "Temporary database connection limit reached. Please retry in a moment."
+        : errorCode === "session"
+          ? "Your workspace session expired or needs to be refreshed. Please sign in again."
+          : errorCode === "setup"
+            ? databaseConfigured
+              ? "Temporary database connection issue. Please try signing in again."
+              : "Database connection is required to verify workspace access."
+            : "";
 
   return (
     <main className="grid min-h-screen grid-cols-1 bg-white text-neutral-950 lg:grid-cols-12">
@@ -52,12 +58,20 @@ export default async function LoginPage({
           </div>
 
           {accessError && (
-            <p
+            <div
               role="alert"
               className="mt-4 rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3.5 py-2.5 text-xs font-medium text-[#c2410c]"
             >
-              {accessError}
-            </p>
+              <p>{accessError}</p>
+              {databaseConfigured && (errorCode === "db" || errorCode === "setup") && (
+                <a
+                  href="/"
+                  className="mt-1.5 inline-block font-semibold text-neutral-950 underline underline-offset-2 hover:text-[#ea580c]"
+                >
+                  Retry dashboard →
+                </a>
+              )}
+            </div>
           )}
 
           <div className="login-reveal-3 mt-6 space-y-4">
