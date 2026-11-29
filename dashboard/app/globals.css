@@ -157,3 +157,114 @@ body::-webkit-scrollbar,
 .feed-scrollbar:hover::-webkit-scrollbar-thumb {
   background: #94a3b8;
 }
+
+@keyframes login-fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes login-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes login-pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@keyframes login-float-orange {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.08);
+  }
+}
+
+@keyframes login-grid-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.6;
+  }
+  75% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateY(500%);
+    opacity: 0;
+  }
+}
+
+.login-reveal-1 {
+  animation: login-fade-up 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.login-reveal-2 {
+  animation: login-fade-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.login-reveal-3 {
+  animation: login-fade-up 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+}
+
+.login-orb-1 {
+  animation: login-float-orange 9s ease-in-out infinite;
+}
+
+.login-pulse-wave {
+  animation: login-pulse-ring 3.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.login-pulse-wave-delay {
+  animation: login-pulse-ring 3.4s cubic-bezier(0.2, 0.8, 0.2, 1) 1.7s infinite;
+}
+
+.login-orbit-ring {
+  animation: login-orbit 28s linear infinite;
+}
+
+.login-orbit-ring-reverse {
+  animation: login-orbit 42s linear infinite reverse;
+}
+
+.login-scan-line {
+  animation: login-grid-sweep 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-reveal-1,
+  .login-reveal-2,
+  .login-reveal-3,
+  .login-orb-1,
+  .login-pulse-wave,
+  .login-pulse-wave-delay,
+  .login-orbit-ring,
+  .login-orbit-ring-reverse,
+  .login-scan-line {
+    animation: none !important;
+  }
+}
