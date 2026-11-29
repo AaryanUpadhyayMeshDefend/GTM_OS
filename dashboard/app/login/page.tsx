@@ -1,13 +1,35 @@
-import { isDevLoginConfigured, isEntraConfigured } from "@/auth";
+import { redirect } from "next/navigation";
+import { auth, isDevLoginConfigured, isEntraConfigured } from "@/auth";
 import { LoginButton } from "@/components/login-button";
 import { DevLoginForm } from "@/components/dev-login-form";
 
 export const dynamic = "force-dynamic";
 
-export default function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ error?: string }>;
+}) {
+  const params = searchParams ? await searchParams : undefined;
+  const errorCode = params?.error;
+
+  if (!errorCode) {
+    const session = await auth().catch(() => null);
+    if (session?.user?.id) {
+      redirect("/");
+    }
+  }
+
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   const devLoginConfigured = isDevLoginConfigured && databaseConfigured;
   const entraConfigured = isEntraConfigured && databaseConfigured;
+
+  const accessError =
+    errorCode === "access"
+      ? "This account is not assigned to the workspace."
+      : errorCode === "setup"
+        ? "Database connection is required to verify workspace access."
+        : "";
 
   return (
     <main className="grid min-h-screen grid-cols-1 bg-white text-neutral-950 lg:grid-cols-12">
@@ -26,6 +48,15 @@ export default function LoginPage() {
           <h1 className="login-reveal-2 mt-10 text-3xl font-bold tracking-tight text-neutral-950">
             Sign in
           </h1>
+
+          {accessError && (
+            <p
+              role="alert"
+              className="mt-4 rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3.5 py-2.5 text-xs font-medium text-[#c2410c]"
+            >
+              {accessError}
+            </p>
+          )}
 
           <div className="login-reveal-3 mt-6">
             {devLoginConfigured ? (
@@ -58,11 +89,11 @@ export default function LoginPage() {
         {/* Crisp Architectural Diagonal Hairlines (matching emblem geometry) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute h-[140%] w-px rotate-[35deg] bg-linear-to-b from-transparent via-white/10 to-transparent -translate-x-28"
+          className="pointer-events-none absolute h-[140%] w-px -translate-x-28 rotate-[35deg] bg-linear-to-b from-transparent via-white/10 to-transparent"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute h-[140%] w-px rotate-[35deg] bg-linear-to-b from-transparent via-[#f2562d]/25 to-transparent translate-x-28"
+          className="pointer-events-none absolute h-[140%] w-px translate-x-28 rotate-[35deg] bg-linear-to-b from-transparent via-[#f2562d]/25 to-transparent"
         />
 
         {/* Pure Transparent Orange MeshDefend Emblem (no white background box) */}
