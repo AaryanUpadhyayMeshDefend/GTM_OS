@@ -109,6 +109,7 @@ async function ensureUser(profile: EntraProfile): Promise<boolean> {
 export const { handlers, auth, signIn, signOut } = NextAuth({
   secret: process.env.AUTH_SECRET,
   trustHost: true,
+  pages: { signIn: "/login" },
   session: { strategy: "jwt", maxAge: 8 * 60 * 60 },
   providers: [
     ...(entraConfigured ? [MicrosoftEntraID({

@@ -8,6 +8,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  LoaderCircle,
   LogOut,
   Menu,
   Radio,
@@ -151,10 +152,12 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [brandName, setBrandName] = useState("MeshDefend");
   const context = { view, setView, user, setUser };
 
   useEffect(() => {
+    if (pathname === "/login") return;
     let active = true;
     void fetch("/api/knowledge-brain", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -165,7 +168,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
     if (pathname === "/login") return;
@@ -236,15 +239,29 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
     );
   };
 
-  const signOutButton = (
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut({ redirect: false });
+    } catch {
+      // Ensure logout still navigates to /login cleanly even if Auth.js endpoint errors
+    } finally {
+      setUser(null);
+      window.location.assign("/login");
+    }
+  };
+
+  const signOutIconButton = (
     <button
       type="button"
-      onClick={() => void signOut({ redirectTo: "/login" })}
-      className="grid size-8 shrink-0 place-items-center rounded-lg border border-transparent text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none"
+      onClick={() => void handleSignOut()}
+      disabled={signingOut}
+      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
       aria-label="Sign out"
       title="Log out"
     >
-      <LogOut size={15} strokeWidth={1.75} />
+      {signingOut ? <LoaderCircle size={15} className="animate-spin" /> : <LogOut size={15} strokeWidth={1.75} />}
     </button>
   );
 
@@ -345,22 +362,37 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 >
                   {initials(displayUserName)}
                 </div>
-                {signOutButton}
+                {signOutIconButton}
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-2.5 rounded-xl border border-slate-200/85 bg-slate-50/80 p-2">
-                <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
-                  {initials(displayUserName)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-semibold text-slate-900">
-                    {displayUserName}
+              <div className="space-y-2 rounded-xl border border-slate-200/85 bg-slate-50/80 p-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
+                    {initials(displayUserName)}
                   </div>
-                  <div className="truncate text-[10.5px] text-slate-500">
-                    {displayUserSubtitle}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-slate-900">
+                      {displayUserName}
+                    </div>
+                    <div className="truncate text-[10.5px] text-slate-500">
+                      {displayUserSubtitle}
+                    </div>
                   </div>
                 </div>
-                {signOutButton}
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  disabled={signingOut}
+                  aria-label="Sign out"
+                  className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {signingOut ? (
+                    <LoaderCircle size={13} className="animate-spin" />
+                  ) : (
+                    <LogOut size={13} strokeWidth={1.75} />
+                  )}
+                  <span>{signingOut ? "Logging out…" : "Log out"}</span>
+                </button>
               </div>
             )}
           </footer>
