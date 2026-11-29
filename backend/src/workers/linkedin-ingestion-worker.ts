@@ -12,7 +12,7 @@ import { CorpusPostSchema, harvestPosts, linkedinAuthorUsername } from "../lib/a
 import { isEmbeddingConfigured, isChatModelConfigured, modelFor } from "../lib/llm.js";
 import { indexQueuedCorpusPosts } from "../lib/agents/corpus-index.js";
 import { HookFormulaIdSchema } from "../lib/agents/linkedin-formulas.js";
-import { loadBrandBrain } from "../services/knowledge-brain.js";
+import { loadBrandBrain, SHARED_WORKSPACE_OID } from "../services/knowledge-brain.js";
 
 const ingestionQueue = "linkedin-corpus-ingestion";
 const draftQueue = "linkedin-founder-drafts";
@@ -547,7 +547,7 @@ async function runTejasStudioDraft(pool: Pool, job: z.infer<typeof studioDraftJo
 }
 
 export async function registerLinkedInIngestionWorker(jobBoss: PgBoss, database: Pool) {
-  const brain = await loadBrandBrain(database, "local-preview").catch(() => null);
+  const brain = await loadBrandBrain(database, SHARED_WORKSPACE_OID).catch(() => null);
   const scheduleTz = brain?.brand.timezone || "Asia/Kolkata";
   const indexQueue = "linkedin-corpus-index";
   await jobBoss.createQueue(indexQueue, { expireInSeconds: 1200, heartbeatSeconds: 60, retryLimit: 0 });

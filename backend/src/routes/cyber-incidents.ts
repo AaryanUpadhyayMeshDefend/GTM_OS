@@ -52,11 +52,13 @@ export type CyberIncidentRouteDeps = {
   generatePendingBriefs?: typeof generatePendingDeepBriefs;
   getBackfillStatus?: typeof getBackfill180dStatus;
   startBackfill180d?: typeof startBackfill180dBackground;
+  triggeredByName?: string;
 };
 
 const syncState: {
   running: boolean;
   mode: "24h" | "full";
+  triggeredByName: string | null;
   startedAt: string | null;
   finishedAt: string | null;
   lastError: string | null;
@@ -64,6 +66,7 @@ const syncState: {
 } = {
   running: false,
   mode: "24h",
+  triggeredByName: null,
   startedAt: null,
   finishedAt: null,
   lastError: null,
@@ -111,7 +114,8 @@ export async function handleCyberIncidents(
     ci.additional_source_urls, ci.resoc_operational_fit,
     ci.buyer_role_suggested, ci.people_to_contact,
     ci.outreach_sensitivity, ci.outreach_sensitivity_reason,
-    ci.next_action, ci.is_material, ci.deep_brief_status, ci.deep_brief_updated_at
+    ci.next_action, ci.is_material, ci.deep_brief_status, ci.deep_brief_updated_at,
+    COALESCE(ci.version, 1) AS version
   `;
 
   const parseIsoDateParam = (key: string): string | null => {
@@ -176,6 +180,7 @@ export async function handleCyberIncidents(
     const sensitivity = url.searchParams.get("sensitivity")?.trim().toUpperCase() || "ALL";
     const materialParam = url.searchParams.get("material")?.trim().toLowerCase() || "all";
     const savedOnly = url.searchParams.get("saved")?.trim().toLowerCase() === "true";
+    const savedScope = url.searchParams.get("savedScope")?.trim().toLowerCase() === "my" ? "my" : "team";
     const q = url.searchParams.get("q")?.trim() || "";
     const maxLimit = opts?.maxLimit ?? 500;
     const defaultLimit = opts?.defaultLimit ?? 120;
@@ -208,9 +213,15 @@ export async function handleCyberIncidents(
 
     if (savedOnly) {
       params.push(ownerOid);
-      conditions.push(
-        `EXISTS (SELECT 1 FROM saved_cyber_incidents sc WHERE sc.incident_id = ci.id AND sc.owner_oid = $${params.length})`,
-      );
+      if (savedScope === "my") {
+        conditions.push(
+          `EXISTS (SELECT 1 FROM saved_cyber_incidents sc WHERE sc.incident_id = ci.id AND sc.owner_oid = $${params.length})`,
+        );
+      } else {
+        conditions.push(
+          `EXISTS (SELECT 1 FROM saved_cyber_incidents sc WHERE sc.incident_id = ci.id AND (sc.owner_oid = $${params.length} OR COALESCE(sc.visibility, 'team') = 'team'))`,
+        );
+      }
     }
 
     if (kind !== "all" && !savedOnly) {
@@ -272,7 +283,7 @@ export async function handleCyberIncidents(
       conditions.push("TRUE");
     }
 
-    return { days, dateFrom, dateTo, hasCustomRange, conditions, params, limit, offset };
+    return { days, dateFrom, dateTo, hasCustomRange, savedScope, conditions, params, limit, offset };
   };
 
   // 1a. GET /api/cyber-incidents/export.csv — Download exact 18-column MeshDefend Excel CSV sheet (or sources registry CSV when view=sources)
@@ -402,7 +413,7 @@ export async function handleCyberIncidents(
     const db = requirePool(pool);
     await seedSources(db);
 
-    const { days, dateFrom, dateTo, hasCustomRange, conditions, params, limit, offset } = buildFilterQuery({
+    const { days, dateFrom, dateTo, hasCustomRange, savedScope, conditions, params, limit, offset } = buildFilterQuery({
       maxLimit: 500,
       defaultLimit: 120,
     });
@@ -515,23 +526,61 @@ export async function handleCyberIncidents(
            count(*) FILTER (WHERE is_active = true AND (fail_count >= 3 OR consecutive_zero_runs >= 12))::int AS active_alerts
          FROM incident_sources_registry`,
       ),
-      db.query<{ incident_id: string; saved_at: string }>(
-        `SELECT incident_id, saved_at FROM saved_cyber_incidents WHERE owner_oid = $1`,
+      db.query<{
+        incident_id: string;
+        owner_oid?: string;
+        saved_at: string;
+        visibility?: string;
+        follow_up_at?: string | null;
+      }>(
+        `SELECT incident_id, owner_oid, saved_at, COALESCE(visibility, 'team') AS visibility, follow_up_at
+           FROM saved_cyber_incidents
+          WHERE owner_oid = $1 OR COALESCE(visibility, 'team') = 'team'`,
         [ownerOid],
-      ).catch(() => ({ rows: [] as Array<{ incident_id: string; saved_at: string }> })),
+      ).catch(() => ({
+        rows: [] as Array<{
+          incident_id: string;
+          owner_oid?: string;
+          saved_at: string;
+          visibility?: string;
+          follow_up_at?: string | null;
+        }>,
+      })),
     ]);
 
     const kpis = kpiRes.rows[0] ?? {};
     const srcStats = srcStatsRes.rows[0] ?? {};
-    const savedMap = new Map(savedRes.rows.map((s) => [s.incident_id, s.saved_at]));
+    const mySavedMap = new Map<string, { savedAt: string; visibility: string; followUpAt: string | null }>();
+    const teamSavedMap = new Map<string, { savedAt: string; followUpAt: string | null }>();
+    for (const s of savedRes.rows) {
+      if (!s.owner_oid || s.owner_oid === ownerOid) {
+        mySavedMap.set(s.incident_id, {
+          savedAt: s.saved_at,
+          visibility: s.visibility || "team",
+          followUpAt: s.follow_up_at ?? null,
+        });
+      }
+      if (s.visibility !== "private" || !s.owner_oid || s.owner_oid === ownerOid) {
+        if (!teamSavedMap.has(s.incident_id)) {
+          teamSavedMap.set(s.incident_id, { savedAt: s.saved_at, followUpAt: s.follow_up_at ?? null });
+        }
+      }
+    }
 
     return sendJson(response, 200, {
-      incidents: incidents.map(({ _total_count, ...inc }) => ({
-        ...inc,
-        is_saved: savedMap.has(inc.id),
-        saved_at: savedMap.get(inc.id) ?? null,
-        sources: sourcesByIncident.get(inc.id) ?? [],
-      })),
+      incidents: incidents.map(({ _total_count, ...inc }) => {
+        const mine = mySavedMap.get(inc.id);
+        const shared = teamSavedMap.get(inc.id);
+        return {
+          ...inc,
+          is_saved: Boolean(mine),
+          team_saved: Boolean(shared),
+          saved_at: mine?.savedAt ?? shared?.savedAt ?? null,
+          save_visibility: mine?.visibility ?? (shared ? "team" : null),
+          follow_up_at: mine?.followUpAt ?? shared?.followUpAt ?? null,
+          sources: sourcesByIncident.get(inc.id) ?? [],
+        };
+      }),
       totalCount,
       telemetry: {
         total24h: Number(kpis.total_24h ?? 0),
@@ -540,7 +589,7 @@ export async function handleCyberIncidents(
         indiaCount: Number(kpis.india_count ?? 0),
         usaCount: Number(kpis.usa_count ?? 0),
         deepBriefsReady: Number(kpis.deep_briefs_ready ?? 0),
-        savedCount: savedRes.rows.length,
+        savedCount: savedScope === "my" ? mySavedMap.size : teamSavedMap.size,
         sourcesActive: Number(srcStats.sources_active ?? 0),
         sourcesHealthy: Number(srcStats.sources_healthy ?? 0),
         activeAlerts: Number(srcStats.active_alerts ?? 0),
@@ -551,14 +600,22 @@ export async function handleCyberIncidents(
   // 1b. GET /api/cyber-incidents/saved — List incidents saved in saved_cyber_incidents table
   if (method === "GET" && path === "/api/cyber-incidents/saved") {
     const db = requirePool(pool);
+    const scope = url.searchParams.get("scope")?.trim().toLowerCase() === "my" ? "my" : "team";
     const savedRes = await db.query(
-      `SELECT ${INCIDENT_SELECT_FIELDS}, sc.saved_at, sc.notes AS saved_notes
+      `SELECT ${INCIDENT_SELECT_FIELDS},
+              sc.owner_oid AS saved_by_oid,
+              COALESCE(NULLIF(u.display_name, ''), u.email, sc.owner_oid) AS saved_by_name,
+              COALESCE(sc.visibility, 'team') AS visibility,
+              sc.follow_up_at,
+              sc.saved_at,
+              sc.notes AS saved_notes
          FROM saved_cyber_incidents sc
          JOIN cyber_incidents ci ON ci.id = sc.incident_id
-        WHERE sc.owner_oid = $1
+         LEFT JOIN app_users u ON u.entra_oid = sc.owner_oid
+        WHERE (sc.owner_oid = $1 OR ($2 = 'team' AND COALESCE(sc.visibility, 'team') = 'team'))
         ORDER BY sc.saved_at DESC
         LIMIT 200`,
-      [ownerOid],
+      [ownerOid, scope],
     );
     const incidents = savedRes.rows;
     const sourcesByIncident = new Map<string, any[]>();
@@ -578,9 +635,12 @@ export async function handleCyberIncidents(
       }
     }
     return sendJson(response, 200, {
+      scope,
       incidents: incidents.map((inc) => ({
         ...inc,
-        is_saved: true,
+        is_saved: inc.saved_by_oid === ownerOid,
+        is_saved_by_me: inc.saved_by_oid === ownerOid,
+        team_saved: inc.visibility !== "private",
         sources: sourcesByIncident.get(inc.id) ?? [],
       })),
     });
@@ -835,6 +895,7 @@ export async function handleCyberIncidents(
 
     syncState.running = true;
     syncState.mode = is24hMode ? "24h" : "full";
+    syncState.triggeredByName = deps.triggeredByName || "MeshDefend Member";
     syncState.startedAt = new Date().toISOString();
     syncState.finishedAt = null;
     syncState.lastError = null;
@@ -865,6 +926,7 @@ export async function handleCyberIncidents(
       started: true,
       running: true,
       mode: syncState.mode,
+      triggeredByName: syncState.triggeredByName,
       daysBack,
       startedAt: syncState.startedAt,
     });
@@ -998,18 +1060,27 @@ export async function handleCyberIncidents(
     }
     const body = (await readJson(request, 32_000).catch(() => ({}))) as Record<string, any>;
     const notes = typeof body?.notes === "string" ? body.notes.slice(0, 2000) : "";
+    const visibility = body?.visibility === "private" ? "private" : "team";
+    const followUpAt =
+      typeof body?.followUpAt === "string" && body.followUpAt.trim() && !Number.isNaN(Date.parse(body.followUpAt))
+        ? new Date(body.followUpAt).toISOString()
+        : null;
     const ins = await db.query<{ saved_at: string }>(
-      `INSERT INTO saved_cyber_incidents (id, owner_oid, incident_id, notes)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO saved_cyber_incidents (id, owner_oid, incident_id, notes, visibility, follow_up_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (owner_oid, incident_id) DO UPDATE
          SET saved_at = NOW(),
+             visibility = EXCLUDED.visibility,
+             follow_up_at = CASE WHEN $6::timestamptz IS NOT NULL THEN $6::timestamptz ELSE saved_cyber_incidents.follow_up_at END,
              notes = CASE WHEN EXCLUDED.notes <> '' THEN EXCLUDED.notes ELSE saved_cyber_incidents.notes END
        RETURNING saved_at`,
-      [randomUUID(), ownerOid, incidentId, notes],
+      [randomUUID(), ownerOid, incidentId, notes, visibility, followUpAt],
     );
     return sendJson(response, 200, {
       saved: true,
       incidentId,
+      visibility,
+      followUpAt,
       savedAt: ins.rows[0]?.saved_at ?? new Date().toISOString(),
     });
   }
@@ -1056,15 +1127,33 @@ export async function handleCyberIncidents(
     if (updates.length === 1) {
       throw new ApiError(400, "Provide at least one updatable field.");
     }
+    updates.push(`version = COALESCE(ci.version, 1) + 1`);
+
+    const expectedVersion =
+      typeof body?.expected_version === "number" && Number.isInteger(body.expected_version)
+        ? body.expected_version
+        : null;
+
+    let whereSql = `ci.id = $1`;
+    if (expectedVersion !== null) {
+      params.push(expectedVersion);
+      whereSql += ` AND COALESCE(ci.version, 1) = $${params.length}`;
+    }
 
     const res = await db.query(
       `UPDATE cyber_incidents ci
           SET ${updates.join(", ")}
-        WHERE ci.id = $1
+        WHERE ${whereSql}
         RETURNING ${INCIDENT_SELECT_FIELDS}`,
       params,
     );
     if (!res.rowCount) {
+      if (expectedVersion !== null) {
+        const exists = await db.query(`SELECT COALESCE(version, 1) AS version FROM cyber_incidents WHERE id = $1`, [incidentId]);
+        if (exists.rowCount) {
+          throw new ApiError(409, "This incident was updated by a teammate. Refresh before saving your changes.");
+        }
+      }
       throw new ApiError(404, "Cyber incident not found.");
     }
     return sendJson(response, 200, { incident: res.rows[0] });

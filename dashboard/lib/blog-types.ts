@@ -33,6 +33,10 @@ export type BlogArticle = {
   lead_image_url: string | null;
   tags: string[];
   is_saved?: boolean;
+  is_saved_by_me?: boolean;
+  save_visibility?: "team" | "private";
+  follow_up_at?: string | null;
+  saved_by_name?: string | null;
   saved_notes?: string;
   saved_tags?: string[];
   created_at: string;

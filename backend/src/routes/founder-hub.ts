@@ -10,7 +10,7 @@ import { modelFor } from "../lib/llm.js";
 import { buildTejasFineTuneJsonl } from "../lib/training/finetune-pipeline.js";
 import { enqueueLinkedInCorpusSync, enqueueFailedCorpusSyncResume, enqueueTejasStudioDraft, enqueueTejasStudioFormulaSelection, linkedinStudioDraftRequestSchema, linkedinFormulaSelectionSchema } from "../workers/linkedin-ingestion-worker.js";
 import { FormulaChoiceSchema, resolveAngleById, resolveFormulaById } from "../lib/agents/linkedin-formulas.js";
-import { buildBudgetedBrainContext, loadBrandBrain } from "../services/knowledge-brain.js";
+import { buildBudgetedBrainContext, loadBrandBrain, SHARED_WORKSPACE_OID } from "../services/knowledge-brain.js";
 import { getTejasStyleExamples } from "../lib/agents/tejas-memory.js";
 import { queryUnifiedKnowledge } from "../services/super-knowledge.js";
 import { chatWithLinkedInAssistant, type PostChatReference } from "../services/post-assistant.js";
@@ -138,7 +138,7 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
          ORDER BY created_on DESC LIMIT 1`, [latest.rows[0].run_id, ownerOid],
       );
       const jobData = job.rows[0]?.data ?? {};
-      const brain = await loadBrandBrain(pool, ownerOid, typeof jobData.authorProfileId === "string" ? jobData.authorProfileId : null).catch(() => null);
+      const brain = await loadBrandBrain(pool, SHARED_WORKSPACE_OID, typeof jobData.authorProfileId === "string" ? jobData.authorProfileId : null).catch(() => null);
       const customFw = brain?.frameworks;
       const briefLog = entries.rows.find((entry) => entry.agent_name === "EditorialPlanner");
       const brief = (briefLog?.output_summary as Record<string, unknown> | undefined)?.editorialBrief as Record<string, unknown> | undefined;
@@ -175,10 +175,18 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
         id: string; run_id: string; user_prompt:string; source_post_urn: string | null; variation_index: number; draft_text: string; edited_text: string | null; audited_text:string|null;
         evidence_score: number; audit_details: { evidenceScore?: number | null } | null; use_as_style: boolean; grounded_citations: unknown[]; inferred_claims_warning: Record<string, unknown> | null;
         status: string; approved_at: string | null; created_at: string; source_urns: string[]; source_urls: string[]; audit_feedback: string;
+        owner_oid: string; visibility: string | null; author_name: string | null;
       }>(
-        `SELECT id::text, run_id::text,user_prompt, source_post_urn, variation_index, draft_text, edited_text,audited_text, evidence_score,
-            grounded_citations, inferred_claims_warning, status, approved_at, created_at, source_urns, source_urls, audit_feedback,audit_details,use_as_style
-         FROM generated_drafts WHERE owner_oid=$1 AND NOT EXISTS(SELECT 1 FROM linkedin_internal_runs i WHERE i.run_id=generated_drafts.run_id) AND ($2::uuid IS NULL OR run_id=$2::uuid) ORDER BY created_at DESC, variation_index LIMIT 150`,
+        `SELECT gd.id::text, gd.run_id::text, gd.user_prompt, gd.source_post_urn, gd.variation_index, gd.draft_text, gd.edited_text, gd.audited_text, gd.evidence_score,
+            gd.grounded_citations, gd.inferred_claims_warning, gd.status, gd.approved_at, gd.created_at, gd.source_urns, gd.source_urls, gd.audit_feedback, gd.audit_details, gd.use_as_style,
+            gd.owner_oid, COALESCE(gd.visibility, 'team') AS visibility,
+            COALESCE(NULLIF(u.display_name, ''), u.email, gd.owner_oid) AS author_name
+         FROM generated_drafts gd
+         LEFT JOIN app_users u ON u.entra_oid = gd.owner_oid
+         WHERE (gd.owner_oid=$1 OR COALESCE(gd.visibility, 'team')='team')
+           AND NOT EXISTS(SELECT 1 FROM linkedin_internal_runs i WHERE i.run_id=gd.run_id)
+           AND ($2::uuid IS NULL OR gd.run_id=$2::uuid)
+         ORDER BY gd.created_at DESC, gd.variation_index LIMIT 150`,
         [ownerOid,requestedRun],
       );
       const approvals = new Map<string, Record<string, unknown>>();
@@ -225,7 +233,7 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
       if (!pool) throw new ApiError(503, "PostgreSQL is required to update approved drafts.");
       const parsed = draftReviewSchema.safeParse(await readJson(request));
       if (!parsed.success) throw new ApiError(400, "Draft review details are invalid.");
-      const current=(await pool.query("SELECT *,xmin::text AS revision FROM generated_drafts WHERE id=$1 AND owner_oid=$2",[parsed.data.id,ownerOid])).rows[0];
+      const current=(await pool.query("SELECT *,xmin::text AS revision FROM generated_drafts WHERE id=$1 AND (owner_oid=$2 OR COALESCE(visibility,'team')='team')",[parsed.data.id,ownerOid])).rows[0];
       if(!current)throw new ApiError(404,"Draft not found or access denied.");
       const audit=parsed.data.status==="approved" && needsDraftReview(current,parsed.data.editedText!) ? await reviewEditedDraft(pool,current,parsed.data.editedText!,ownerOid):current.audit_details;
       const warning=audit?.passed?null:{spans:audit?.violations??[],evidence_score:audit?.evidenceScore??null};
@@ -235,7 +243,7 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
             use_as_style=CASE WHEN $2='rejected' THEN false ELSE coalesce($5,use_as_style) END,
             audit_feedback=CASE WHEN $6::text IS NOT NULL THEN concat_ws(E'\n',nullif(audit_feedback,''),'User feedback: ' || $6) ELSE audit_feedback END
             ,audit_details=$7::jsonb,evidence_score=$8,inferred_claims_warning=$9::jsonb,audited_text=CASE WHEN $2='approved' THEN $3 ELSE audited_text END
-          WHERE id=$1::uuid AND owner_oid=$4 AND xmin::text=$10 RETURNING id::text, status, approved_at,use_as_style`,
+          WHERE id=$1::uuid AND (owner_oid=$4 OR COALESCE(visibility,'team')='team') AND xmin::text=$10 RETURNING id::text, status, approved_at,use_as_style`,
         [parsed.data.id, parsed.data.status, parsed.data.editedText ?? null, ownerOid,parsed.data.useAsStyle ?? null,parsed.data.feedback || null,JSON.stringify(audit),audit?.evidenceScore??0,JSON.stringify(warning),current.revision],
       );
       if (!updated.rowCount) throw new ApiError(409, "This draft changed during review. Refresh it before approving.");
@@ -572,9 +580,9 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
 
       const lastUserQuery = [...messages].reverse().find((m) => m.role === "user")?.content || "";
       const [brain, budgeted, globalKnowledge] = await Promise.all([
-        pool ? loadBrandBrain(pool, ownerOid, authorProfileId ?? null).catch(() => null) : Promise.resolve(null),
+        pool ? loadBrandBrain(pool, SHARED_WORKSPACE_OID, authorProfileId ?? null).catch(() => null) : Promise.resolve(null),
         pool
-          ? buildBudgetedBrainContext(pool, ownerOid, lastUserQuery, {
+          ? buildBudgetedBrainContext(pool, SHARED_WORKSPACE_OID, lastUserQuery, {
               authorProfileId: authorProfileId ?? null,
               ragLimit: 4,
             }).catch(() => null)

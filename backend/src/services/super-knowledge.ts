@@ -137,7 +137,7 @@ export async function queryUnifiedKnowledge(
       FROM tejas_knowledge_base tk, q
       WHERE 'founder_truth' = ANY(q.scopes)
         AND tk.claim_type <> 'voice_rule'
-        AND (tk.metadata->>'owner_oid' IS NULL OR tk.metadata->>'owner_oid' = q.owner_oid)
+        AND (tk.metadata->>'owner_oid' IS NULL OR tk.metadata->>'owner_oid' IN ('workspace', 'local-preview', q.owner_oid))
 
       UNION ALL
 
@@ -163,7 +163,7 @@ export async function queryUnifiedKnowledge(
         )::double precision AS score
       FROM workspace_knowledge_docs kd, q
       WHERE 'founder_truth' = ANY(q.scopes)
-        AND kd.owner_oid = q.owner_oid
+        AND kd.owner_oid IN ('workspace', 'local-preview', q.owner_oid)
         AND kd.is_active = true
         AND kd.inject_mode <> 'disabled'
         AND length(trim(kd.content_markdown)) > 0
@@ -186,7 +186,7 @@ export async function queryUnifiedKnowledge(
         )::double precision AS score
       FROM linkedin_skill_memory lm, q
       WHERE 'founder_truth' = ANY(q.scopes)
-        AND lm.owner_oid = q.owner_oid
+        AND lm.owner_oid IN ('workspace', 'local-preview', q.owner_oid)
         AND lm.content ~* '(^|\\n)\\s*-?\\s*filled:\\s*yes\\b'
 
       UNION ALL
@@ -565,10 +565,10 @@ export async function getWorkspaceTelemetry(
       (SELECT count(*)::int FROM social_linkedin_saved_posts WHERE owner_oid = $1) AS linkedin_saved_posts,
       (SELECT count(*)::int FROM people_tracker_targets WHERE active = true) AS people_targets,
       (SELECT count(*)::int FROM people_tracker_posts) AS people_posts,
-      (SELECT count(*)::int FROM tejas_knowledge_base WHERE metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' = $1) AS founder_knowledge_chunks,
+      (SELECT count(*)::int FROM tejas_knowledge_base WHERE metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' IN ('workspace', 'local-preview', $1)) AS founder_knowledge_chunks,
       (SELECT (
-        (SELECT count(*) FROM workspace_knowledge_docs WHERE owner_oid = $1 AND is_active = true AND length(trim(content_markdown)) > 0)
-        + (SELECT count(*) FROM linkedin_skill_memory WHERE owner_oid = $1 AND content ~* '(^|\\n)\\s*-?\\s*filled:\\s*yes\\b')
+        (SELECT count(*) FROM workspace_knowledge_docs WHERE owner_oid IN ('workspace', 'local-preview', $1) AND is_active = true AND length(trim(content_markdown)) > 0)
+        + (SELECT count(*) FROM linkedin_skill_memory WHERE owner_oid IN ('workspace', 'local-preview', $1) AND content ~* '(^|\\n)\\s*-?\\s*filled:\\s*yes\\b')
       )::int) AS filled_memory_docs,
       (SELECT count(*)::int FROM generated_drafts WHERE owner_oid = $1 AND status = 'approved') AS linkedin_drafts_approved,
       (SELECT status FROM people_tracker_runs ORDER BY created_at DESC LIMIT 1) AS latest_people_run_status,

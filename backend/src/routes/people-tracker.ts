@@ -15,6 +15,8 @@ const trackerSavedPostSchema = z.object({
   profileUrl: z.string().trim().min(1).max(500),
   postId: z.string().trim().min(1).max(2048),
   note: z.string().max(2000).optional().default(""),
+  visibility: z.enum(["team", "private"]).optional().default("team"),
+  followUpAt: z.string().trim().max(64).nullable().optional(),
 }).strict();
 
 function trackerSavedPostId(profileUrl: string, postId: string) {
@@ -68,16 +70,31 @@ export async function handlePeopleTracker(input: {
   }
   if (request.method === "GET" && url.pathname === `${trackerBase}/saved`) {
     if (!pool) throw new ApiError(503, "PostgreSQL is required for saved LinkedIn posts.");
-    const result = await pool.query<{ source_profile_url: string; source_post_id: string }>(
-      `SELECT source_profile_url, source_post_id FROM social_linkedin_saved_posts
-        WHERE owner_oid = $1 AND source = 'people-tracker'
+    const scope = url.searchParams.get("scope")?.trim().toLowerCase() === "my" ? "my" : "team";
+    const result = await pool.query<{
+      owner_oid: string;
+      source_profile_url: string;
+      source_post_id: string;
+      visibility: string | null;
+      follow_up_at: Date | null;
+    }>(
+      `SELECT owner_oid, source_profile_url, source_post_id,
+              COALESCE(visibility, 'team') AS visibility, follow_up_at
+         FROM social_linkedin_saved_posts
+        WHERE (owner_oid = $1 OR ($2 = 'team' AND COALESCE(visibility, 'team') = 'team'))
+          AND source = 'people-tracker'
           AND source_profile_url IS NOT NULL AND source_post_id IS NOT NULL`,
-      [ownerOid],
+      [ownerOid, scope],
     );
     sendJson(response, 200, {
-      savedPosts: result.rows.map(({ source_profile_url, source_post_id }) => ({
-        profileUrl: source_profile_url,
-        postId: source_post_id,
+      scope,
+      savedPosts: result.rows.map((r) => ({
+        profileUrl: r.source_profile_url,
+        postId: r.source_post_id,
+        savedByOid: r.owner_oid,
+        visibility: (r.visibility === "private" ? "private" : "team") as "team" | "private",
+        followUpAt: r.follow_up_at,
+        isMine: r.owner_oid === ownerOid,
       })),
     });
     return true;
@@ -126,13 +143,35 @@ export async function handlePeopleTracker(input: {
       hashtags: [],
       mediaUrls,
     };
-    const saved = await pool.query<{ post_payload: LinkedInPost; note: string; saved_at: Date }>(
-      `INSERT INTO social_linkedin_saved_posts (owner_oid, post_id, post_payload, note, source, source_profile_url, source_post_id)
-       VALUES ($1, $2, $3::jsonb, $4, 'people-tracker', $5, $6)
+    const followUpAt =
+      parsed.data.followUpAt && !Number.isNaN(Date.parse(parsed.data.followUpAt))
+        ? new Date(parsed.data.followUpAt).toISOString()
+        : null;
+    const saved = await pool.query<{
+      post_payload: LinkedInPost;
+      note: string;
+      saved_at: Date;
+      visibility: string;
+      follow_up_at: Date | null;
+    }>(
+      `INSERT INTO social_linkedin_saved_posts (owner_oid, post_id, post_payload, note, source, source_profile_url, source_post_id, visibility, follow_up_at)
+       VALUES ($1, $2, $3::jsonb, $4, 'people-tracker', $5, $6, $7, $8::timestamptz)
        ON CONFLICT (owner_oid, post_id) DO UPDATE SET post_payload = EXCLUDED.post_payload, note = EXCLUDED.note,
-         source = EXCLUDED.source, source_profile_url = EXCLUDED.source_profile_url, source_post_id = EXCLUDED.source_post_id, updated_at = now()
-       RETURNING post_payload, note, saved_at`,
-      [ownerOid, payload.id, JSON.stringify(payload), parsed.data.note, normalizedProfileUrl, parsed.data.postId],
+         source = EXCLUDED.source, source_profile_url = EXCLUDED.source_profile_url, source_post_id = EXCLUDED.source_post_id,
+         visibility = EXCLUDED.visibility,
+         follow_up_at = CASE WHEN $8::timestamptz IS NOT NULL THEN $8::timestamptz ELSE social_linkedin_saved_posts.follow_up_at END,
+         updated_at = now()
+       RETURNING post_payload, note, saved_at, COALESCE(visibility, 'team') AS visibility, follow_up_at`,
+      [
+        ownerOid,
+        payload.id,
+        JSON.stringify(payload),
+        parsed.data.note,
+        normalizedProfileUrl,
+        parsed.data.postId,
+        parsed.data.visibility,
+        followUpAt,
+      ],
     );
     const savedRow = saved.rows[0];
     sendJson(response, 200, {
@@ -143,6 +182,9 @@ export async function handlePeopleTracker(input: {
         source: "people-tracker",
         sourceProfileUrl: normalizedProfileUrl,
         sourcePostId: parsed.data.postId,
+        visibility: savedRow.visibility,
+        followUpAt: savedRow.follow_up_at,
+        isMine: true,
       },
     });
     return true;

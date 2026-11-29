@@ -65,6 +65,8 @@ const searchSchema = z.object({
 const savedPostSchema = z.object({
   postId: z.string().trim().min(1).max(2048),
   note: z.string().max(2000).optional().default(""),
+  visibility: z.enum(["team", "private"]).optional().default("team"),
+  followUpAt: z.string().trim().max(64).nullable().optional(),
 }).strict();
 
 const legacySavedPostsSchema = z.object({ postIds: z.array(z.string().trim().min(1).max(2048)).max(500) }).strict();
@@ -522,41 +524,107 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
     return getWatchlists();
   }
 
-  async function getSavedSocialPosts(ownerOid: string) {
+  async function getSavedSocialPosts(ownerOid: string, scope: "my" | "team" = "team") {
     const pool = getPool();
     if (!pool) throw new ApiError(503, "PostgreSQL is required for saved LinkedIn posts.");
-    const result = await pool.query<{ post_payload: LinkedInPost; note: string; saved_at: Date; source: string; source_profile_url: string | null; source_post_id: string | null }>(
-      `SELECT post_payload, note, saved_at, source, source_profile_url, source_post_id FROM social_linkedin_saved_posts
-        WHERE owner_oid = $1 ORDER BY saved_at DESC`,
-      [ownerOid],
+    const result = await pool.query<{
+      owner_oid: string;
+      saved_by_name: string | null;
+      post_payload: LinkedInPost;
+      note: string;
+      saved_at: Date;
+      source: string;
+      source_profile_url: string | null;
+      source_post_id: string | null;
+      visibility: string | null;
+      follow_up_at: Date | null;
+    }>(
+      `SELECT s.owner_oid,
+              COALESCE(NULLIF(u.display_name, ''), u.email, s.owner_oid) AS saved_by_name,
+              s.post_payload, s.note, s.saved_at, s.source, s.source_profile_url, s.source_post_id,
+              COALESCE(s.visibility, 'team') AS visibility, s.follow_up_at
+         FROM social_linkedin_saved_posts s
+         LEFT JOIN app_users u ON u.entra_oid = s.owner_oid
+        WHERE (s.owner_oid = $1 OR ($2 = 'team' AND COALESCE(s.visibility, 'team') = 'team'))
+        ORDER BY s.saved_at DESC`,
+      [ownerOid, scope],
     );
-    return { savedPosts: result.rows.map(({ post_payload, note, saved_at, source, source_profile_url, source_post_id }) => ({ post: post_payload, note, savedAt: saved_at, source, sourceProfileUrl: source_profile_url, sourcePostId: source_post_id })) };
+    return {
+      scope,
+      savedPosts: result.rows.map((r) => ({
+        post: r.post_payload,
+        note: r.note,
+        savedAt: r.saved_at,
+        source: r.source,
+        sourceProfileUrl: r.source_profile_url,
+        sourcePostId: r.source_post_id,
+        savedByOid: r.owner_oid,
+        savedByName: r.saved_by_name || "MeshDefend Member",
+        visibility: (r.visibility === "private" ? "private" : "team") as "team" | "private",
+        followUpAt: r.follow_up_at,
+        isMine: r.owner_oid === ownerOid,
+      })),
+    };
   }
 
   async function getSocialPostContext(ownerOid: string, postId: string) {
     const pool = getPool();
     if (!pool) throw new ApiError(503, "PostgreSQL is required to load a LinkedIn post context.");
-    const saved = await pool.query<{ payload: LinkedInPost }>("SELECT post_payload AS payload FROM social_linkedin_saved_posts WHERE owner_oid=$1 AND post_id=$2", [ownerOid, postId]);
+    const saved = await pool.query<{ payload: LinkedInPost }>(
+      "SELECT post_payload AS payload FROM social_linkedin_saved_posts WHERE (owner_oid=$1 OR COALESCE(visibility, 'team') = 'team') AND post_id=$2 LIMIT 1",
+      [ownerOid, postId],
+    );
     if (saved.rows[0]) return { post: saved.rows[0].payload };
-    const result = await pool.query<{ payload: LinkedInPost }>("SELECT payload FROM social_linkedin_posts WHERE post_id=$1", [postId]);
+    const result = await pool.query<{ payload: LinkedInPost }>(
+      "SELECT payload FROM social_linkedin_posts WHERE post_id=$1 AND deleted_at IS NULL",
+      [postId],
+    );
     if (!result.rows[0]) throw new ApiError(404, "This feed post is no longer available.");
     return { post: result.rows[0].payload };
   }
 
-  async function saveSocialPost(ownerOid: string, postId: string, note: string) {
+  async function saveSocialPost(
+    ownerOid: string,
+    postId: string,
+    note: string,
+    visibility: "team" | "private" = "team",
+    followUpAt: string | null = null,
+  ) {
     const pool = getPool();
     if (!pool) throw new ApiError(503, "PostgreSQL is required for saved LinkedIn posts.");
-    const result = await pool.query<{ post_payload: LinkedInPost; note: string; saved_at: Date }>(
-      `INSERT INTO social_linkedin_saved_posts (owner_oid, post_id, post_payload, note)
-       SELECT $1, post.post_id, post.payload, $3 FROM social_linkedin_posts post WHERE post.post_id = $2
+    const normalizedFollowUp =
+      followUpAt && !Number.isNaN(Date.parse(followUpAt)) ? new Date(followUpAt).toISOString() : null;
+    const result = await pool.query<{
+      post_payload: LinkedInPost;
+      note: string;
+      saved_at: Date;
+      visibility: string;
+      follow_up_at: Date | null;
+    }>(
+      `INSERT INTO social_linkedin_saved_posts (owner_oid, post_id, post_payload, note, visibility, follow_up_at)
+       SELECT $1, post.post_id, post.payload, $3, $4, $5::timestamptz
+         FROM social_linkedin_posts post WHERE post.post_id = $2 AND post.deleted_at IS NULL
        ON CONFLICT (owner_oid, post_id) DO UPDATE
-         SET post_payload = EXCLUDED.post_payload, note = EXCLUDED.note, updated_at = now()
-       RETURNING post_payload, note, saved_at`,
-      [ownerOid, postId, note],
+         SET post_payload = EXCLUDED.post_payload,
+             note = EXCLUDED.note,
+             visibility = EXCLUDED.visibility,
+             follow_up_at = CASE WHEN $5::timestamptz IS NOT NULL THEN $5::timestamptz ELSE social_linkedin_saved_posts.follow_up_at END,
+             updated_at = now()
+       RETURNING post_payload, note, saved_at, COALESCE(visibility, 'team') AS visibility, follow_up_at`,
+      [ownerOid, postId, note, visibility, normalizedFollowUp],
     );
     if (!result.rowCount) throw new ApiError(404, "This post is no longer available in the collected feed.");
-    const { post_payload, note: savedNote, saved_at } = result.rows[0];
-    return { savedPost: { post: post_payload, note: savedNote, savedAt: saved_at } };
+    const { post_payload, note: savedNote, saved_at, visibility: vis, follow_up_at } = result.rows[0];
+    return {
+      savedPost: {
+        post: post_payload,
+        note: savedNote,
+        savedAt: saved_at,
+        visibility: vis,
+        followUpAt: follow_up_at,
+        isMine: true,
+      },
+    };
   }
 
   async function removeSavedSocialPost(ownerOid: string, postId: string) {
@@ -566,33 +634,27 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
     return { removed: true };
   }
 
-  async function deleteSocialPost(postId: string) {
+  async function deleteSocialPost(postId: string, actorOid = "system", reason = "") {
     const pool = getPool();
     if (!pool) throw new ApiError(503, "PostgreSQL is required to delete LinkedIn posts.");
-    const urnCandidates = /^urn:/.test(postId)
-      ? [postId]
-      : /^\d+$/.test(postId)
-        ? [postId, `urn:li:activity:${postId}`]
-        : [postId];
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const deleted = await client.query<{ post_id: string }>(
-        "DELETE FROM social_linkedin_posts WHERE post_id = $1 RETURNING post_id",
-        [postId],
+        `UPDATE social_linkedin_posts
+            SET deleted_at = now(),
+                deleted_by_oid = $2,
+                delete_reason = $3
+          WHERE post_id = $1 AND deleted_at IS NULL
+          RETURNING post_id`,
+        [postId, actorOid, reason],
       );
       if (!deleted.rowCount) {
         await client.query("ROLLBACK");
         throw new ApiError(404, "This LinkedIn post was not found in the database.");
       }
-      await client.query(
-        "DELETE FROM social_linkedin_saved_posts WHERE post_id = $1 AND source <> 'people-tracker'",
-        [postId],
-      );
-      await client.query("DELETE FROM linkedin_corpus_index_queue WHERE urn = ANY($1::text[])", [urnCandidates]);
-      await client.query("DELETE FROM linkedin_posts_corpus WHERE urn = ANY($1::text[])", [urnCandidates]);
       await client.query("COMMIT");
-      return { deleted: true, postId };
+      return { deleted: true, softDeleted: true, postId };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       throw error;
@@ -802,7 +864,7 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
     if (request.method === "DELETE" && url.pathname === `${base}/posts`) {
       const parsed = savedPostSchema.pick({ postId: true }).safeParse(await readJson(request));
       if (!parsed.success) throw new ApiError(400, "Feed post ID is invalid.");
-      sendJson(response, 200, await deleteSocialPost(parsed.data.postId));
+      sendJson(response, 200, await deleteSocialPost(parsed.data.postId, ownerOid));
       return true;
     }
     if (request.method === "GET" && url.pathname === `${base}/watchlists`) {
@@ -820,7 +882,8 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
       return true;
     }
     if (request.method === "GET" && url.pathname === `${base}/saved`) {
-      sendJson(response, 200, await getSavedSocialPosts(ownerOid));
+      const scope = url.searchParams.get("scope")?.trim().toLowerCase() === "my" ? "my" : "team";
+      sendJson(response, 200, await getSavedSocialPosts(ownerOid, scope));
       return true;
     }
     if (request.method === "GET" && url.pathname === `${base}/context`) {
@@ -838,7 +901,17 @@ export function createSocialIntelligenceController(getPool: () => Pool | undefin
     if (request.method === "POST" && url.pathname === `${base}/saved`) {
       const parsed = savedPostSchema.safeParse(await readJson(request));
       if (!parsed.success) throw new ApiError(400, "Saved post details are invalid.");
-      sendJson(response, 200, await saveSocialPost(ownerOid, parsed.data.postId, parsed.data.note));
+      sendJson(
+        response,
+        200,
+        await saveSocialPost(
+          ownerOid,
+          parsed.data.postId,
+          parsed.data.note,
+          parsed.data.visibility,
+          parsed.data.followUpAt ?? null,
+        ),
+      );
       return true;
     }
     if (request.method === "DELETE" && url.pathname === `${base}/saved`) {

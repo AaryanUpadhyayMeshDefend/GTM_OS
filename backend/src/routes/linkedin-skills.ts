@@ -12,13 +12,13 @@ import { enqueueSkillTurn } from "../lib/skills/runtime.js";
 import { modelFor } from "../lib/llm.js";
 import { memoryUpdateSchema,saveMemory } from "../lib/skills/memory.js";
 import { compactLongTextForPrompt, deleteUploadedKnowledgeDoc, extractDocumentText, ingestCompanyDocumentToKb, listUploadedKnowledgeDocs, type IncomingAttachment } from "../lib/skills/ingest-document.js";
-import { loadBrandBrain, upsertWorkspaceKnowledgeDoc } from "../services/knowledge-brain.js";
+import { loadBrandBrain, SHARED_WORKSPACE_OID, upsertWorkspaceKnowledgeDoc } from "../services/knowledge-brain.js";
 
 export async function handleLinkedinSkills(request:IncomingMessage,response:ServerResponse,url:URL,owner:string,pool:Pool|undefined,boss:PgBoss|undefined) {
   if(!pool) throw new ApiError(503,"PostgreSQL is required for LinkedIn workspaces.");
   const route=url.pathname.replace("/api/linkedin-skills","");
   if(request.method==="GET" && route==="/catalog") {
-    const brain = await loadBrandBrain(pool, owner).catch(() => null);
+    const brain = await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null);
     const dynamicPresets = (brain?.frameworks ?? [])
       .filter((f) => f.kind === "preset" && f.isActive)
       .map((f) => ({
@@ -38,21 +38,21 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
     });
   }
   if(request.method==="GET" && route==="/memory") {
-    const versions=(await pool.query("SELECT path,content,version FROM linkedin_skill_memory WHERE owner_oid=$1",[owner])).rows;
-    return sendJson(response,200,{documents:await Promise.all(memoryPaths.map(async resource=>({path:resource,version:versions.find(row=>row.path===resource)?.version??0,content:versions.find(row=>row.path===resource)?.content??await readResource(pool,owner,resource)})))});
+    const versions=(await pool.query("SELECT path,content,version FROM linkedin_skill_memory WHERE owner_oid=$1",[SHARED_WORKSPACE_OID])).rows;
+    return sendJson(response,200,{documents:await Promise.all(memoryPaths.map(async resource=>({path:resource,version:versions.find(row=>row.path===resource)?.version??0,content:versions.find(row=>row.path===resource)?.content??await readResource(pool,SHARED_WORKSPACE_OID,resource)})))});
   }
   if(request.method==="GET" && route==="/memory/history") {
     const resource=z.enum(memoryPaths).safeParse(url.searchParams.get("path"));
     if(!resource.success)throw new ApiError(400,"Choose a valid memory document.");
-    return sendJson(response,200,{versions:(await pool.query("SELECT version,content,created_at FROM linkedin_skill_memory_history WHERE owner_oid=$1 AND path=$2 ORDER BY version DESC LIMIT 20",[owner,resource.data])).rows});
+    return sendJson(response,200,{versions:(await pool.query("SELECT version,content,created_at FROM linkedin_skill_memory_history WHERE owner_oid=$1 AND path=$2 ORDER BY version DESC LIMIT 20",[SHARED_WORKSPACE_OID,resource.data])).rows});
   }
   if(request.method==="PUT" && route==="/memory") {
     const parsed=memoryUpdateSchema.safeParse(await readJson(request,2_000_000));
     if(!parsed.success) throw new ApiError(400,"Choose a valid memory document and keep it under 500,000 characters.");
     try {
-      const saved=await saveMemory(pool,owner,parsed.data);
+      const saved=await saveMemory(pool,SHARED_WORKSPACE_OID,parsed.data);
       if (parsed.data.path === "references/company-knowledge.md") {
-        await upsertWorkspaceKnowledgeDoc(pool, owner, {
+        await upsertWorkspaceKnowledgeDoc(pool, SHARED_WORKSPACE_OID, {
           slug: "company-knowledge",
           title: "Company & Product Knowledge",
           category: "company_product",
@@ -66,7 +66,7 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
     }catch(error){throw new ApiError(409,error instanceof Error?error.message:"Memory update conflicted.");}
   }
   if(request.method==="GET" && route==="/knowledge-docs") {
-    return sendJson(response,200,{docs:await listUploadedKnowledgeDocs(pool,owner)});
+    return sendJson(response,200,{docs:await listUploadedKnowledgeDocs(pool,SHARED_WORKSPACE_OID)});
   }
   if(request.method==="POST" && route==="/knowledge-docs") {
     const body = await readJson(request, 8_000_000);
@@ -85,7 +85,7 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
     const results: Array<{ sourceFile: string; title: string; chunksIndexed: number; charCount: number }> = [];
     for (const att of parsed.data.attachments) {
       const extracted = extractDocumentText(att as IncomingAttachment);
-      const indexed = await ingestCompanyDocumentToKb(pool, owner, {
+      const indexed = await ingestCompanyDocumentToKb(pool, SHARED_WORKSPACE_OID, {
         title: parsed.data.title || extracted.fileName,
         fileName: extracted.fileName,
         rawText: extracted.text,
@@ -95,7 +95,7 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
     }
     if (parsed.data.text?.trim()) {
       const title = parsed.data.title || `MeshDefend Note (${new Date().toISOString().slice(0, 10)})`;
-      const indexed = await ingestCompanyDocumentToKb(pool, owner, {
+      const indexed = await ingestCompanyDocumentToKb(pool, SHARED_WORKSPACE_OID, {
         title,
         rawText: parsed.data.text.trim(),
         claimType: parsed.data.claimType,
@@ -107,7 +107,7 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
   }
   if(request.method==="DELETE" && route==="/knowledge-docs") {
     const sourceFile = url.searchParams.get("sourceFile") || "";
-    const removed = await deleteUploadedKnowledgeDoc(pool, owner, sourceFile);
+    const removed = await deleteUploadedKnowledgeDoc(pool, SHARED_WORKSPACE_OID, sourceFile);
     if (!removed) throw new ApiError(404, "Uploaded document not found.");
     return sendJson(response, 200, { ok: true, sourceFile });
   }

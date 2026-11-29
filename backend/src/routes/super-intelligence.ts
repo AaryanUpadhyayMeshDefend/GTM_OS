@@ -28,6 +28,7 @@ type InMemorySession = {
   scopes: string[];
   messages: SuperMessage[];
   status: "idle" | "running";
+  visibility: "team" | "private";
   created_at: string;
   updated_at: string;
 };
@@ -51,23 +52,23 @@ const memActions = new Map<string, InMemoryAction>();
 async function loadSessionAndActions(pool: Pool | undefined, ownerOid: string, sessionId: string) {
   if (!pool) {
     const s = memSessions.get(sessionId);
-    if (!s || s.owner_oid !== ownerOid) return null;
+    if (!s || (s.owner_oid !== ownerOid && s.visibility !== "team")) return null;
     const actions = Array.from(memActions.values())
-      .filter((a) => a.session_id === sessionId && a.owner_oid === ownerOid)
+      .filter((a) => a.session_id === sessionId)
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     return { session: s, actions };
   }
 
   const sRes = await pool.query(
-    `SELECT id, owner_oid, title, scopes, messages, status, created_at, updated_at
-       FROM super_intel_sessions WHERE id = $1::uuid AND owner_oid = $2`,
+    `SELECT id, owner_oid, title, scopes, messages, status, COALESCE(visibility, 'team') AS visibility, created_at, updated_at
+       FROM super_intel_sessions WHERE id = $1::uuid AND (owner_oid = $2 OR COALESCE(visibility, 'team') = 'team')`,
     [sessionId, ownerOid],
   );
   if (!sRes.rowCount) return null;
   const aRes = await pool.query(
     `SELECT id, session_id, owner_oid, tool, args, reason, status, result, created_at, updated_at
-       FROM super_intel_actions WHERE session_id = $1::uuid AND owner_oid = $2 ORDER BY created_at DESC LIMIT 40`,
-    [sessionId, ownerOid],
+       FROM super_intel_actions WHERE session_id = $1::uuid ORDER BY created_at DESC LIMIT 40`,
+    [sessionId],
   );
   return { session: sRes.rows[0], actions: aRes.rows };
 }
@@ -115,13 +116,15 @@ export async function handleSuperIntelligence(input: {
   if (method === "GET" && path === "/api/super-intelligence/sessions") {
     if (!pool) {
       const sessions = Array.from(memSessions.values())
-        .filter((s) => s.owner_oid === ownerOid)
+        .filter((s) => s.owner_oid === ownerOid || s.visibility === "team")
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
-        .map(({ id, title, scopes, status, updated_at, created_at, messages }) => ({
+        .map(({ id, owner_oid, title, scopes, status, visibility, updated_at, created_at, messages }) => ({
           id,
+          owner_oid,
           title,
           scopes,
           status,
+          visibility,
           messageCount: messages.length,
           updated_at,
           created_at,
@@ -130,8 +133,13 @@ export async function handleSuperIntelligence(input: {
       return true;
     }
     const res = await pool.query(
-      `SELECT id, title, scopes, status, jsonb_array_length(messages)::int AS "messageCount", created_at, updated_at
-         FROM super_intel_sessions WHERE owner_oid = $1 ORDER BY updated_at DESC LIMIT 40`,
+      `SELECT s.id, s.owner_oid, s.title, s.scopes, s.status, COALESCE(s.visibility, 'team') AS visibility,
+              COALESCE(NULLIF(u.display_name, ''), u.email, s.owner_oid) AS owner_name,
+              jsonb_array_length(s.messages)::int AS "messageCount", s.created_at, s.updated_at
+         FROM super_intel_sessions s
+         LEFT JOIN app_users u ON u.entra_oid = s.owner_oid
+        WHERE s.owner_oid = $1 OR s.visibility = 'team'
+        ORDER BY s.updated_at DESC LIMIT 40`,
       [ownerOid],
     );
     sendJson(response, 200, { sessions: res.rows });
@@ -145,6 +153,7 @@ export async function handleSuperIntelligence(input: {
     const title = typeof body?.title === "string" && body.title.trim()
       ? body.title.trim().slice(0, 140)
       : "Super Intelligence Session";
+    const visibility = body?.visibility === "team" ? "team" : "private";
     const scopes = Array.isArray(body?.scopes) && body.scopes.length
       ? normalizeScopes(body.scopes.filter((s: unknown) => typeof s === "string"))
       : ["all"];
@@ -158,6 +167,7 @@ export async function handleSuperIntelligence(input: {
         scopes,
         messages: [],
         status: "idle",
+        visibility,
         created_at: now,
         updated_at: now,
       };
@@ -167,10 +177,10 @@ export async function handleSuperIntelligence(input: {
     }
 
     const res = await pool.query(
-      `INSERT INTO super_intel_sessions (id, owner_oid, title, scopes, messages, status)
-       VALUES ($1::uuid, $2, $3, $4::text[], '[]'::jsonb, 'idle')
-       RETURNING id, owner_oid, title, scopes, messages, status, created_at, updated_at`,
-      [id, ownerOid, title, scopes],
+      `INSERT INTO super_intel_sessions (id, owner_oid, title, scopes, messages, status, visibility)
+       VALUES ($1::uuid, $2, $3, $4::text[], '[]'::jsonb, 'idle', $5)
+       RETURNING id, owner_oid, title, scopes, messages, status, visibility, created_at, updated_at`,
+      [id, ownerOid, title, scopes, visibility],
     );
     sendJson(response, 201, { session: res.rows[0] });
     return true;

@@ -12,7 +12,7 @@ import { compactLongTextForPrompt, ingestCompanyDocumentToKb } from "./ingest-do
 import { queryUnifiedKnowledge } from "../../services/super-knowledge.js";
 import { getTejasStyleExamples } from "../agents/tejas-memory.js";
 import { storedPost } from "./stored-post.js";
-import { addSingleWritingRule, buildBudgetedBrainContext, docCategories, formatWritingRulesForPrompt, injectModes, loadBrandBrain, trustTiers, upsertWorkspaceKnowledgeDoc } from "../../services/knowledge-brain.js";
+import { addSingleWritingRule, buildBudgetedBrainContext, docCategories, formatWritingRulesForPrompt, injectModes, loadBrandBrain, resolveSharedBrandOwner, trustTiers, upsertWorkspaceKnowledgeDoc } from "../../services/knowledge-brain.js";
 
 export const skillsQueue="linkedin-skills-workspace";
 type Message={role:"user"|"assistant"|"tool";text:string};
@@ -130,7 +130,7 @@ export async function generateTurn(pool:Pool,job:SkillJob,messages:Message[],ski
   const timezone = brain?.brand.timezone || "Asia/Kolkata";
   const rulesText = brain ? formatWritingRulesForPrompt(brain) : "";
 
-  const versions=(await pool.query("SELECT path,content,version FROM linkedin_skill_memory WHERE owner_oid=$1",[job.owner])).rows;
+  const versions=(await pool.query("SELECT path,content,version FROM linkedin_skill_memory WHERE owner_oid=$1",[resolveSharedBrandOwner(job.owner)])).rows;
   const sources=await loadSkillSources(pool,job.owner,skill,versions);
   const paths=(await resourcePaths()).filter(p=>p.startsWith("references/") || p.startsWith(`skills/${skill}/`));
   const toolCatalog=compactToolCatalog(skill);

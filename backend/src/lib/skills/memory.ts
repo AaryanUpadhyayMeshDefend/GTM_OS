@@ -4,11 +4,13 @@ import { z } from "zod";
 import { getRunContext } from "../agents/run-context.js";
 import { memoryPaths } from "./catalog.js";
 import { textSearchQuery } from "../agents/retrieval.js";
+import { resolveSharedBrandOwner } from "../../services/knowledge-brain.js";
 
 export const memoryUpdateSchema=z.object({path:z.enum(memoryPaths),content:z.string().max(500000),expectedVersion:z.number().int().min(0)}).strict();
 export const isFilledMemory=(content:string)=>/(?:^|\n)\s*-?\s*filled:\s*yes\b/i.test(content);
 
-export async function saveMemory(pool:Pool,owner:string,value:unknown) {
+export async function saveMemory(pool:Pool,rawOwner:string,value:unknown) {
+  const owner = resolveSharedBrandOwner(rawOwner);
   const update=memoryUpdateSchema.parse(value),client=await pool.connect();
   try {
     await client.query("BEGIN");
@@ -23,8 +25,9 @@ export async function saveMemory(pool:Pool,owner:string,value:unknown) {
 }
 
 export async function privateStoryEvidence(pool:Pool,owner:string,runId?:string,authorProfileId?:string|null) {
+  const brandOwner = resolveSharedBrandOwner(owner);
   const frozen=runId?await getRunContext(pool,runId,owner):null;
-  const result=frozen?{rows:frozen.documents.filter(doc=>doc.path==="references/story-bank.md")}:await pool.query<{content:string;version:number}>("SELECT content,version FROM linkedin_skill_memory WHERE owner_oid=$1 AND path='references/story-bank.md'",[owner]);
+  const result=frozen?{rows:frozen.documents.filter(doc=>doc.path==="references/story-bank.md")}:await pool.query<{content:string;version:number}>("SELECT content,version FROM linkedin_skill_memory WHERE owner_oid=$1 AND path='references/story-bank.md'",[brandOwner]);
   const out: Array<{ id: string; source_file: string; claim_type: string; content: string; metadata: Record<string, unknown> }> = [];
   const memory=result.rows[0];
   if(memory && isFilledMemory(memory.content)) {

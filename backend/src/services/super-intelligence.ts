@@ -20,7 +20,16 @@ import { runDailyBlogSync } from "../routes/blog-intelligence.js";
 import { renderManualNewsletterHtml } from "./blog-generator.js";
 import type { createPeopleTrackerService } from "./people-tracker.js";
 import { queryUnifiedKnowledge, getWorkspaceTelemetry, normalizeScopes, type TrustTier, type UnifiedKnowledgeHit, type WorkspaceTelemetry } from "./super-knowledge.js";
-import { addSingleWritingRule, buildBudgetedBrainContext, docCategories, injectModes, loadBrandBrain, trustTiers, upsertWorkspaceKnowledgeDoc } from "./knowledge-brain.js";
+import {
+  addSingleWritingRule,
+  buildBudgetedBrainContext,
+  docCategories,
+  injectModes,
+  loadBrandBrain,
+  SHARED_WORKSPACE_OID,
+  trustTiers,
+  upsertWorkspaceKnowledgeDoc,
+} from "./knowledge-brain.js";
 
 export type SuperToolName =
   | "create_blog_draft"
@@ -356,8 +365,8 @@ export async function runSuperIntelligenceTurn(input: {
   const scopes = normalizeScopes(input.scopes);
 
   // Run sequentially to consume max 1 pool connection at a time (Pool max: 6 safety)
-  const brain = await loadBrandBrain(input.pool, input.ownerOid).catch(() => null);
-  const brainCtx = await buildBudgetedBrainContext(input.pool, input.ownerOid, input.userMessage, { ragLimit: 4 }).catch(() => null);
+  const brain = await loadBrandBrain(input.pool, SHARED_WORKSPACE_OID).catch(() => null);
+  const brainCtx = await buildBudgetedBrainContext(input.pool, SHARED_WORKSPACE_OID, input.userMessage, { ragLimit: 4 }).catch(() => null);
   const telemetry = await getWorkspaceTelemetry(input.pool, input.ownerOid);
   const includeSignalDigest = scopes.some((s) => s === "blogs" || s === "linkedin" || s === "people");
   const signalDigest = includeSignalDigest ? await buildSignalMacroDigest(input.pool) : "";
@@ -605,7 +614,7 @@ export async function executeSuperAction(input: {
         }
       }
 
-      const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+      const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
       const renderedHtml = renderManualNewsletterHtml({
         issueNumber: issueNum,
         subjectLine,
@@ -696,20 +705,20 @@ export async function executeSuperAction(input: {
       const docPath = validated.path as typeof memoryPaths[number];
       const existing = await pool.query<{ content: string; version: number }>(
         "SELECT content, version FROM linkedin_skill_memory WHERE owner_oid = $1 AND path = $2",
-        [ownerOid, docPath],
+        [SHARED_WORKSPACE_OID, docPath],
       );
       const currentVersion = existing.rows[0]?.version ?? 0;
       const bodyWithoutStatus = (existing.rows[0]?.content ?? "")
         .replace(/^[ \t]*-?[ \t]*filled:[ \t]*(?:yes|no)[^\r\n]*(?:\r?\n|$)/gim, "")
         .trim();
       const nextContent = `- filled: yes\n\n${bodyWithoutStatus ? `${bodyWithoutStatus}\n\n` : ""}${String(validated.addition)}`;
-      const saved = await saveMemory(pool, ownerOid, {
+      const saved = await saveMemory(pool, SHARED_WORKSPACE_OID, {
         path: docPath,
         content: nextContent,
         expectedVersion: currentVersion,
       });
       if (docPath === "references/company-knowledge.md") {
-        await ingestCompanyDocumentToKb(pool, ownerOid, {
+        await ingestCompanyDocumentToKb(pool, SHARED_WORKSPACE_OID, {
           title: "MeshDefend Company & Product Knowledge",
           fileName: "workspace-company-knowledge.md",
           rawText: nextContent,
@@ -725,7 +734,7 @@ export async function executeSuperAction(input: {
 
     case "upsert_knowledge_doc": {
       if (!pool) throw new Error("PostgreSQL is required to save custom knowledge documents.");
-      const saved = await upsertWorkspaceKnowledgeDoc(pool, ownerOid, {
+      const saved = await upsertWorkspaceKnowledgeDoc(pool, SHARED_WORKSPACE_OID, {
         title: String(validated.title),
         category: validated.category as any,
         trustTier: validated.trustTier as any,
@@ -742,7 +751,7 @@ export async function executeSuperAction(input: {
 
     case "add_writing_rule": {
       if (!pool) throw new Error("PostgreSQL is required to save writing rules.");
-      const updated = await addSingleWritingRule(pool, ownerOid, {
+      const updated = await addSingleWritingRule(pool, SHARED_WORKSPACE_OID, {
         ruleType: validated.ruleType as "banned_phrase" | "preferred_term" | "editorial_note",
         phraseOrAvoid: String(validated.phraseOrAvoid),
         useInstead: typeof validated.useInstead === "string" ? validated.useInstead : "",

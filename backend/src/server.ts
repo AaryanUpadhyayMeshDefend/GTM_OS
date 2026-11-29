@@ -8,6 +8,14 @@ import { PgBoss } from "pg-boss";
 import { ApiError, sendJson } from "./http/json.js";
 import { isChatModelConfigured } from "./lib/llm.js";
 import { applySchema } from "./lib/migrate.js";
+import {
+  assertCanWrite,
+  assertRole,
+  consumeUserQuota,
+  loadActorContext,
+  recordAuditEvent,
+  type ActorContext,
+} from "./lib/team-rbac.js";
 import { syncTejasKnowledge } from "./lib/agents/tejas-memory.js";
 import { handleBlogIntelligence } from "./routes/blog-intelligence.js";
 import { handleFounderHub } from "./routes/founder-hub.js";
@@ -17,6 +25,7 @@ import { handleLinkedinSkills } from "./routes/linkedin-skills.js";
 import { handlePeopleTracker } from "./routes/people-tracker.js";
 import { createSocialIntelligenceController } from "./routes/social-intelligence.js";
 import { handleSuperIntelligence } from "./routes/super-intelligence.js";
+import { handleTeamRoutes } from "./routes/team.js";
 import { createPeopleTrackerService } from "./services/people-tracker.js";
 import { registerBackgroundSchedulers } from "./workers/scheduler.js";
 
@@ -54,8 +63,16 @@ async function resolveSslCa(): Promise<string | undefined> {
   return undefined;
 }
 
-async function authorizedOwner(request: IncomingMessage) {
-  if (localPreviewEnabled()) return "local-preview";
+async function authorizeActor(request: IncomingMessage): Promise<ActorContext> {
+  if (localPreviewEnabled()) {
+    return {
+      oid: "local-preview",
+      name: "Local Preview",
+      email: process.env.LOCAL_PREVIEW_USER_EMAIL ?? "local-preview@meshdefend.ai",
+      department: "Leadership",
+      roles: ["admin", "approver", "member"],
+    };
+  }
   if (!pool) throw new ApiError(503, "PostgreSQL is required for assigned team access.");
   const secret = process.env.AUTH_SECRET;
   if (!secret) throw new ApiError(503, "AUTH_SECRET is not configured for the backend.");
@@ -79,13 +96,111 @@ async function authorizedOwner(request: IncomingMessage) {
   }
   const oid = typeof token?.sub === "string" ? token.sub : "";
   if (!oid) throw new ApiError(401, "Sign in with an assigned MeshDefend account.");
-  const result = await pool.query(
-    `SELECT 1 FROM app_users u JOIN app_user_roles r USING (entra_oid)
-      WHERE u.entra_oid = $1 AND u.active = true LIMIT 1`,
-    [oid],
-  );
-  if (!result.rowCount) throw new ApiError(403, "This account is not assigned to the MeshDefend dashboard.");
-  return oid;
+  const tokenSessionVersion =
+    typeof (token as Record<string, unknown>)?.sessionVersion === "number"
+      ? ((token as Record<string, unknown>).sessionVersion as number)
+      : undefined;
+  return loadActorContext(pool, oid, tokenSessionVersion);
+}
+
+async function enforceRbacAndQuota(
+  db: Pool | undefined,
+  actor: ActorContext,
+  rawMethod: string,
+  rawPathname: string,
+) {
+  const method = rawMethod.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+
+  const pathname = rawPathname.replace(/\/+$/, "") || "/";
+  if (
+    pathname === "/api/team/presence" ||
+    pathname === "/api/team/notifications/read" ||
+    pathname === "/api/team/preferences"
+  ) {
+    return;
+  }
+
+  assertCanWrite(actor);
+
+  if (
+    (pathname.startsWith("/api/knowledge-brain") && pathname !== "/api/knowledge-brain/test-retrieval") ||
+    pathname === "/api/linkedin-skills/memory" ||
+    pathname === "/api/linkedin-skills/knowledge-docs"
+  ) {
+    assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can modify Shared Brand Brain settings and knowledge.");
+  }
+
+  if (
+    method === "DELETE" &&
+    (pathname.startsWith("/api/cyber-incidents/sources") || pathname.startsWith("/api/blog-intelligence/sources"))
+  ) {
+    assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can remove intelligence sources.");
+  }
+
+  if (
+    (method === "PATCH" && pathname === "/api/founder-hub/drafts") ||
+    (method === "POST" && /^\/api\/(linkedin-skills|super-intelligence)\/sessions\/[^/]+\/actions$/i.test(pathname))
+  ) {
+    assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can approve or reject queued drafts and actions.");
+  }
+
+  if (method === "POST") {
+    if (/^\/api\/cyber-incidents\/(sync|sync-24h|collect|backfill-180d|deep-briefs|digest)$/.test(pathname)) {
+      await consumeUserQuota(db, actor.oid, "cyber_sync", Number(process.env.QUOTA_CYBER_SYNC_HOURLY ?? 20));
+    } else if (
+      pathname === "/api/social-intelligence/linkedin" ||
+      /^\/api\/people-tracker\/(backfill|retry-daily)$/.test(pathname)
+    ) {
+      await consumeUserQuota(db, actor.oid, "social_scan", Number(process.env.QUOTA_SOCIAL_SCAN_HOURLY ?? 15));
+    } else if (/^\/api\/blog-intelligence\/(scrape-live|schedule\/trigger)$/.test(pathname)) {
+      await consumeUserQuota(db, actor.oid, "blog_scrape", Number(process.env.QUOTA_BLOG_SCRAPE_HOURLY ?? 25));
+    } else if (
+      /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat)$/.test(pathname) ||
+      /^\/api\/founder-hub\/(drafts\/generate|chat)$/.test(pathname) ||
+      /^\/api\/super-intelligence\/sessions\/[^/]+\/messages$/i.test(pathname)
+    ) {
+      await consumeUserQuota(db, actor.oid, "ai_generate", Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50));
+    }
+  }
+}
+
+function maybeAuditAction(actor: ActorContext, method: string, pathname: string) {
+  const m = method.toUpperCase();
+  if (m === "GET" || m === "HEAD" || m === "OPTIONS" || pathname.startsWith("/api/team/")) return;
+  let action = "";
+  let entityType = "workspace";
+  if (pathname.startsWith("/api/knowledge-brain")) {
+    action = `knowledge_brain.${m.toLowerCase()}`;
+    entityType = "knowledge_brain";
+  } else if (m === "PATCH" && pathname === "/api/founder-hub/drafts") {
+    action = "founder_draft.reviewed";
+    entityType = "generated_draft";
+  } else if (/^\/api\/cyber-incidents\/(sync|sync-24h|collect|backfill-180d)$/.test(pathname)) {
+    action = "cyber_incidents.sync_triggered";
+    entityType = "cyber_incidents";
+  } else if (m === "DELETE" && pathname.startsWith("/api/cyber-incidents/sources")) {
+    action = "cyber_source.deleted";
+    entityType = "cyber_source";
+  } else if (m === "DELETE" && pathname.startsWith("/api/blog-intelligence/sources")) {
+    action = "blog_source.deleted";
+    entityType = "blog_source";
+  } else if (m === "DELETE" && pathname === "/api/social-intelligence/linkedin/posts") {
+    action = "social_post.deleted";
+    entityType = "linkedin_post";
+  } else if (/^\/api\/blog-intelligence\/(generate-blog|generate-newsletter)$/.test(pathname)) {
+    action = "blog_intelligence.generated";
+    entityType = "blog_content";
+  }
+  if (action) {
+    void recordAuditEvent(pool, {
+      actorOid: actor.oid,
+      action,
+      entityType,
+      entityId: pathname,
+      details: { actorName: actor.name, method: m, path: pathname },
+    });
+  }
 }
 
 async function loadLocalEnvFile() {
@@ -148,8 +263,12 @@ async function initialize() {
     ["010_workspace_knowledge_brain", "../db/010_workspace_knowledge_brain.sql"],
     ["011_cyber_incidents", "../db/011_cyber_incidents.sql"],
   ["012_cyber_incidents_briefs", "../db/012_cyber_incidents_briefs.sql"],
-  ["013_cyber_incidents_saved", "../db/013_cyber_incidents_saved.sql"],
-  ["014_cyber_incidents_dedupe", "../db/014_cyber_incidents_dedupe.sql"],
+    ["013_cyber_incidents_saved", "../db/013_cyber_incidents_saved.sql"],
+    ["014_cyber_incidents_dedupe", "../db/014_cyber_incidents_dedupe.sql"],
+    ["015_team_auth_rbac", "../db/015_team_auth_rbac.sql"],
+    ["016_team_saves_and_hygiene", "../db/016_team_saves_and_hygiene.sql"],
+    ["017_team_collaboration_notifications", "../db/017_team_collaboration_notifications.sql"],
+    ["018_campaigns_and_digests", "../db/018_campaigns_and_digests.sql"],
   ];
 
   for (const [name, relPath] of migrations) {
@@ -218,8 +337,14 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   }
 
   try {
-    const ownerOid = await authorizedOwner(request);
+    const actor = await authorizeActor(request);
+    const ownerOid = actor.oid;
+    const reqMethod = request.method ?? "GET";
+    await enforceRbacAndQuota(pool, actor, reqMethod, url.pathname);
 
+    if (await handleTeamRoutes({ request, response, url, actor, pool })) {
+      return;
+    }
     if (await handleKnowledgeBrain({
       request,
       response,
@@ -228,10 +353,11 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       pool,
       boss,
     })) {
+      maybeAuditAction(actor, reqMethod, url.pathname);
       return;
     }
     if (url.pathname.startsWith("/api/super-intelligence/")) {
-      return await handleSuperIntelligence({
+      await handleSuperIntelligence({
         request,
         response,
         url,
@@ -240,23 +366,35 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
         boss,
         peopleTracker,
       });
+      maybeAuditAction(actor, reqMethod, url.pathname);
+      return;
     }
     if (url.pathname.startsWith("/api/blog-intelligence/")) {
-      return await handleBlogIntelligence(request, response, url, ownerOid, pool ?? null, boss ?? null);
+      await handleBlogIntelligence(request, response, url, ownerOid, pool ?? null, boss ?? null, actor.name);
+      maybeAuditAction(actor, reqMethod, url.pathname);
+      return;
     }
     if (url.pathname === "/api/cyber-incidents" || url.pathname.startsWith("/api/cyber-incidents/")) {
-      return await handleCyberIncidents(request, response, url, ownerOid, pool ?? null);
+      await handleCyberIncidents(request, response, url, ownerOid, pool ?? null, { triggeredByName: actor.name });
+      maybeAuditAction(actor, reqMethod, url.pathname);
+      return;
     }
     if (url.pathname.startsWith("/api/linkedin-skills/")) {
-      return await handleLinkedinSkills(request, response, url, ownerOid, pool, boss);
+      await handleLinkedinSkills(request, response, url, ownerOid, pool, boss);
+      maybeAuditAction(actor, reqMethod, url.pathname);
+      return;
     }
     if (url.pathname.startsWith("/api/founder-hub/")) {
-      return await handleFounderHub(request, response, url, ownerOid, pool, boss);
+      await handleFounderHub(request, response, url, ownerOid, pool, boss);
+      maybeAuditAction(actor, reqMethod, url.pathname);
+      return;
     }
     if (await handlePeopleTracker({ request, response, url, ownerOid, pool, boss, peopleTracker })) {
+      maybeAuditAction(actor, reqMethod, url.pathname);
       return;
     }
     if (await socialController.handleSocialIntelligence(request, response, url, ownerOid)) {
+      maybeAuditAction(actor, reqMethod, url.pathname);
       return;
     }
 

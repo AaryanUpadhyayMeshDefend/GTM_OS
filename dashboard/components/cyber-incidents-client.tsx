@@ -28,6 +28,8 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { OutreachLockBadge } from "@/components/outreach-lock-badge";
+import { TeamCollabPanel } from "@/components/team-collab-panel";
 
 type IncidentSourceLink = {
   id: string;
@@ -77,6 +79,10 @@ type CyberIncident = {
   next_action: "DEFER UNTIL RECOVERY" | "INVESTIGATE" | "MONITOR" | "OUTREACH READY" | "DISMISS";
   is_material: boolean;
   is_saved?: boolean;
+  team_saved?: boolean;
+  save_visibility?: "team" | "private" | null;
+  follow_up_at?: string | null;
+  version?: number;
   saved_at?: string | null;
   deep_brief_status: "none" | "pending" | "ready" | "failed";
   deep_brief_updated_at: string | null;
@@ -249,6 +255,9 @@ function formatCountryDisplay(code?: string | null): string {
 
 export function CyberIncidentsClient() {
   const [subTab, setSubTab] = useState<ActiveSubTab>("incidents");
+  const [savedScope, setSavedScope] = useState<"team" | "my">("team");
+  const [saveVisibility, setSaveVisibility] = useState<"team" | "private">("team");
+  const [saveFollowUpDays, setSaveFollowUpDays] = useState<string>("");
 
   // Filters
   const [timeMode, setTimeMode] = useState<"24h" | "all" | "custom">("all");
@@ -360,9 +369,10 @@ export function CyberIncidentsClient() {
     }
     if (subTab === "saved") {
       qs.set("saved", "true");
+      qs.set("savedScope", savedScope);
     }
     return qs;
-  }, [timeMode, fromDate, toDate, sortOrder, subTab, kindParamForTab, country, eventFilter, nextActionFilter, searchQuery]);
+  }, [timeMode, fromDate, toDate, sortOrder, subTab, savedScope, kindParamForTab, country, eventFilter, nextActionFilter, searchQuery]);
 
   const selected = selectedId ? incidents.find((i) => i.id === selectedId) ?? null : null;
 
@@ -707,6 +717,7 @@ export function CyberIncidentsClient() {
           outreach_sensitivity: editSensitivity,
           notes: editNotes,
           triage_status: editNextAction === "DISMISS" ? "dismissed" : "reviewing",
+          ...(selected.version ? { expected_version: selected.version } : {}),
         }),
       });
       if (res.incident.next_action === "DISMISS") {
@@ -732,9 +743,21 @@ export function CyberIncidentsClient() {
     const nextSaved = !inc.is_saved;
     setBookmarkingId(inc.id);
     try {
+      const followUpAt =
+        saveFollowUpDays && Number.isFinite(Number(saveFollowUpDays))
+          ? new Date(Date.now() + Number(saveFollowUpDays) * 86_400_000).toISOString()
+          : null;
       await apiFetch(`/api/cyber-incidents/${inc.id}/save`, {
         method: nextSaved ? "POST" : "DELETE",
-        ...(nextSaved ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) } : {}),
+        ...(nextSaved
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                visibility: saveVisibility,
+                ...(followUpAt ? { followUpAt } : {}),
+              }),
+            }
+          : {}),
       });
       setTelemetry((prev) => ({
         ...prev,
@@ -1059,6 +1082,29 @@ export function CyberIncidentsClient() {
               </button>
             ))}
           </div>
+
+          {subTab === "saved" && (
+            <div className="mb-1.5 inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setSavedScope("team")}
+                className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                  savedScope === "team" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Team Saved
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavedScope("my")}
+                className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                  savedScope === "my" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                My Saved
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Main Workspace */}
@@ -1595,6 +1641,43 @@ export function CyberIncidentsClient() {
                           <div className="font-medium text-slate-900">{selected.material_update_date || "—"}</div>
                         </div>
                       </div>
+
+                      {/* Cross-Module 14-day Outreach Cooldown + Save Visibility & Snooze */}
+                      <div className="mt-3 space-y-2">
+                        <OutreachLockBadge
+                          company={selected.victim}
+                          sourceEntityType="cyber_incident"
+                          sourceEntityId={selected.id}
+                        />
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                          <span className="font-medium text-slate-500">Bookmark scope:</span>
+                          <select
+                            aria-label="Bookmark visibility"
+                            value={saveVisibility}
+                            onChange={(e) => setSaveVisibility(e.target.value as "team" | "private")}
+                            className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-800"
+                          >
+                            <option value="team">Team Saved (Shared)</option>
+                            <option value="private">Private (Only Me)</option>
+                          </select>
+                          <select
+                            aria-label="Follow-up snooze"
+                            value={saveFollowUpDays}
+                            onChange={(e) => setSaveFollowUpDays(e.target.value)}
+                            className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-800"
+                          >
+                            <option value="">No snooze</option>
+                            <option value="3">Follow up in 3 days</option>
+                            <option value="7">Follow up in 7 days</option>
+                            <option value="14">Follow up in 14 days</option>
+                          </select>
+                          {selected.follow_up_at && (
+                            <span className="rounded-full bg-orange-50 px-2 py-0.5 font-medium text-orange-700">
+                              Snoozed until {new Date(selected.follow_up_at).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
                     {/* Structured Dossier Body */}
@@ -1766,6 +1849,16 @@ export function CyberIncidentsClient() {
                               </a>
                             ))}
                         </div>
+                      </section>
+
+                      {/* Team Comments, @Mentions, Signals & Owner Assignment */}
+                      <section className="border-t border-slate-100 pt-3">
+                        <TeamCollabPanel
+                          entityType="cyber_incident"
+                          entityId={selected.id}
+                          itemTitle={`${selected.victim} — ${selected.title}`}
+                          linkUrl={`/cyber-incidents?id=${encodeURIComponent(selected.id)}`}
+                        />
                       </section>
 
                       {/* Next Action & Notes */}

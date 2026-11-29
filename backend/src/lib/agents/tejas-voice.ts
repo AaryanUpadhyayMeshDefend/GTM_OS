@@ -11,7 +11,7 @@ import { useTextRetrieval } from "./retrieval.js";
 import { editorialStandardsCompact } from "./editorial-standards.js";
 import { resolveAngleById, resolveFormulaById } from "./linkedin-formulas.js";
 import { isFilledMemory } from "../skills/memory.js";
-import { formatWritingRulesForPrompt, loadBrandBrain } from "../../services/knowledge-brain.js";
+import { formatWritingRulesForPrompt, loadBrandBrain, resolveSharedBrandOwner } from "../../services/knowledge-brain.js";
 
 export function createTejasVoice(pool: Pool, { embedTexts, invokeStructured }: PipelineServices) {
 return async (input: LinkedInPipelineState) => {
@@ -55,7 +55,7 @@ return async (input: LinkedInPipelineState) => {
          AND ($2::uuid IS NULL OR author_profile_id IS NULL OR author_profile_id = $2::uuid)
        ORDER BY approved_at DESC LIMIT 2`, [input.ownerOid, brain?.activeAuthor.id ?? null],
     );
-    const workspaceMemory=frozen?{rows:frozen.documents.filter(row=>row.path==="references/voice-profile.md")}:await pool.query<{path:string;content:string}>("SELECT path,content FROM linkedin_skill_memory WHERE owner_oid=$1 AND path='references/voice-profile.md'",[input.ownerOid]);
+    const workspaceMemory=frozen?{rows:frozen.documents.filter(row=>row.path==="references/voice-profile.md")}:await pool.query<{path:string;content:string}>("SELECT path,content FROM linkedin_skill_memory WHERE owner_oid=$1 AND path='references/voice-profile.md'",[resolveSharedBrandOwner(input.ownerOid)]);
     const activeCoreVoiceDocs = (brain?.alwaysCoreDocs ?? []).filter((d) => d.category === "voice_style").map((d) => ({ path: `workspace/${d.slug}`, content: d.contentMarkdown.slice(0, 1000) }));
     workspaceMemory.rows=[...workspaceMemory.rows.filter(row=>isFilledMemory(row.content)).map(row=>({...row,content:row.content.slice(0,1000)})), ...activeCoreVoiceDocs].slice(0, 3);
     voiceRules=[...new Set([...voiceRules,...workspaceMemory.rows.map(row=>row.content)])].slice(0, 4);

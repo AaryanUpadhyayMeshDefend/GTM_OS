@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { X, ExternalLink, Bookmark, Clock, Calendar, User, Tag, Check, PenSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { OutreachLockBadge } from "@/components/outreach-lock-badge";
+import { TeamCollabPanel } from "@/components/team-collab-panel";
 import type { BlogArticle } from "@/lib/blog-types";
 
 type ArticleReaderSheetProps = {
@@ -245,6 +247,20 @@ export function ArticleReaderSheet({
                 Save Notes
               </Button>
             </div>
+          </div>
+
+          <div className="mt-4 space-y-3 pb-4">
+            <OutreachLockBadge
+              company={article.domain}
+              sourceEntityType="blog_article"
+              sourceEntityId={article.id}
+            />
+            <TeamCollabPanel
+              entityType="blog_article"
+              entityId={article.id}
+              itemTitle={`${article.domain}: ${article.title}`}
+              linkUrl="/blog-intelligence"
+            />
           </div>
         </div>
       </aside>

@@ -1,5 +1,10 @@
 import { redirect } from "next/navigation";
-import { auth, isDevLoginConfigured, isEntraConfigured } from "@/auth";
+import {
+  auth,
+  isCredentialsWorkspaceConfigured,
+  isDevLoginConfigured,
+  isEntraConfigured,
+} from "@/auth";
 import { LoginButton } from "@/components/login-button";
 import { DevLoginForm } from "@/components/dev-login-form";
 
@@ -22,11 +27,12 @@ export default async function LoginPage({
 
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   const devLoginConfigured = isDevLoginConfigured && databaseConfigured;
+  const credentialsReady = (devLoginConfigured || isCredentialsWorkspaceConfigured) && databaseConfigured;
   const entraConfigured = isEntraConfigured && databaseConfigured;
 
   const accessError =
     errorCode === "access"
-      ? "This account is not assigned to the workspace."
+      ? "Only verified @meshdefend.ai or admin-allowlisted accounts can join this workspace."
       : errorCode === "setup"
         ? "Database connection is required to verify workspace access."
         : "";
@@ -45,10 +51,6 @@ export default async function LoginPage({
             <span className="text-lg font-bold tracking-tight text-neutral-950">MeshDefend</span>
           </div>
 
-          <h1 className="login-reveal-2 mt-10 text-3xl font-bold tracking-tight text-neutral-950">
-            Sign in
-          </h1>
-
           {accessError && (
             <p
               role="alert"
@@ -58,9 +60,21 @@ export default async function LoginPage({
             </p>
           )}
 
-          <div className="login-reveal-3 mt-6">
-            {devLoginConfigured ? (
-              <DevLoginForm />
+          <div className="login-reveal-3 mt-6 space-y-4">
+            {credentialsReady ? (
+              <>
+                <DevLoginForm />
+                {entraConfigured && (
+                  <>
+                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-neutral-400">
+                      <span className="h-px flex-1 bg-neutral-200" />
+                      <span>or</span>
+                      <span className="h-px flex-1 bg-neutral-200" />
+                    </div>
+                    <LoginButton />
+                  </>
+                )}
+              </>
             ) : entraConfigured ? (
               <LoginButton />
             ) : (

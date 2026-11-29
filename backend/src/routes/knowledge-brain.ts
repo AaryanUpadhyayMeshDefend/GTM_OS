@@ -17,6 +17,7 @@ import {
   listWorkspaceKnowledgeDocs,
   loadBrandBrain,
   promoteApprovedEditsToKnowledge,
+  SHARED_WORKSPACE_OID,
   trustTiers,
   updateKbChunk,
   updateWorkspaceBrandConfig,
@@ -46,7 +47,9 @@ export async function handleKnowledgeBrain(input: {
   pool: Pool | undefined;
   boss: PgBoss | undefined;
 }): Promise<boolean> {
-  const { request, response, url, ownerOid, pool, boss } = input;
+  const { request, response, url, pool, boss } = input;
+  // Shared single-tenant company Brand Brain across all @meshdefend.ai team members
+  const ownerOid = SHARED_WORKSPACE_OID;
   const path = url.pathname;
   if (!path.startsWith("/api/knowledge-brain")) return false;
   if (!pool) throw new ApiError(503, "PostgreSQL is required for Workspace Knowledge Brain.");

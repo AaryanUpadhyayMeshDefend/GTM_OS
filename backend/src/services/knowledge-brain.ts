@@ -10,6 +10,22 @@ import { textSearchQuery } from "../lib/agents/retrieval.js";
 import { founderAngles as builtinAngles, hookFormulas as builtinFormulas } from "../lib/agents/linkedin-formulas.js";
 import { editorialStandardsCompact } from "../lib/agents/editorial-standards.js";
 
+export const SHARED_WORKSPACE_OID = "workspace";
+
+export function resolveSharedBrandOwner(ownerOid: string): string {
+  const trimmed = ownerOid.trim();
+  if (
+    !trimmed ||
+    trimmed === "local-preview" ||
+    trimmed === "meshdefend-local-dev" ||
+    trimmed.startsWith("email:") ||
+    trimmed.startsWith("entra:")
+  ) {
+    return SHARED_WORKSPACE_OID;
+  }
+  return trimmed;
+}
+
 export const docCategories = [
   "company_product",
   "approved_claims",
@@ -722,9 +738,10 @@ function mapDocRow(r: Record<string, unknown>): WorkspaceKnowledgeDoc {
  */
 export async function loadBrandBrain(
   pool: Pool | undefined | null,
-  ownerOid: string,
+  rawOwnerOid: string,
   authorProfileId?: string | null,
 ): Promise<LoadedBrandBrain> {
+  const ownerOid = resolveSharedBrandOwner(rawOwnerOid);
   const defaults = defaultBrandBrain(ownerOid);
   if (!pool) return defaults;
 
@@ -1841,7 +1858,7 @@ export async function promoteApprovedEditsToKnowledge(pool: Pool, ownerOid: stri
             left(draft_text, 700) AS draft_text,
             left(edited_text, 700) AS edited_text
        FROM generated_drafts
-      WHERE owner_oid = $1
+      WHERE ($1 = 'workspace' OR owner_oid = $1)
         AND status = 'approved'
         AND edited_text IS NOT NULL
         AND edited_text <> draft_text

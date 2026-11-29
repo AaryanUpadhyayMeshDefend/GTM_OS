@@ -5,15 +5,20 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
+  Activity,
+  BarChart3,
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  FolderKanban,
   LoaderCircle,
   LogOut,
   Menu,
   Radio,
   Newspaper,
+  Settings2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   UsersRound,
   PenSquare,
@@ -22,8 +27,9 @@ import {
   X,
 } from "lucide-react";
 import { SuperIntelDrawer } from "@/components/super-intelligence-client";
+import { NotificationBell } from "@/components/notification-bell";
 import type { LucideIcon } from "lucide-react";
-import type { CurrentUser } from "@/lib/types";
+import type { AppRole, CurrentUser } from "@/lib/types";
 
 export type DashboardView = "social" | "blogs";
 
@@ -48,6 +54,7 @@ export type NavItem = {
   icon: LucideIcon;
   href: string;
   match: (pathname: string) => boolean;
+  requiresRole?: AppRole;
 };
 
 const navSections: Array<{ label: string; items: NavItem[] }> = [
@@ -132,6 +139,40 @@ const navSections: Array<{ label: string; items: NavItem[] }> = [
       },
     ],
   },
+  {
+    label: "Team",
+    items: [
+      {
+        id: "team-collections",
+        label: "Campaigns",
+        icon: FolderKanban,
+        href: "/collections",
+        match: (p) => p.startsWith("/collections"),
+      },
+      {
+        id: "team-analytics",
+        label: "GTM Analytics",
+        icon: BarChart3,
+        href: "/team/analytics",
+        match: (p) => p.startsWith("/team/analytics"),
+      },
+      {
+        id: "team-activity",
+        label: "Team Activity",
+        icon: Activity,
+        href: "/activity",
+        match: (p) => p.startsWith("/activity"),
+      },
+      {
+        id: "team-admin",
+        label: "Team Admin",
+        icon: ShieldCheck,
+        href: "/team",
+        match: (p) => p === "/team",
+        requiresRole: "admin",
+      },
+    ],
+  },
 ];
 
 function initials(name: string) {
@@ -154,7 +195,61 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [brandName, setBrandName] = useState("MeshDefend");
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileDepartment, setProfileDepartment] = useState("GTM / Sales");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMsg, setProfileMsg] = useState("");
+  const [profileErr, setProfileErr] = useState("");
   const context = { view, setView, user, setUser };
+
+  function openProfileModal() {
+    setProfileName(user?.name ?? "");
+    setProfileDepartment(user?.department ?? "GTM / Sales");
+    setCurrentPassword("");
+    setNewPassword("");
+    setProfileMsg("");
+    setProfileErr("");
+    setProfileOpen(true);
+  }
+
+  async function saveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setProfileSaving(true);
+    setProfileMsg("");
+    setProfileErr("");
+    try {
+      const payload: Record<string, string> = {
+        displayName: profileName.trim(),
+        department: profileDepartment,
+      };
+      if (newPassword.trim()) {
+        if (currentPassword) payload.currentPassword = currentPassword;
+        payload.newPassword = newPassword.trim();
+      }
+      const res = await fetch("/api/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || "Could not update profile.");
+      }
+      if (json?.user) {
+        setUser({ ...user, ...json.user });
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setProfileMsg("Profile updated.");
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : "Failed to save profile.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
 
   useEffect(() => {
     if (pathname === "/login") return;
@@ -215,7 +310,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         aria-label={item.label}
         aria-current={active ? "page" : undefined}
         title={collapsed ? item.label : undefined}
-        className={`group relative flex h-9.5 w-full items-center rounded-lg px-3 text-left text-[12.5px] font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
+        className={`group relative flex h-8.5 w-full items-center rounded-lg px-3 text-left text-[12.5px] font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
           collapsed ? "justify-center gap-0 lg:px-0" : "justify-between"
         } ${
           active
@@ -331,21 +426,27 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
 
           {/* Navigation Sections */}
           <nav
-            className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3 space-y-5"
+            className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5 space-y-3.5"
             aria-label="Main navigation"
           >
-            {navSections.map((section) => (
-              <div key={section.label}>
-                <div
-                  className={`mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${
-                    collapsed ? "lg:sr-only" : ""
-                  }`}
-                >
-                  {section.label}
+            {navSections.map((section) => {
+              const visibleItems = section.items.filter(
+                (item) => !item.requiresRole || user?.roles?.includes(item.requiresRole),
+              );
+              if (visibleItems.length === 0) return null;
+              return (
+                <div key={section.label}>
+                  <div
+                    className={`mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${
+                      collapsed ? "lg:sr-only" : ""
+                    }`}
+                  >
+                    {section.label}
+                  </div>
+                  <div className="space-y-1">{visibleItems.map(renderNavItem)}</div>
                 </div>
-                <div className="space-y-1">{section.items.map(renderNavItem)}</div>
-              </div>
-            ))}
+              );
+            })}
           </nav>
 
           {/* User Footer */}
@@ -356,28 +457,50 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           >
             {collapsed ? (
               <div className="flex flex-col items-center gap-2">
-                <div
-                  title={`${displayUserName} (${displayUserSubtitle})`}
-                  className="grid size-8 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white"
+                <NotificationBell compact />
+                <button
+                  type="button"
+                  onClick={openProfileModal}
+                  title={`${displayUserName} (${displayUserSubtitle}) — Profile settings`}
+                  className="grid size-8 cursor-pointer place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white hover:bg-orange-600"
                 >
                   {initials(displayUserName)}
-                </div>
+                </button>
                 {signOutIconButton}
               </div>
             ) : (
               <div className="space-y-2 rounded-xl border border-slate-200/85 bg-slate-50/80 p-2">
-                <div className="flex min-w-0 items-center gap-2.5">
+                <NotificationBell />
+                <div className="flex min-w-0 items-center gap-2">
                   <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
                     {initials(displayUserName)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-slate-900">
-                      {displayUserName}
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-semibold text-slate-900">
+                        {displayUserName}
+                      </span>
+                      {user?.roles?.[0] && (
+                        <span className="shrink-0 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-semibold uppercase text-orange-700">
+                          {user.roles[0]}
+                        </span>
+                      )}
                     </div>
                     <div className="truncate text-[10.5px] text-slate-500">
                       {displayUserSubtitle}
                     </div>
                   </div>
+                  {!user?.preview && (
+                    <button
+                      type="button"
+                      onClick={openProfileModal}
+                      aria-label="Profile & Password Settings"
+                      title="Profile & Password"
+                      className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-900"
+                    >
+                      <Settings2 size={14} />
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -437,6 +560,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               </div>
 
               <div className="flex items-center gap-2">
+                <NotificationBell compact />
                 <button
                   type="button"
                   onClick={() => setCopilotOpen(true)}
@@ -458,6 +582,102 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
       </div>
 
       <SuperIntelDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
+
+      {profileOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Account Profile & Password</h2>
+                <p className="text-[11px] text-slate-500">{user?.email || "MeshDefend Member"}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="grid size-7 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <form className="mt-4 space-y-3" onSubmit={(e) => void saveProfile(e)}>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Display Name</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className="h-9.5 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Department</label>
+                <select
+                  value={profileDepartment}
+                  onChange={(e) => setProfileDepartment(e.target.value)}
+                  className="h-9.5 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-orange-500"
+                >
+                  <option value="GTM / Sales">GTM / Sales</option>
+                  <option value="Security Intel">Security Intel</option>
+                  <option value="Content">Content</option>
+                  <option value="Leadership">Leadership</option>
+                </select>
+              </div>
+
+              <div className="border-t border-slate-100 pt-3">
+                <div className="mb-2 text-[11px] font-semibold text-slate-700">
+                  Change Password <span className="font-normal text-slate-400">(optional)</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="password"
+                    placeholder="Current password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                  />
+                  <input
+                    type="password"
+                    minLength={10}
+                    placeholder="New password (10+)"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                  />
+                </div>
+              </div>
+
+              {profileErr && (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{profileErr}</p>
+              )}
+              {profileMsg && (
+                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">{profileMsg}</p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(false)}
+                  className="h-9 cursor-pointer rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={profileSaving}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+                >
+                  {profileSaving && <LoaderCircle size={13} className="animate-spin" />}
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </ShellContext.Provider>
   );
 }

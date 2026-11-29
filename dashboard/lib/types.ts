@@ -1,9 +1,10 @@
-export type AppRole = "admin" | "member" | "approver";
+export type AppRole = "admin" | "member" | "approver" | "viewer";
 
 export type CurrentUser = {
   oid: string;
   name: string;
   email: string;
+  department?: string;
   roles: AppRole[];
   preview?: boolean;
 };

@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { TeamCollabPanel } from "@/components/team-collab-panel";
 import { getMatchedKeywords, type MatchMode } from "@/lib/social-search";
 import {
   ArrowLeft, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Heart, Linkedin,
@@ -30,7 +31,17 @@ type LinkedInPost = {
   mediaUrls: string[];
 };
 type DbSearchResponse = { posts?: LinkedInPost[]; resultCount?: number; fetchedCount?: number; earliestPostDate?: string | null; latestPostDate?: string | null; error?: string };
-type SavedPost = { post: LinkedInPost; note: string; savedAt: string; source?: string };
+type SavedPost = {
+  post: LinkedInPost;
+  note: string;
+  savedAt: string;
+  source?: string;
+  savedByOid?: string;
+  savedByName?: string;
+  visibility?: "team" | "private";
+  followUpAt?: string | null;
+  isMine?: boolean;
+};
 type SavedPostsResponse = { savedPosts?: SavedPost[]; savedPost?: SavedPost; error?: string };
 type WatchlistGroup = { key: string; label: string; terms: string[] };
 type ScanStatus = {
@@ -111,6 +122,7 @@ function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [isClamped, setIsClamped] = useState(false);
+  const [collabOpen, setCollabOpen] = useState(false);
   const matchedKeywords = getMatchedKeywords([post.text, ...post.hashtags].join(" "), searchKeyword, searchMode);
   const keywords = [...matchedKeywords, ...post.hashtags];
   useEffect(() => {
@@ -154,10 +166,31 @@ function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded
           {onDelete && <Button variant="ghost" size="sm" onClick={onDelete} disabled={deleting} aria-label={"Delete LinkedIn post by " + post.author} title="Remove post from database" className={"h-8 gap-1.5 rounded-[var(--social-radius-control)] px-2.5 text-xs font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-700 " + focusClass}>{deleting ? <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" /> : <Trash2 size={14} strokeWidth={1.6} />}{deleting ? "Deleting…" : "Delete"}</Button>}
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCollabOpen((v) => !v)}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-[var(--social-radius-control)] border px-2.5 text-xs font-medium transition ${
+              collabOpen
+                ? "border-orange-300 bg-orange-50 text-orange-700"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            Team Notes
+          </button>
           {post.postUrl ? <a href={post.postUrl} target="_blank" rel="noopener noreferrer" aria-label={"Open LinkedIn post by " + post.author} className={"inline-flex h-9 items-center justify-center rounded-[var(--social-radius-control)] px-3 text-xs font-medium text-blue-800 hover:bg-blue-50 " + focusClass}>View</a> : <Button variant="ghost" size="sm" disabled title="LinkedIn post URL unavailable" className="h-9 rounded-[var(--social-radius-control)] px-3 text-xs">View</Button>}
           <Button variant="ghost" size="icon" onClick={onToggleSaved} aria-label={saved ? "Unsave LinkedIn post" : "Save LinkedIn post"} aria-pressed={saved} title={saved ? "Saved" : "Save post"} className={"size-8 rounded-[var(--social-radius-control)] text-slate-600 hover:bg-emerald-50 hover:text-emerald-800 " + (saved ? "bg-[var(--social-brand-soft)] text-[var(--social-brand)] " : "") + focusClass}><Bookmark size={16} strokeWidth={1.5} fill={saved ? "currentColor" : "none"} /></Button>
         </div>
       </div>
+      {collabOpen && (
+        <div className="mt-3">
+          <TeamCollabPanel
+            entityType="linkedin_post"
+            entityId={post.id}
+            itemTitle={`${post.author}: ${post.text.slice(0, 80)}`}
+            linkUrl="/social-intelligence"
+          />
+        </div>
+      )}
     </footer>
   </article>;
 }
@@ -187,6 +220,9 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
   const [error, setError] = useState("");
   const [savedPosts, setSavedPosts] = useState<SavedPost[]>([]);
   const [showSaved, setShowSaved] = useState(false);
+  const [savedScope, setSavedScope] = useState<"team" | "my">("team");
+  const [saveVisibility, setSaveVisibility] = useState<"team" | "private">("team");
+  const [saveFollowUpDays, setSaveFollowUpDays] = useState<string>("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [keywordManagerOpen, setKeywordManagerOpen] = useState(false);
   const [draftWatchlists, setDraftWatchlists] = useState<WatchlistGroup[]>([]);
@@ -351,14 +387,34 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
     }
   }
 
+  async function switchSavedScope(nextScope: "team" | "my") {
+    setSavedScope(nextScope);
+    try {
+      const response = await fetch(`/api/social-intelligence/linkedin/saved?scope=${nextScope}`, {
+        cache: "no-store",
+      });
+      const result = await readApiJson<SavedPostsResponse>(response);
+      if (response.ok) setSavedPosts(result.savedPosts ?? []);
+    } catch {}
+  }
+
   async function savePost() {
     if (!postToSave) return;
     setSavingPost(true);
     setSaveError("");
     try {
+      const followUpAt =
+        saveFollowUpDays && Number.isFinite(Number(saveFollowUpDays))
+          ? new Date(Date.now() + Number(saveFollowUpDays) * 86_400_000).toISOString()
+          : null;
       const response = await fetch("/api/social-intelligence/linkedin/saved", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ postId: postToSave.id, note: saveNote }),
+        body: JSON.stringify({
+          postId: postToSave.id,
+          note: saveNote,
+          visibility: saveVisibility,
+          ...(followUpAt ? { followUpAt } : {}),
+        }),
       });
       const result = await readApiJson<SavedPostsResponse>(response);
       if (!response.ok || !result.savedPost) throw new Error(result.error || "Could not save the post.");
@@ -366,6 +422,7 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
       setSavedPosts((current) => [savedPost, ...current.filter(({ post }) => post.id !== savedPost.post.id)]);
       setPostToSave(null);
       setSaveNote("");
+      setSaveFollowUpDays("");
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : "Could not save the post.");
     } finally {
@@ -454,7 +511,28 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
       {error && <div role="alert" className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</div>}
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2"><span aria-live="polite" className="text-sm font-medium text-slate-800">{loading ? "Loading posts" : `${displayPosts.length} ${showSaved ? "saved posts" : "posts shown"}`}</span>{showSaved ? <span className="text-xs text-slate-600">Saved copies and notes</span> : <><span className="rounded-[var(--social-radius-pill)] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900">Database</span><span className="text-xs text-slate-600">{fetchedCount} loaded · {resultCount} matching</span><span className="hidden text-xs text-slate-600 sm:inline">{latestScan?.completed_at ? "Last collection " + formatDate(latestScan.completed_at) : ""}</span><span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${scanStatus?.scheduleEnabled ? "border-blue-200 bg-blue-50 text-blue-800" : "border-slate-300 bg-slate-100 text-slate-700"}`}>{scanStatus?.scheduleEnabled ? "Daily scan on" : "Daily scan paused"}</span></>}</div>
+        <div className="flex flex-wrap items-center gap-2"><span aria-live="polite" className="text-sm font-medium text-slate-800">{loading ? "Loading posts" : `${displayPosts.length} ${showSaved ? "saved posts" : "posts shown"}`}</span>{showSaved ? (
+          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => void switchSavedScope("team")}
+              className={`cursor-pointer rounded-md px-2.5 py-0.5 transition ${
+                savedScope === "team" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Team Saved
+            </button>
+            <button
+              type="button"
+              onClick={() => void switchSavedScope("my")}
+              className={`cursor-pointer rounded-md px-2.5 py-0.5 transition ${
+                savedScope === "my" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              My Saved
+            </button>
+          </div>
+        ) : <><span className="rounded-[var(--social-radius-pill)] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900">Database</span><span className="text-xs text-slate-600">{fetchedCount} loaded · {resultCount} matching</span><span className="hidden text-xs text-slate-600 sm:inline">{latestScan?.completed_at ? "Last collection " + formatDate(latestScan.completed_at) : ""}</span><span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${scanStatus?.scheduleEnabled ? "border-blue-200 bg-blue-50 text-blue-800" : "border-slate-300 bg-slate-100 text-slate-700"}`}>{scanStatus?.scheduleEnabled ? "Daily scan on" : "Daily scan paused"}</span></>}</div>
         <div className="flex flex-wrap items-center gap-2">
           {!showSaved && <>
             <label className="relative"><span className="sr-only">Minimum likes or reactions</span><input type="number" min={0} step={1} value={minLikes} onChange={(event) => { setMinLikes(event.target.value); setPageNumber(1); }} placeholder="Min likes / reactions" className={controlClass + " w-[138px] placeholder:text-slate-500"} aria-label="Minimum likes or reactions" /></label>
@@ -479,6 +557,32 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
           <label className="mt-4 block text-sm font-medium text-slate-800">Note <span className="font-normal text-slate-500">(optional)</span>
             <textarea value={saveNote} onChange={(event) => setSaveNote(event.target.value)} maxLength={2000} rows={4} placeholder="Why is this post useful?" className="mt-1.5 w-full resize-y rounded-[var(--social-radius-control)] border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-800 outline-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-1" />
           </label>
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <label className="block text-xs font-medium text-slate-700">
+              Visibility
+              <select
+                value={saveVisibility}
+                onChange={(e) => setSaveVisibility(e.target.value as "team" | "private")}
+                className="mt-1 h-9 w-full rounded-[var(--social-radius-control)] border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+              >
+                <option value="team">Team Saved (Shared)</option>
+                <option value="private">Private (Only Me)</option>
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-slate-700">
+              Follow-up Reminder
+              <select
+                value={saveFollowUpDays}
+                onChange={(e) => setSaveFollowUpDays(e.target.value)}
+                className="mt-1 h-9 w-full rounded-[var(--social-radius-control)] border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+              >
+                <option value="">None</option>
+                <option value="3">In 3 days</option>
+                <option value="7">In 7 days</option>
+                <option value="14">In 14 days</option>
+              </select>
+            </label>
+          </div>
           {saveError && <p role="alert" className="mt-2 text-xs text-rose-700">{saveError}</p>}
           <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4"><Button variant="outline" onClick={() => setPostToSave(null)} disabled={savingPost}>Cancel</Button><Button variant="default" size="default" onClick={() => void savePost()} disabled={savingPost} className="min-w-28 bg-emerald-700 text-white hover:bg-emerald-800">{savingPost ? <LoaderCircle size={14} className="animate-spin" /> : <Save size={14} />}{savingPost ? "Saving…" : "Save post"}</Button></div>
         </DialogPrimitive.Content>

@@ -5,7 +5,8 @@ import { createPeopleTrackerService, peopleTrackerQueue } from "../services/peop
 import { registerSkillsWorker } from "../lib/skills/runtime.js";
 import { registerLinkedInIngestionWorker } from "./linkedin-ingestion-worker.js";
 import { runDailyBlogSync } from "../routes/blog-intelligence.js";
-import { loadBrandBrain } from "../services/knowledge-brain.js";
+import { loadBrandBrain, SHARED_WORKSPACE_OID } from "../services/knowledge-brain.js";
+import { runFollowUpReminderSweeper, runMorningTeamDigest } from "../services/team-digests.js";
 import {
   drainPendingIncidentsWithLock,
   resumeBackfill180dIfPending,
@@ -97,7 +98,7 @@ export async function registerBackgroundSchedulers(input: {
 
   await reconcileOrphanedJobsOnBoot(pool);
   await registerSkillsWorker(pool, boss);
-  const brain = await loadBrandBrain(pool, "local-preview").catch(() => null);
+  const brain = await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null);
   const tz = brain?.brand.timezone || "Asia/Kolkata";
   const peopleCron = brain?.brand.peopleSyncCron || "0 10 * * *";
   const socialCron = brain?.brand.socialSyncCron || "0 9 * * *";
@@ -249,5 +250,45 @@ export async function registerBackgroundSchedulers(input: {
     void resumeBackfill180dIfPending(pool);
   } catch (err) {
     console.warn("[Cyber Incidents] Could not schedule collect/digest jobs:", err);
+  }
+
+  try {
+    const teamDigestQueue = "team-morning-digest";
+    const teamFollowUpQueue = "team-followup-sweeper";
+
+    await boss.createQueue(teamDigestQueue, {
+      expireInSeconds: 600,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    await boss.work(teamDigestQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+      await runMorningTeamDigest(pool);
+    });
+    await boss.schedule(teamDigestQueue, "30 9 * * *", {}, {
+      tz,
+      missed: "once",
+      expireInSeconds: 600,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+
+    await boss.createQueue(teamFollowUpQueue, {
+      expireInSeconds: 600,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    await boss.work(teamFollowUpQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+      await runFollowUpReminderSweeper(pool);
+    });
+    await boss.schedule(teamFollowUpQueue, "15 * * * *", {}, {
+      tz,
+      missed: "once",
+      expireInSeconds: 600,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    console.log(`Team Morning Digest (30 9 * * * ${tz}) and Follow-Up Sweeper (15 * * * *) scheduled.`);
+  } catch (err) {
+    console.warn("[Team Digests] Could not schedule morning digest or follow-up sweeper:", err);
   }
 }

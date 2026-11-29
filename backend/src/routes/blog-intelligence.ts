@@ -6,7 +6,7 @@ import { ApiError, readJson, sendJson } from "../http/json.js";
 import { discoverAndExtractBlog, fetchFullArticleContent, validatePublicHttpsUrl } from "../services/blog-crawler.js";
 import { generateTechnicalBlog, generateNewsletterEmailHtml, renderManualNewsletterHtml, chatWithBlogAssistant } from "../services/blog-generator.js";
 import { queryUnifiedKnowledge } from "../services/super-knowledge.js";
-import { buildBudgetedBrainContext, loadBrandBrain } from "../services/knowledge-brain.js";
+import { buildBudgetedBrainContext, loadBrandBrain, SHARED_WORKSPACE_OID } from "../services/knowledge-brain.js";
 
 // In-memory fallback stores when Postgres is unconfigured in local preview
 // Clean, live in-memory stores (no dummy/fake pre-seeded data)
@@ -17,12 +17,14 @@ const inMemoryNewsletters = new Map<string, any>();
 
 const dailySyncState: {
   isRunning: boolean;
+  triggeredByName: string | null;
   startedAt: string | null;
   lastSyncAt: string | null;
   lastError: string | null;
   lastResult: { syncedSources: number; totalNewArticles: number } | null;
 } = {
   isRunning: false,
+  triggeredByName: null,
   startedAt: null,
   lastSyncAt: null,
   lastError: null,
@@ -173,7 +175,8 @@ export async function handleBlogIntelligence(
   url: URL,
   ownerOid: string,
   pool: Pool | null,
-  boss: PgBoss | null
+  boss: PgBoss | null,
+  triggeredByName = "MeshDefend Member",
 ): Promise<void> {
   const method = request.method ?? "GET";
   const path = url.pathname;
@@ -182,39 +185,70 @@ export async function handleBlogIntelligence(
   if (method === "GET" && path === "/api/blog-intelligence/articles") {
     const search = url.searchParams.get("search")?.toLowerCase().trim() || "";
     const filter = url.searchParams.get("filter") || "all";
+    const savedScope = url.searchParams.get("savedScope")?.trim().toLowerCase() === "my" ? "my" : "team";
     const limit = Math.min(Number.parseInt(url.searchParams.get("limit") || "2000", 10), 5000);
 
     if (pool) {
       try {
-        const brain = await loadBrandBrain(pool, ownerOid).catch(() => null);
+        const brain = await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null);
         const lookbackDays = brain?.brand.blogLookbackDays ?? 95;
-        const ownedDomains = (brain?.brand.ownedDomains ?? ["meshdefend.com"]).map((d) => d.toLowerCase());
-        let query = `SELECT id, source_id, domain, canonical_url, title, author, published_at, summary, content_markdown, reading_time_minutes, is_saved, saved_notes, coalesce(saved_tags, '{}') as tags FROM blog_articles`;
-        const params: any[] = [lookbackDays];
+        const ownedDomains = (brain?.brand.ownedDomains ?? ["meshdefend.ai", "meshdefend.com"]).map((d) => d.toLowerCase());
+        let query = `SELECT a.id, a.source_id, a.domain, a.canonical_url, a.title, a.author, a.published_at,
+                            a.summary, a.content_markdown, a.reading_time_minutes,
+                            (EXISTS (SELECT 1 FROM saved_blog_articles my_s WHERE my_s.article_id = a.id AND my_s.owner_oid = $2)
+                             OR EXISTS (SELECT 1 FROM saved_blog_articles ts WHERE ts.article_id = a.id AND COALESCE(ts.visibility, 'team') = 'team')
+                             OR a.is_saved) AS is_saved,
+                            EXISTS (SELECT 1 FROM saved_blog_articles my_s WHERE my_s.article_id = a.id AND my_s.owner_oid = $2) AS is_saved_by_me,
+                            COALESCE(
+                              (SELECT CASE WHEN COALESCE(s.visibility, 'team') = 'private' THEN 'private' ELSE 'team' END
+                                 FROM saved_blog_articles s
+                                WHERE s.article_id = a.id AND (s.owner_oid = $2 OR COALESCE(s.visibility, 'team') = 'team')
+                                ORDER BY (s.owner_oid = $2) DESC, s.saved_at DESC LIMIT 1),
+                              'team'
+                            ) AS save_visibility,
+                            (SELECT s.follow_up_at
+                               FROM saved_blog_articles s
+                              WHERE s.article_id = a.id AND (s.owner_oid = $2 OR COALESCE(s.visibility, 'team') = 'team')
+                              ORDER BY (s.owner_oid = $2) DESC, s.saved_at DESC LIMIT 1) AS follow_up_at,
+                            (SELECT COALESCE(NULLIF(u.display_name, ''), u.email, s.owner_oid)
+                               FROM saved_blog_articles s
+                               LEFT JOIN app_users u ON u.entra_oid = s.owner_oid
+                              WHERE s.article_id = a.id AND (s.owner_oid = $2 OR COALESCE(s.visibility, 'team') = 'team')
+                              ORDER BY (s.owner_oid = $2) DESC, s.saved_at DESC LIMIT 1) AS saved_by_name,
+                            a.saved_notes, coalesce(a.saved_tags, '{}') as tags
+                       FROM blog_articles a`;
+        const params: any[] = [lookbackDays, ownerOid];
         const conditions: string[] = [];
 
         // Dynamic lookback window configured in Knowledge Brain
-        conditions.push(`published_at >= NOW() - make_interval(days => $1)`);
+        conditions.push(`a.published_at >= NOW() - make_interval(days => $1)`);
 
         if (filter === "saved") {
-          conditions.push(`is_saved = true`);
+          if (savedScope === "my") {
+            conditions.push(`EXISTS (SELECT 1 FROM saved_blog_articles sba WHERE sba.article_id = a.id AND sba.owner_oid = $2)`);
+          } else {
+            conditions.push(
+              `(EXISTS (SELECT 1 FROM saved_blog_articles sba WHERE sba.article_id = a.id AND (sba.owner_oid = $2 OR COALESCE(sba.visibility, 'team') = 'team')) OR a.is_saved = true)`,
+            );
+          }
         } else if (filter === "competitor" && ownedDomains.length > 0) {
           params.push(ownedDomains);
-          conditions.push(`NOT (lower(domain) = ANY($${params.length}::text[]))`);
+          conditions.push(`NOT (lower(a.domain) = ANY($${params.length}::text[]))`);
         }
 
         if (search) {
           params.push(search);
-          conditions.push(`(title ILIKE '%' || $${params.length} || '%' OR summary ILIKE '%' || $${params.length} || '%' OR domain ILIKE '%' || $${params.length} || '%')`);
+          conditions.push(`(a.title ILIKE '%' || $${params.length} || '%' OR a.summary ILIKE '%' || $${params.length} || '%' OR a.domain ILIKE '%' || $${params.length} || '%')`);
         }
 
         if (conditions.length > 0) {
           query += ` WHERE ` + conditions.join(" AND ");
         }
 
-        query += ` ORDER BY published_at DESC LIMIT ${limit}`;
+        query += ` ORDER BY a.published_at DESC LIMIT ${limit}`;
         const result = await pool.query(query, params);
         return sendJson(response, 200, {
+          savedScope,
           articles: result.rows.map((row) => ({
             ...row,
             tags: Array.isArray(row.tags) ? row.tags : [],
@@ -308,15 +342,57 @@ export async function handleBlogIntelligence(
   if (method === "POST" && path.match(/^\/api\/blog-intelligence\/articles\/[^/]+\/save$/)) {
     const articleId = path.split("/")[4];
     const body: any = await readJson(request).catch(() => ({}));
+    const visibility = body?.visibility === "private" ? "private" : "team";
+    const followUpAt =
+      typeof body?.followUpAt === "string" && body.followUpAt.trim() && !Number.isNaN(Date.parse(body.followUpAt))
+        ? new Date(body.followUpAt).toISOString()
+        : null;
+    const explicitUpdateOnly = body?.visibility !== undefined || body?.followUpAt !== undefined;
 
     if (pool) {
       try {
+        const existing = await pool.query<{ owner_oid: string }>(
+          `SELECT owner_oid FROM saved_blog_articles WHERE owner_oid = $1 AND article_id = $2 LIMIT 1`,
+          [ownerOid, articleId],
+        );
+        const shouldUnsave =
+          body?.saved === false || (body?.saved === undefined && !explicitUpdateOnly && existing.rowCount);
+
+        if (shouldUnsave) {
+          await pool.query(
+            `DELETE FROM saved_blog_articles WHERE owner_oid = $1 AND article_id = $2`,
+            [ownerOid, articleId],
+          );
+        } else {
+          await pool.query(
+            `INSERT INTO saved_blog_articles (owner_oid, article_id, notes, visibility, follow_up_at)
+             VALUES ($1, $2, COALESCE($3, ''), $4, $5::timestamptz)
+             ON CONFLICT (owner_oid, article_id) DO UPDATE
+               SET notes = CASE WHEN $3::text IS NOT NULL THEN $3::text ELSE saved_blog_articles.notes END,
+                   visibility = EXCLUDED.visibility,
+                   follow_up_at = CASE WHEN $5::timestamptz IS NOT NULL THEN $5::timestamptz ELSE saved_blog_articles.follow_up_at END,
+                   updated_at = now()`,
+            [ownerOid, articleId, typeof body?.notes === "string" ? body.notes : null, visibility, followUpAt],
+          );
+        }
+
         const updateRes = await pool.query(
-          `UPDATE blog_articles SET is_saved = NOT is_saved, saved_notes = coalesce($2, saved_notes) WHERE id = $1 RETURNING id, is_saved, saved_notes`,
-          [articleId, body.notes ?? null]
+          `UPDATE blog_articles
+              SET is_saved = EXISTS (SELECT 1 FROM saved_blog_articles WHERE article_id = $1),
+                  saved_notes = coalesce($2, saved_notes)
+            WHERE id = $1
+            RETURNING id, is_saved, saved_notes`,
+          [articleId, typeof body?.notes === "string" ? body.notes : null],
         );
         if (updateRes.rows.length > 0) {
-          return sendJson(response, 200, { article: updateRes.rows[0] });
+          return sendJson(response, 200, {
+            article: {
+              ...updateRes.rows[0],
+              is_saved_by_me: !shouldUnsave,
+              save_visibility: visibility,
+              follow_up_at: followUpAt,
+            },
+          });
         }
       } catch (err) {
         console.warn("DB toggle failed, updating memory:", err);
@@ -568,7 +644,7 @@ export async function handleBlogIntelligence(
   // 6d. GET /api/blog-intelligence/schedule
   if (method === "GET" && path === "/api/blog-intelligence/schedule") {
     let activeSourcesCount = Array.from(inMemorySources.values()).filter((s) => s.is_active).length;
-    const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+    const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     if (pool) {
       try {
         const cntRes = await pool.query(`SELECT COUNT(*)::int AS cnt FROM blog_sources WHERE is_active = true`);
@@ -583,6 +659,7 @@ export async function handleBlogIntelligence(
       timezone: tz,
       activeSourcesCount,
       isSyncing: dailySyncState.isRunning,
+      triggeredByName: dailySyncState.triggeredByName,
       startedAt: dailySyncState.startedAt,
       lastSyncAt: dailySyncState.lastSyncAt,
       lastError: dailySyncState.lastError,
@@ -604,6 +681,7 @@ export async function handleBlogIntelligence(
 
     if (!dailySyncState.isRunning) {
       dailySyncState.isRunning = true;
+      dailySyncState.triggeredByName = triggeredByName;
       dailySyncState.startedAt = new Date().toISOString();
       dailySyncState.lastError = null;
       void runDailyBlogSync(pool, { fullWindow: true }).catch((err) => {
@@ -615,6 +693,7 @@ export async function handleBlogIntelligence(
     return sendJson(response, 202, {
       ok: true,
       isSyncing: true,
+      triggeredByName: dailySyncState.triggeredByName,
       status: "running",
       message: "Full sync started across active sources.",
     });
@@ -649,9 +728,9 @@ export async function handleBlogIntelligence(
         .map((a) => ({ title: a.title, domain: a.domain, content: a.content_markdown }));
     }
 
-    const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+    const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     const brainContext = pool
-      ? (await buildBudgetedBrainContext(pool, ownerOid, userPrompt).catch(() => null))?.combinedPrompt
+      ? (await buildBudgetedBrainContext(pool, SHARED_WORKSPACE_OID, userPrompt).catch(() => null))?.combinedPrompt
       : undefined;
     const draft = await generateTechnicalBlog({
       references,
@@ -685,8 +764,8 @@ export async function handleBlogIntelligence(
     if (pool) {
       try {
         const res = await pool.query(
-          `SELECT id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, created_at, updated_at
-           FROM blog_drafts WHERE author_oid = $1 ORDER BY updated_at DESC LIMIT 100`,
+          `SELECT id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, COALESCE(visibility, 'team') AS visibility, created_at, updated_at
+           FROM blog_drafts WHERE author_oid = $1 OR COALESCE(visibility, 'team') = 'team' ORDER BY updated_at DESC LIMIT 100`,
           [ownerOid]
         );
         return sendJson(response, 200, { drafts: res.rows });
@@ -695,7 +774,7 @@ export async function handleBlogIntelligence(
       }
     }
     const drafts = Array.from(inMemoryDrafts.values())
-      .filter((d) => !d.author_oid || d.author_oid === ownerOid)
+      .filter((d) => !d.author_oid || d.author_oid === ownerOid || d.visibility !== "private")
       .sort(
       (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
     );
@@ -707,6 +786,7 @@ export async function handleBlogIntelligence(
     const body: any = await readJson(request, 512_000);
     const title = String(body?.title ?? "").trim() || "Untitled Blog Draft";
     const markdownContent = String(body?.markdown_content ?? "");
+    const visibility = body?.visibility === "private" ? "private" : "team";
     const referenceArticleIds: string[] = Array.isArray(body?.reference_article_ids)
       ? body.reference_article_ids.filter((id: unknown) => typeof id === "string")
       : [];
@@ -724,6 +804,7 @@ export async function handleBlogIntelligence(
       reference_article_ids: referenceArticleIds,
       markdown_content: markdownContent,
       version: 1,
+      visibility,
       created_at: now,
       updated_at: now,
     };
@@ -731,8 +812,8 @@ export async function handleBlogIntelligence(
     if (pool) {
       try {
         await pool.query(
-          `INSERT INTO blog_drafts (id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          `INSERT INTO blog_drafts (id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, visibility)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
           [
             draftRecord.id,
             draftRecord.author_oid,
@@ -741,6 +822,7 @@ export async function handleBlogIntelligence(
             draftRecord.reference_article_ids,
             draftRecord.markdown_content,
             draftRecord.version,
+            draftRecord.visibility,
           ]
         );
       } catch (err) {
@@ -758,6 +840,7 @@ export async function handleBlogIntelligence(
     const body: any = await readJson(request, 512_000);
     const title = String(body?.title ?? "").trim() || "Untitled Blog Draft";
     const markdownContent = String(body?.markdown_content ?? "");
+    const visibility = body?.visibility === "private" ? "private" : "team";
     const referenceArticleIds: string[] = Array.isArray(body?.reference_article_ids)
       ? body.reference_article_ids.filter((id: unknown) => typeof id === "string")
       : [];
@@ -769,22 +852,23 @@ export async function handleBlogIntelligence(
       try {
         const res = await pool.query(
           `UPDATE blog_drafts
-           SET title = $3, markdown_content = $4, reference_article_ids = $5, version = version + 1, updated_at = NOW()
-           WHERE id = $1 AND author_oid = $2
-           RETURNING id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, created_at, updated_at`,
-          [draftId, ownerOid, title, markdownContent, referenceArticleIds]
+           SET title = $3, markdown_content = $4, reference_article_ids = $5, visibility = $6, version = version + 1, updated_at = NOW()
+           WHERE id = $1 AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')
+           RETURNING id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, COALESCE(visibility, 'team') AS visibility, created_at, updated_at`,
+          [draftId, ownerOid, title, markdownContent, referenceArticleIds, visibility]
         );
         if (res.rows.length > 0) updatedDraft = res.rows[0];
       } catch {}
     }
 
     const existingMem = inMemoryDrafts.get(draftId);
-    if (!updatedDraft && existingMem && (!existingMem.author_oid || existingMem.author_oid === ownerOid)) {
+    if (!updatedDraft && existingMem && (!existingMem.author_oid || existingMem.author_oid === ownerOid || existingMem.visibility !== "private")) {
       updatedDraft = {
         ...existingMem,
         title,
         markdown_content: markdownContent,
         reference_article_ids: referenceArticleIds,
+        visibility,
         version: (existingMem.version || 1) + 1,
         updated_at: now,
       };
@@ -909,10 +993,10 @@ export async function handleBlogIntelligence(
       } catch {}
     }
 
-    const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+    const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     const lastUserQuery = [...messages].reverse().find((m) => m.role === "user")?.content || "";
     const brainContext = pool
-      ? (await buildBudgetedBrainContext(pool, ownerOid, lastUserQuery).catch(() => null))?.combinedPrompt
+      ? (await buildBudgetedBrainContext(pool, SHARED_WORKSPACE_OID, lastUserQuery).catch(() => null))?.combinedPrompt
       : undefined;
 
     try {
@@ -1008,7 +1092,7 @@ export async function handleBlogIntelligence(
       }
     }
 
-    const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+    const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     const newsletterBrand = brain
       ? {
           companyName: brain.brand.companyName,
@@ -1144,18 +1228,18 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
     if (pool) {
       try {
         const res = await pool.query(
-          `SELECT * FROM blog_newsletters WHERE author_oid = $1 ORDER BY created_at DESC LIMIT 60`,
+          `SELECT * FROM blog_newsletters WHERE author_oid = $1 OR COALESCE(visibility, 'team') = 'team' ORDER BY created_at DESC LIMIT 60`,
           [ownerOid],
         );
         newsletters = res.rows;
       } catch {
         newsletters = Array.from(inMemoryNewsletters.values()).filter(
-          (n) => !n.author_oid || n.author_oid === ownerOid,
+          (n) => !n.author_oid || n.author_oid === ownerOid || n.visibility !== "private",
         );
       }
     } else {
       newsletters = Array.from(inMemoryNewsletters.values()).filter(
-        (n) => !n.author_oid || n.author_oid === ownerOid,
+        (n) => !n.author_oid || n.author_oid === ownerOid || n.visibility !== "private",
       );
     }
     newsletters.sort((a, b) => Date.parse(b.created_at || "") - Date.parse(a.created_at || ""));
@@ -1169,6 +1253,7 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
     const subjectLine = typeof body?.subject_line === "string" ? body.subject_line.trim() : "";
     const previewText = typeof body?.preview_text === "string" ? body.preview_text.trim() : "";
     const fullMarkdown = typeof body?.full_markdown === "string" ? body.full_markdown : "";
+    const visibility = body?.visibility === "private" ? "private" : "team";
     const referenceIds: string[] = Array.isArray(body?.reference_article_ids)
       ? body.reference_article_ids.filter((id: unknown) => typeof id === "string")
       : [];
@@ -1177,7 +1262,7 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
       throw new ApiError(400, "Provide a newsletter subject or body before saving.");
     }
 
-    const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+    const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     const finalSubject = subjectLine || `Newsletter Issue #${issueNumber}`;
     const renderedHtml = typeof body?.rendered_html === "string" && body.rendered_html.trim()
       ? body.rendered_html
@@ -1205,15 +1290,16 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
       full_markdown: fullMarkdown,
       rendered_html: renderedHtml,
       reference_article_ids: referenceIds,
+      visibility,
       created_at: now,
     };
 
     if (pool) {
       try {
         await pool.query(
-          `INSERT INTO blog_newsletters (id, author_oid, issue_number, subject_line, preview_text, full_markdown, rendered_html, reference_article_ids, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [id, ownerOid, issueNumber, finalSubject, previewText, fullMarkdown, renderedHtml, referenceIds, now]
+          `INSERT INTO blog_newsletters (id, author_oid, issue_number, subject_line, preview_text, full_markdown, rendered_html, reference_article_ids, visibility, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [id, ownerOid, issueNumber, finalSubject, previewText, fullMarkdown, renderedHtml, referenceIds, visibility, now]
         );
       } catch (err) {
         console.warn("[Blog Intelligence] DB newsletter save fallback to memory:", err);
@@ -1232,18 +1318,19 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
     const subjectLine = typeof body?.subject_line === "string" ? body.subject_line.trim() : "";
     const previewText = typeof body?.preview_text === "string" ? body.preview_text.trim() : "";
     const fullMarkdown = typeof body?.full_markdown === "string" ? body.full_markdown : "";
+    const visibility = body?.visibility === "private" ? "private" : "team";
     const referenceIds: string[] | undefined = Array.isArray(body?.reference_article_ids)
       ? body.reference_article_ids.filter((id: unknown) => typeof id === "string")
       : undefined;
 
     let existing = inMemoryNewsletters.get(newsletterId);
-    if (existing && existing.author_oid && existing.author_oid !== ownerOid) {
+    if (existing && existing.author_oid && existing.author_oid !== ownerOid && existing.visibility === "private") {
       existing = undefined;
     }
     if (!existing && pool) {
       try {
         const res = await pool.query(
-          `SELECT * FROM blog_newsletters WHERE id = $1 AND author_oid = $2`,
+          `SELECT * FROM blog_newsletters WHERE id = $1 AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')`,
           [newsletterId, ownerOid],
         );
         if (res.rowCount) existing = res.rows[0];
@@ -1254,7 +1341,7 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
       throw new ApiError(404, "Newsletter draft not found.");
     }
 
-    const brain = pool ? await loadBrandBrain(pool, ownerOid).catch(() => null) : null;
+    const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     const finalSubject = subjectLine || existing.subject_line || `Newsletter Issue #${issueNumber}`;
     const finalRefs = referenceIds ?? existing.reference_article_ids ?? [];
     const renderedHtml = typeof body?.rendered_html === "string" && body.rendered_html.trim()
@@ -1280,15 +1367,16 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
       full_markdown: fullMarkdown,
       rendered_html: renderedHtml,
       reference_article_ids: finalRefs,
+      visibility,
     };
 
     if (pool) {
       try {
         await pool.query(
           `UPDATE blog_newsletters
-           SET issue_number = $3, subject_line = $4, preview_text = $5, full_markdown = $6, rendered_html = $7, reference_article_ids = $8
-           WHERE id = $1 AND author_oid = $2`,
-          [newsletterId, ownerOid, issueNumber, finalSubject, previewText, fullMarkdown, renderedHtml, finalRefs]
+           SET issue_number = $3, subject_line = $4, preview_text = $5, full_markdown = $6, rendered_html = $7, reference_article_ids = $8, visibility = $9
+           WHERE id = $1 AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')`,
+          [newsletterId, ownerOid, issueNumber, finalSubject, previewText, fullMarkdown, renderedHtml, finalRefs, visibility]
         );
       } catch {}
     }
@@ -1340,7 +1428,7 @@ export async function runDailyBlogSync(
   let totalNew = 0;
   let synced = 0;
 
-  const brain = pool ? await loadBrandBrain(pool, "local-preview").catch(() => null) : null;
+  const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
   const lookbackDays = brain?.brand.blogLookbackDays ?? 95;
   const syncOne = async (src: any) => {
     try {

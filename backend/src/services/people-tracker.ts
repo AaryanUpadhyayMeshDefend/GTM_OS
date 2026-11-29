@@ -11,7 +11,7 @@ import { parseProfilePage } from "../workers/linkedin-ingestion-worker.js";
 import { harvestPosts } from "../lib/agents/signal-harvester.js";
 import { queueCorpusPosts, socialCorpusPost } from "../lib/agents/corpus-index.js";
 import type { TrackerTarget, TrackerPost, TrackerTerm, TrackerClassification } from "../types/tracker.js";
-import { loadBrandBrain } from "./knowledge-brain.js";
+import { loadBrandBrain, SHARED_WORKSPACE_OID } from "./knowledge-brain.js";
 const peopleActorId = "apimaestro~linkedin-profile-posts";
 export const peopleTrackerQueue = "people-tracker-collection";
 const peopleBackfillLimit = 1000;
@@ -306,7 +306,7 @@ async function runPeopleTrackerCollection(runId: string) {
       .then((r) => new Set(r.rows.map((row) => row.slug)))
       .catch(() => new Set(["tejaspandit1"]));
     if (founderSlugs.size === 0) founderSlugs.add("tejaspandit1");
-    const brain = await loadBrandBrain(pool, "local-preview").catch(() => null);
+    const brain = await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null);
     const trackerTz = brain?.brand.timezone || "Asia/Kolkata";
 
     const targetsResult = await pool.query<{ profile_url: string; username: string; display_name: string }>(
@@ -493,7 +493,7 @@ async function queueDailyPeopleRun() {
   if (!pool || !boss || !process.env.APIFY_API_TOKEN) return;
   const active = await pool.query("SELECT 1 FROM people_tracker_runs WHERE status IN ('QUEUED', 'RUNNING') LIMIT 1");
   if (active.rowCount) return;
-  const brain = await loadBrandBrain(pool, "local-preview").catch(() => null);
+  const brain = await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null);
   const today = dateInTimeZone(new Date(), brain?.brand.timezone || "Asia/Kolkata");
   const targetCount = Number((await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM (SELECT lower(username) AS username FROM people_tracker_targets WHERE active=true UNION SELECT lower(username) AS username FROM account_watchlist WHERE is_founder=true) targets")).rows[0]?.count ?? 0);
   if (!targetCount) return;

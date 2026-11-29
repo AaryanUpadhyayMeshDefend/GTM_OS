@@ -47,7 +47,7 @@ async function getSocialPosts(parameters: URLSearchParams) {
   if (!(["relevance", "date_posted", "likes", "comments"] as const).includes(sort as SearchCriteria["sort_type"])) throw new ApiError(400, "Sort order is invalid.");
   const limitValue = Number(parameters.get("count") ?? 30);
   if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 500) throw new ApiError(400, "Result count must be from 1 to 500.");
-  const conditions: string[] = [];
+  const conditions: string[] = ["post.deleted_at IS NULL"];
   const values: unknown[] = [];
   const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
   if (groupKey !== "all") conditions.push(`EXISTS (SELECT 1 FROM social_linkedin_post_terms term JOIN social_watchlist_terms watch USING (phrase) WHERE term.post_id = post.post_id AND watch.group_key = ${add(groupKey)} AND watch.active = true)`);
@@ -82,8 +82,8 @@ async function getSocialPosts(parameters: URLSearchParams) {
         : "post.last_seen_at DESC, post.published_at DESC NULLS LAST";
   const countResult = await pool.query<{ count: string; earliest_post_date: string | null; latest_post_date: string | null }>(
     `SELECT count(*)::text AS count,
-       (SELECT min((published_at AT TIME ZONE 'Asia/Kolkata')::date)::text FROM social_linkedin_posts WHERE published_at IS NOT NULL) AS earliest_post_date,
-       (SELECT max((published_at AT TIME ZONE 'Asia/Kolkata')::date)::text FROM social_linkedin_posts WHERE published_at IS NOT NULL) AS latest_post_date
+       (SELECT min((published_at AT TIME ZONE 'Asia/Kolkata')::date)::text FROM social_linkedin_posts WHERE published_at IS NOT NULL AND deleted_at IS NULL) AS earliest_post_date,
+       (SELECT max((published_at AT TIME ZONE 'Asia/Kolkata')::date)::text FROM social_linkedin_posts WHERE published_at IS NOT NULL AND deleted_at IS NULL) AS latest_post_date
        FROM social_linkedin_posts post ${where}`,
     values,
   );

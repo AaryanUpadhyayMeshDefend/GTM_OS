@@ -65,8 +65,10 @@ export function BlogArticlesTable({
     if (categoryFilter !== "all") {
       if (categoryFilter === "saved") {
         result = result.filter((a) => a.is_saved);
+      } else if (categoryFilter === "saved-my") {
+        result = result.filter((a) => a.is_saved_by_me ?? a.is_saved);
       } else if (categoryFilter === "competitor") {
-        result = result.filter((a) => a.domain !== "meshdefend.com");
+        result = result.filter((a) => a.domain !== "meshdefend.com" && a.domain !== "meshdefend.ai");
       }
     }
     if (dateFilter !== "all") {
@@ -439,7 +441,8 @@ export function BlogArticlesTable({
             {[
               { id: "all", label: `All Feeds (${articles.length})` },
               { id: "competitor", label: "Competitors" },
-              { id: "saved", label: `Saved (${articles.filter((a) => a.is_saved).length})` },
+              { id: "saved", label: `Team Saved (${articles.filter((a) => a.is_saved).length})` },
+              { id: "saved-my", label: `My Saved (${articles.filter((a) => a.is_saved_by_me ?? a.is_saved).length})` },
             ].map((pill) => (
               <button
                 key={pill.id}

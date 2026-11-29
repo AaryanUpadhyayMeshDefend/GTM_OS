@@ -22,10 +22,12 @@ async function scanResourcePaths() {
   return files;
 }
 
+import { resolveSharedBrandOwner } from "../../services/knowledge-brain.js";
+
 export async function readResource(pool: Pool, owner: string, resource: string) {
   if (!(await resourcePaths()).includes(resource) && !memoryPaths.includes(resource as typeof memoryPaths[number])) throw new Error("Resource is outside the skill library.");
   if (memoryPaths.includes(resource as typeof memoryPaths[number])) {
-    const memory = await pool.query("SELECT content FROM linkedin_skill_memory WHERE owner_oid=$1 AND path=$2",[owner,resource]);
+    const memory = await pool.query("SELECT content FROM linkedin_skill_memory WHERE owner_oid=$1 AND path=$2",[resolveSharedBrandOwner(owner),resource]);
     if (memory.rows[0]) return memory.rows[0].content as string;
     if (meshdefendMemoryTemplates[resource]) return meshdefendMemoryTemplates[resource];
   }

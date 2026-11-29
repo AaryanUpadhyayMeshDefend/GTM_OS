@@ -40,7 +40,7 @@ function makeRes() {
   };
 }
 
-test("DELETE /api/social-intelligence/linkedin/posts deletes post from DB and cascades cleanup", async () => {
+test("DELETE /api/social-intelligence/linkedin/posts soft-deletes post cleanly for Admin Recycle Bin", async () => {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   let released = false;
   const mockPool = {
@@ -48,7 +48,7 @@ test("DELETE /api/social-intelligence/linkedin/posts deletes post from DB and ca
       return {
         async query(sql: string, params: unknown[] = []) {
           queries.push({ sql: sql.trim(), params });
-          if (sql.includes("DELETE FROM social_linkedin_posts")) {
+          if (sql.includes("UPDATE social_linkedin_posts")) {
             return { rowCount: 1, rows: [{ post_id: "7401122334455" }] };
           }
           return { rowCount: 0, rows: [] };
@@ -68,18 +68,9 @@ test("DELETE /api/social-intelligence/linkedin/posts deletes post from DB and ca
   assert.equal(handled, true);
   assert.equal(released, true);
   assert.equal(r.json().status, 200);
-  assert.deepEqual(r.json().data, { deleted: true, postId: "7401122334455" });
+  assert.deepEqual(r.json().data, { deleted: true, softDeleted: true, postId: "7401122334455" });
   assert.ok(queries.some((q) => q.sql === "BEGIN"));
-  assert.ok(queries.some((q) => q.sql.startsWith("DELETE FROM social_linkedin_posts")));
-  assert.ok(queries.some((q) => q.sql.includes("social_linkedin_saved_posts")));
-  assert.ok(
-    queries.some(
-      (q) =>
-        q.sql.includes("linkedin_posts_corpus") &&
-        Array.isArray(q.params[0]) &&
-        (q.params[0] as string[]).includes("urn:li:activity:7401122334455"),
-    ),
-  );
+  assert.ok(queries.some((q) => q.sql.startsWith("UPDATE social_linkedin_posts")));
   assert.ok(queries.some((q) => q.sql === "COMMIT"));
 });
 
@@ -90,7 +81,7 @@ test("DELETE /api/social-intelligence/linkedin/posts returns 404 when missing an
       return {
         async query(sql: string) {
           if (sql === "ROLLBACK") rolledBack = true;
-          if (sql.includes("DELETE FROM social_linkedin_posts")) {
+          if (sql.includes("UPDATE social_linkedin_posts")) {
             return { rowCount: 0, rows: [] };
           }
           return { rowCount: 0, rows: [] };

@@ -10,6 +10,12 @@ export default async function nextConfig(phase: string): Promise<NextConfig> {
     async rewrites() {
       return {
         beforeFiles: [{
+          source: "/api/team",
+          destination: `${backendUrl}/api/team`,
+        }, {
+          source: "/api/team/:path*",
+          destination: `${backendUrl}/api/team/:path*`,
+        }, {
           source: "/api/knowledge-brain/:path*",
           destination: `${backendUrl}/api/knowledge-brain/:path*`,
         }, {

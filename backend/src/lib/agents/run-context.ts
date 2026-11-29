@@ -1,20 +1,22 @@
 import type {Pool} from "pg";
 import type {SelectedSavedPost} from "./pipeline-state.js";
+import { resolveSharedBrandOwner } from "../../services/knowledge-brain.js";
 export type FrozenWorkspaceDoc={id:string;slug:string;title:string;category:string;trust_tier:string;author_profile_id:string|null;content_markdown:string;version:number};
 export type RunContext={documents:Array<{path:string;content:string;version:number}>;workspaceDocs?:FrozenWorkspaceDoc[];knowledge:Array<{id:string;source_file:string;claim_type:string;content:string;metadata:Record<string,unknown>;embedding?:string|null;embedding_model?:string|null}>;handoff:Array<{role:string;text:string}>;selectedSavedPosts:SelectedSavedPost[]};
 export async function getRunContext(pool:Pool,runId:string,owner:string):Promise<RunContext|null>{return (await pool.query("SELECT context FROM linkedin_run_context WHERE run_id=$1 AND owner_oid=$2",[runId,owner])).rows[0]?.context??null;}
 export async function freezeRunContext(pool:Pool,runId:string,owner:string,selectedSavedPosts:SelectedSavedPost[],sessionId?:string){
   const existing=await getRunContext(pool,runId,owner);if(existing)return existing;
+  const brandOwner = resolveSharedBrandOwner(owner);
   const client=await pool.connect();
   try{
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-    const documents=(await client.query("SELECT path,content,version FROM linkedin_skill_memory WHERE owner_oid=$1",[owner])).rows;
+    const documents=(await client.query("SELECT path,content,version FROM linkedin_skill_memory WHERE owner_oid=$1",[brandOwner])).rows;
     const workspaceDocs = await client
       .query<FrozenWorkspaceDoc>(
         `SELECT id::text, slug, title, category, trust_tier, author_profile_id::text, content_markdown, version
            FROM workspace_knowledge_docs
           WHERE owner_oid = $1 AND is_active = true`,
-        [owner],
+        [brandOwner],
       )
       .then((r) => r.rows)
       .catch(() => [] as FrozenWorkspaceDoc[]);
@@ -22,7 +24,7 @@ export async function freezeRunContext(pool:Pool,runId:string,owner:string,selec
       `SELECT id::text,source_file,claim_type,content,metadata,embedding::text AS embedding,embedding_model
          FROM tejas_knowledge_base
         WHERE metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' = $1`,
-      [owner],
+      [brandOwner],
     )).rows;
     let handoff:RunContext["handoff"]=[];
     if(sessionId){const row=(await client.query("SELECT messages FROM linkedin_skill_sessions WHERE id=$1 AND owner_oid=$2",[sessionId,owner])).rows[0];if(!row)throw new Error("Writing brief not found or access denied.");handoff=row.messages;}
