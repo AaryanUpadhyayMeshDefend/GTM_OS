@@ -140,7 +140,7 @@ async function enforceRbacAndQuota(
 
   if (
     (method === "PATCH" && pathname === "/api/founder-hub/drafts") ||
-    (method === "POST" && /^\/api\/(linkedin-skills|super-intelligence)\/sessions\/[^/]+\/actions$/i.test(pathname))
+    (method === "POST" && /^\/api\/linkedin-skills\/sessions\/[^/]+\/actions$/i.test(pathname))
   ) {
     assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can approve or reject queued drafts and actions.");
   }
@@ -158,7 +158,7 @@ async function enforceRbacAndQuota(
     } else if (
       /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat)$/.test(pathname) ||
       /^\/api\/founder-hub\/(drafts\/generate|chat)$/.test(pathname) ||
-      /^\/api\/super-intelligence\/sessions\/[^/]+\/messages$/i.test(pathname)
+      /^\/api\/super-intelligence\/sessions\/[^/]+\/messages(\/stream)?$/i.test(pathname)
     ) {
       await consumeUserQuota(db, actor.oid, "ai_generate", Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50));
     }
@@ -176,6 +176,9 @@ function maybeAuditAction(actor: ActorContext, method: string, pathname: string)
   } else if (m === "PATCH" && pathname === "/api/founder-hub/drafts") {
     action = "founder_draft.reviewed";
     entityType = "generated_draft";
+  } else if (m === "POST" && /^\/api\/super-intelligence\/sessions\/[^/]+\/actions$/i.test(pathname)) {
+    action = "super_intel.action_decided";
+    entityType = "super_intel_action";
   } else if (/^\/api\/cyber-incidents\/(sync|sync-24h|collect|backfill-180d)$/.test(pathname)) {
     action = "cyber_incidents.sync_triggered";
     entityType = "cyber_incidents";
@@ -269,6 +272,7 @@ async function initialize() {
     ["016_team_saves_and_hygiene", "../db/016_team_saves_and_hygiene.sql"],
     ["017_team_collaboration_notifications", "../db/017_team_collaboration_notifications.sql"],
     ["018_campaigns_and_digests", "../db/018_campaigns_and_digests.sql"],
+    ["019_super_intel_hybrid_rag", "../db/019_super_intel_hybrid_rag.sql"],
   ];
 
   for (const [name, relPath] of migrations) {
@@ -362,6 +366,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
         response,
         url,
         ownerOid,
+        actor,
         pool,
         boss,
         peopleTracker,
@@ -400,6 +405,10 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 
     return sendJson(response, 404, { error: "Backend route not found." });
   } catch (error) {
+    if (response.headersSent) {
+      if (!response.writableEnded) response.end();
+      return;
+    }
     const result = errorResponse(error);
     return sendJson(response, result.status, result.body);
   }

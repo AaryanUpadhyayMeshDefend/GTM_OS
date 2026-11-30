@@ -1,5 +1,14 @@
 import type { Pool } from "pg";
+import { ChatOpenAI } from "@langchain/openai";
+import { z } from "zod";
 import { textSearchQuery } from "../lib/agents/retrieval.js";
+import {
+  isEmbeddingConfigured,
+  modelFor,
+  parseGroqJsonObjectPayload,
+  runWithGroqPool,
+} from "../lib/llm.js";
+import { normalizeCompanyKey } from "../lib/team-outreach.js";
 
 export type KnowledgeDomain =
   | "blogs"
@@ -27,6 +36,7 @@ export type UnifiedKnowledgeHit = {
   snippet: string;
   publishedAt: string | null;
   score: number;
+  matchReason?: string;
 };
 
 export type WorkspaceTelemetry = {
@@ -44,6 +54,23 @@ export type WorkspaceTelemetry = {
   linkedinDraftsApproved: number;
   latestPeopleRunStatus: string | null;
   latestBlogSyncAt: string | null;
+  cyberIncidents: number;
+  savedIncidents: number;
+  activeOutreachLocks: number;
+  teamCollections: number;
+  ragMode: "groq_multi_query_fts" | "hybrid_vector_fts";
+  ragSummary: string;
+  activeModel: string;
+};
+
+export type SearchIntentPlan = {
+  dateWindowDays: number;
+  savedOnly: boolean;
+  severityFocus: "critical" | "high" | null;
+  writeIntent: boolean;
+  needsMacroStats: boolean;
+  expandedQueries: string[];
+  suggestedScopes: KnowledgeDomain[] | null;
 };
 
 export const allKnowledgeDomains: KnowledgeDomain[] = [
@@ -66,27 +93,243 @@ export function normalizeScopes(raw?: string[]): KnowledgeDomain[] {
   return picked.length > 0 ? picked : allKnowledgeDomains;
 }
 
+/** Deterministic intent, time-window, and action classifier so queries never lose date or save filters. */
+export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]): SearchIntentPlan {
+  const q = rawQuery.trim();
+  const lower = q.toLowerCase();
+
+  let dateWindowDays = 180;
+  if (/\b(today|last\s*24\s*h(?:ours?)?|past\s*24\s*h|yesterday)\b/i.test(lower)) {
+    dateWindowDays = 2;
+  } else if (/\b(this\s*week|last\s*7\s*d(?:ays?)?|past\s*week|weekly)\b/i.test(lower)) {
+    dateWindowDays = 7;
+  } else if (/\b(last\s*14\s*d(?:ays?)?|2\s*weeks?|fortnight)\b/i.test(lower)) {
+    dateWindowDays = 14;
+  } else if (/\b(this\s*month|last\s*30\s*d(?:ays?)?|past\s*month)\b/i.test(lower)) {
+    dateWindowDays = 30;
+  } else if (/\b(last\s*90\s*d(?:ays?)?|quarter|q[1-4])\b/i.test(lower)) {
+    dateWindowDays = 95;
+  }
+
+  const savedOnly = /\b(bookmarked?|team\s+saved|my\s+saved|saved\s+(?:only|items?|posts?|articles?|incidents?|breaches?|cards?|notes?)|only\s+saved\s+\w+|saved\s+(?:\w+\s+){1,2}(?:posts?|articles?|incidents?|breaches?|items?))\b/i.test(lower);
+  const severityFocus = /\bcritical\b/i.test(lower)
+    ? "critical"
+    : /\bhigh[\s-]*severity\b/i.test(lower)
+      ? "high"
+      : null;
+
+  const writeIntent =
+    /\b(create|draft|write\s+(?:a|an|me|our)|compile|generate|claim\s+(?:outreach|lock|14d)|lock\s+outreach|add\s+(?:to\s+(?:campaign|collection|tracker|rules?)|writing\s+rule|knowledge|memory)|save\s+(?:to|this|memory|doc|incident|post|article|bookmark)|upsert|ban\s+phrase|prefer(?:red)?\s+term|sync\s+blogs?|refresh\s+blogs?|retry\s+people|deep\s+brief|follow[\s-]*up|remind\s+me|snooze)\b/i.test(
+      lower,
+    );
+
+  const needsMacroStats =
+    /\b(how\s+many|count|total|stats|statistics|metrics?|health|status|overview|summar|top\s+\d*|biggest|trends?|compare|comparison|vs|versus|claimed|outreach\s+locks?|campaigns?|collections?|leaderboard|recent|latest)\b/i.test(
+      lower,
+    );
+
+  // Domain hints if caller passed "all"
+  let suggestedScopes: KnowledgeDomain[] | null = null;
+  if (scopes.length === allKnowledgeDomains.length) {
+    const hints: KnowledgeDomain[] = [];
+    if (/\b(breach|ransomware|incident|victim|cve|exploit|malware|resoc|attack)\b/i.test(lower)) {
+      hints.push("incidents");
+    }
+    if (/\b(blog|article|rubrik|commvault|cohesity|veeam|competitor|rss)\b/i.test(lower)) {
+      hints.push("blogs");
+    }
+    if (/\b(linkedin|social|watchlist|corpus)\b/i.test(lower)) hints.push("linkedin");
+    if (/\b(people\s*tracker|executive|ciso|leader)\b/i.test(lower)) hints.push("people");
+    if (/\b(meshdefend|founder|tejas|cleanroom|product|battlecard|playbook|story|voice|positioning|knowledge|rule)\b/i.test(lower)) {
+      hints.push("founder_truth");
+    }
+    if (/\b(draft|newsletter|created\s*blog)\b/i.test(lower)) {
+      hints.push("created_blogs", "newsletters", "linkedin_drafts");
+    }
+    if (hints.length > 0 && hints.length <= 3 && !needsMacroStats) {
+      suggestedScopes = [...new Set([...hints, "founder_truth"])] as KnowledgeDomain[];
+    }
+  }
+
+  return {
+    dateWindowDays,
+    savedOnly,
+    severityFocus,
+    writeIntent,
+    needsMacroStats,
+    expandedQueries: [q],
+    suggestedScopes,
+  };
+}
+
+const QueryExpandSchema = z.object({
+  synonyms: z.array(z.string().min(2).max(40)).max(6),
+  entities: z.array(z.string().min(2).max(40)).max(4).optional().default([]),
+}).strict();
+
+const expandCache = new Map<string, { at: number; expanded: string }>();
+
+/**
+ * Expands user queries with cybersecurity & MeshDefend synonym keywords on a rotated Groq fast lane
+ * so pure FTS/trigram retrieval overcomes vocabulary mismatch without requiring an external vector API.
+ */
+export async function expandQueryWithGroq(rawQuery: string): Promise<string> {
+  const clean = rawQuery.trim();
+  if (clean.length < 10) return clean;
+
+  const cacheKey = clean.toLowerCase().slice(0, 200);
+  const cached = expandCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 5 * 60_000) {
+    return cached.expanded;
+  }
+
+  const fastModel = modelFor("fast");
+  try {
+    const out = await runWithGroqPool(
+      { model: fastModel, fallbackModels: ["openai/gpt-oss-20b"] },
+      async (cfg) => {
+        const client = new ChatOpenAI({
+          model: cfg.model,
+          temperature: 0,
+          maxTokens: 140,
+          apiKey: cfg.apiKey,
+          configuration: { baseURL: cfg.baseURL },
+          ...(cfg.baseURL.includes("api.groq.com") ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
+          timeout: 8_000,
+          maxRetries: 0,
+        });
+        const res = await client.invoke([
+          [
+            "system",
+            'Extract up to 6 concise cybersecurity/GTM synonyms, acronyms, or related concepts + key company/product entities for search recall. Output JSON ONLY: {"synonyms":["..."],"entities":["..."]}. Never answer the question.',
+          ],
+          ["human", clean.slice(0, 420)],
+        ]);
+        const txt = typeof res.content === "string"
+          ? res.content
+          : Array.isArray(res.content)
+            ? res.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
+            : String(res.content ?? "");
+        return QueryExpandSchema.parse(parseGroqJsonObjectPayload(txt));
+      },
+    );
+    const extras = [...out.entities, ...out.synonyms]
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2 && !clean.toLowerCase().includes(s.toLowerCase()));
+    const combined = extras.length > 0 ? `${clean} ${extras.join(" ")}` : clean;
+    if (expandCache.size > 200) expandCache.clear();
+    expandCache.set(cacheKey, { at: Date.now(), expanded: combined });
+    return combined;
+  } catch {
+    return clean;
+  }
+}
+
+/** Node-side lexical BM25 + entity phrase + trust + diversity reranker across candidate hits. */
+export function rerankKnowledgeHits(
+  rawQuery: string,
+  hits: UnifiedKnowledgeHit[],
+  expandedQuery = "",
+  maxOut = 12,
+): UnifiedKnowledgeHit[] {
+  if (hits.length <= 1) return hits.slice(0, maxOut);
+
+  const tokenize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 2);
+
+  const queryTerms = [...new Set(tokenize(rawQuery))];
+  const expandedTerms = [...new Set(tokenize(expandedQuery).filter((t) => !queryTerms.includes(t)))];
+  const phraseNeedle = rawQuery.trim().toLowerCase().slice(0, 48);
+
+  const scored = hits.map((hit) => {
+    const titleLow = hit.title.toLowerCase();
+    const bodyLow = `${hit.title} ${hit.sourceLabel} ${hit.snippet}`.toLowerCase();
+    let boost = hit.score;
+
+    let qHits = 0;
+    for (const term of queryTerms) {
+      if (titleLow.includes(term)) boost += 0.45;
+      if (bodyLow.includes(term)) qHits += 1;
+    }
+    if (queryTerms.length > 0) {
+      boost += (qHits / queryTerms.length) * 0.9;
+    }
+    for (const syn of expandedTerms) {
+      if (bodyLow.includes(syn)) boost += 0.18;
+    }
+    if (phraseNeedle.length >= 5 && bodyLow.includes(phraseNeedle)) {
+      boost += 0.75;
+    }
+    if (hit.trustTier === "verified_internal") boost += 0.25;
+    if (hit.sourceLabel.includes("Saved")) boost += 0.2;
+
+    const tokenSet = new Set(tokenize(`${hit.title} ${hit.snippet.slice(0, 220)}`));
+    return { hit, boost, tokenSet };
+  });
+
+  scored.sort((a, b) => b.boost - a.boost);
+
+  const selected: UnifiedKnowledgeHit[] = [];
+  const chosenSets: Array<Set<string>> = [];
+  for (const item of scored) {
+    if (selected.length >= maxOut) break;
+    let isDuplicate = false;
+    for (const prev of chosenSets) {
+      let overlap = 0;
+      for (const tok of item.tokenSet) {
+        if (prev.has(tok)) overlap += 1;
+      }
+      const denom = Math.max(1, Math.min(item.tokenSet.size, prev.size));
+      if (overlap / denom >= 0.72) {
+        isDuplicate = true;
+        break;
+      }
+    }
+    if (!isDuplicate) {
+      selected.push({ ...item.hit, score: Number(item.boost.toFixed(3)) });
+      chosenSets.push(item.tokenSet);
+    }
+  }
+  return selected;
+}
+
 /**
  * Single-connection atomic federated retrieval across all MeshDefend knowledge domains.
- * Prevents PgPool (max: 6) starvation while enforcing strict owner_oid isolation on personal records
- * and explicit trustTier boundaries so competitor claims never mix with MeshDefend internal truth.
+ * Combines PostgreSQL FTS across expanded terms, pg_trgm/ILIKE fuzzy recall, team visibility,
+ * 180d cyber incident dossiers, and saved bookmark notes without exhausting PgPool limits.
  */
 export async function queryUnifiedKnowledge(
   pool: Pool | undefined,
   ownerOid: string,
   rawQuery: string,
-  options?: { scopes?: string[]; limit?: number; maxSnippetChars?: number },
+  options?: {
+    scopes?: string[];
+    limit?: number;
+    maxSnippetChars?: number;
+    expandedQuery?: string;
+    incidentDays?: number;
+    blogDays?: number;
+    savedOnly?: boolean;
+  },
 ): Promise<UnifiedKnowledgeHit[]> {
   if (!pool) return [];
   const scopes = normalizeScopes(options?.scopes);
-  const limit = Math.min(24, Math.max(4, options?.limit ?? 14));
-  const snippetCap = Math.min(900, Math.max(200, options?.maxSnippetChars ?? 460));
+  const limit = Math.min(36, Math.max(4, options?.limit ?? 16));
+  const snippetCap = Math.min(900, Math.max(200, options?.maxSnippetChars ?? 480));
   const query = rawQuery.trim();
-  const hasTerms = query.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= 3;
+  const effectiveQuery = (options?.expandedQuery ?? query).trim();
+  const hasTerms = effectiveQuery.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= 3;
+  const incidentDays = Math.min(365, Math.max(1, options?.incidentDays ?? 180));
+  const blogDays = Math.min(365, Math.max(1, options?.blogDays ?? 120));
+  const savedOnly = Boolean(options?.savedOnly);
 
   const metaStopwordRegex =
     "\\m(summarize|summarise|summary|overview|themes?|topics?|trends?|biggest|major|top|key|recent|latest|monitored|monitor|monitoring|tracked|track|competitors?|blogs?|articles?|posts?|linkedin|signals?|compare|comparison|versus|vs|across|between|our|their|what|show|tell|give|list|analyze|analyse|current|active|talk|does|mention|say|says|discuss|everything|happening)\\M";
-  const cleanedRawSql = `trim(regexp_replace(regexp_replace($1::text, '${metaStopwordRegex}', ' ', 'gi'), '\\s+', ' ', 'g'))`;
+  const cleanedRawSql = `trim(regexp_replace(regexp_replace($6::text, '${metaStopwordRegex}', ' ', 'gi'), '\\s+', ' ', 'g'))`;
   const tsClause = hasTerms
     ? `NULLIF(${textSearchQuery(cleanedRawSql)}, ''::tsquery)`
     : "NULL::tsquery";
@@ -99,14 +342,18 @@ export async function queryUnifiedKnowledge(
         $3::text[] AS scopes,
         $4::integer AS snippet_cap,
         ${tsClause} AS fts_or,
-        NULLIF(plainto_tsquery('simple', ${cleanedRawSql}), ''::tsquery) AS fts_sim,
-        ($1::text ~* '(blog|blogs|article|articles|competitor|competitors|commvault|rubrik|dell|rss|crawled)') AS focus_blogs,
+        left(trim($1::text), 80) AS fuzzy_needle,
+        $7::integer AS incident_days,
+        $8::integer AS blog_days,
+        $9::boolean AS saved_only,
+        ($1::text ~* '(blog|blogs|article|articles|competitor|competitors|commvault|rubrik|dell|veeam|cohesity|rss|crawled)') AS focus_blogs,
         ($1::text ~* '(linkedin|signal|signals|social|watchlist|corpus|people|executive|exec|feed)') AS focus_linkedin,
+        ($1::text ~* '(breach|ransomware|incident|incidents|victim|cve|exploit|malware|resoc|outreach|claim)') AS focus_incidents,
         ($1::text ~* '(meshdefend|founder|internal|knowledge|rule|framework|draft|newsletter|created)') AS focus_internal,
         ($1::text ~* '(summar|overview|theme|trend|topic|biggest|major|compare|comparison|\\yvs\\y|versus|across|what are)') AS is_overview
     ),
     combined AS (
-      -- 1. Verified Internal Truth (Tejas knowledge base + filled workspace memory)
+      -- 1. Verified Internal Truth (Tejas knowledge base + shared workspace KB docs + memory)
       SELECT
         'founder_truth'::text AS entity_type,
         ('kb:' || tk.id::text) AS entity_id,
@@ -129,19 +376,22 @@ export async function queryUnifiedKnowledge(
         left(tk.content, q.snippet_cap) AS snippet,
         tk.updated_at AS published_at,
         (
-          CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', tk.content) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', tk.content), q.fts_or) * 2.2
+          CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', COALESCE(tk.metadata->>'doc_title', '') || ' ' || tk.content) @@ q.fts_or
+            THEN ts_rank_cd(to_tsvector('english', COALESCE(tk.metadata->>'doc_title', '') || ' ' || tk.content), q.fts_or) * 2.2 + 0.35
             ELSE 0.08 END
+          + CASE WHEN length(q.fuzzy_needle) >= 3 AND tk.content ILIKE ('%' || q.fuzzy_needle || '%') THEN 0.55 ELSE 0.0 END
           + CASE WHEN tk.claim_type IN ('approved_claim', 'positioning') THEN 0.35 ELSE 0.0 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM tejas_knowledge_base tk, q
       WHERE 'founder_truth' = ANY(q.scopes)
+        AND NOT q.saved_only
         AND tk.claim_type <> 'voice_rule'
         AND (tk.metadata->>'owner_oid' IS NULL OR tk.metadata->>'owner_oid' IN ('workspace', 'local-preview', q.owner_oid))
 
       UNION ALL
 
-      -- 1b. Dynamic Custom Workspace Knowledge Docs (always_core / rag_search; competitor_battlecard maps strictly to external_blog)
+      -- 1b. Dynamic Custom Workspace Knowledge Docs (always_core / rag_search; battlecards stay external_blog)
       SELECT
         'founder_truth'::text AS entity_type,
         ('wdoc:' || kd.id::text) AS entity_id,
@@ -157,12 +407,15 @@ export async function queryUnifiedKnowledge(
         kd.updated_at AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', coalesce(kd.title,'') || ' ' || coalesce(kd.content_markdown,'')) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', coalesce(kd.title,'') || ' ' || coalesce(kd.content_markdown,'')), q.fts_or) * 2.5
+            THEN ts_rank_cd(to_tsvector('english', coalesce(kd.title,'') || ' ' || coalesce(kd.content_markdown,'')), q.fts_or) * 2.5 + 0.4
             ELSE 0.22 END
+          + CASE WHEN length(q.fuzzy_needle) >= 3 AND (kd.title ILIKE ('%' || q.fuzzy_needle || '%') OR kd.content_markdown ILIKE ('%' || q.fuzzy_needle || '%')) THEN 0.6 ELSE 0.0 END
           + CASE WHEN kd.inject_mode = 'always_core' THEN 0.25 ELSE 0.0 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM workspace_knowledge_docs kd, q
       WHERE 'founder_truth' = ANY(q.scopes)
+        AND NOT q.saved_only
         AND kd.owner_oid IN ('workspace', 'local-preview', q.owner_oid)
         AND kd.is_active = true
         AND kd.inject_mode <> 'disabled'
@@ -181,34 +434,38 @@ export async function queryUnifiedKnowledge(
         lm.updated_at AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', lm.content) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', lm.content), q.fts_or) * 2.4
+            THEN ts_rank_cd(to_tsvector('english', lm.content), q.fts_or) * 2.4 + 0.35
             ELSE 0.25 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM linkedin_skill_memory lm, q
       WHERE 'founder_truth' = ANY(q.scopes)
+        AND NOT q.saved_only
         AND lm.owner_oid IN ('workspace', 'local-preview', q.owner_oid)
         AND lm.content ~* '(^|\\n)\\s*-?\\s*filled:\\s*yes\\b'
 
       UNION ALL
 
-      -- 2. User-Created Blogs & Newsletters & LinkedIn Drafts (owner_oid isolated)
+      -- 2. Team-Shared & Personal Created Blogs, Newsletters & LinkedIn Drafts
       SELECT
         'created_blogs'::text AS entity_type,
         bd.id AS entity_id,
         'author_work'::text AS trust_tier,
         bd.title AS title,
         ('Created Blog Draft v' || bd.version::text)::text AS source_label,
-        '/blog-intelligence/create-blog'::text AS url,
+        ('/blog-intelligence/create-blog?draft=' || bd.id)::text AS url,
         left(COALESCE(NULLIF(bd.markdown_content, ''), bd.user_prompt), q.snippet_cap) AS snippet,
         bd.updated_at AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', coalesce(bd.title,'') || ' ' || coalesce(bd.markdown_content,'')) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', coalesce(bd.title,'') || ' ' || coalesce(bd.markdown_content,'')), q.fts_or) * 2.1
+            THEN ts_rank_cd(to_tsvector('english', coalesce(bd.title,'') || ' ' || coalesce(bd.markdown_content,'')), q.fts_or) * 2.1 + 0.3
             ELSE 0.18 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM blog_drafts bd, q
       WHERE 'created_blogs' = ANY(q.scopes)
-        AND bd.author_oid = q.owner_oid
+        AND NOT q.saved_only
+        AND (bd.author_oid = q.owner_oid OR COALESCE(bd.visibility, 'team') = 'team')
 
       UNION ALL
 
@@ -218,17 +475,19 @@ export async function queryUnifiedKnowledge(
         'author_work'::text AS trust_tier,
         ('#' || bn.issue_number::text || ' ' || bn.subject_line)::text AS title,
         'Created Newsletter Edition'::text AS source_label,
-        '/blog-intelligence/create-newsletter'::text AS url,
+        ('/blog-intelligence/create-newsletter?edition=' || bn.id)::text AS url,
         left(COALESCE(NULLIF(bn.full_markdown, ''), bn.preview_text), q.snippet_cap) AS snippet,
         bn.created_at AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', coalesce(bn.subject_line,'') || ' ' || coalesce(bn.full_markdown,'')) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', coalesce(bn.subject_line,'') || ' ' || coalesce(bn.full_markdown,'')), q.fts_or) * 1.9
+            THEN ts_rank_cd(to_tsvector('english', coalesce(bn.subject_line,'') || ' ' || coalesce(bn.full_markdown,'')), q.fts_or) * 1.9 + 0.3
             ELSE 0.14 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM blog_newsletters bn, q
       WHERE 'newsletters' = ANY(q.scopes)
-        AND bn.author_oid = q.owner_oid
+        AND NOT q.saved_only
+        AND (bn.author_oid = q.owner_oid OR COALESCE(bn.visibility, 'team') = 'team')
 
       UNION ALL
 
@@ -243,61 +502,109 @@ export async function queryUnifiedKnowledge(
         COALESCE(gd.approved_at, gd.created_at) AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', coalesce(gd.edited_text, gd.draft_text)) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', coalesce(gd.edited_text, gd.draft_text)), q.fts_or) * 1.8
+            THEN ts_rank_cd(to_tsvector('english', coalesce(gd.edited_text, gd.draft_text)), q.fts_or) * 1.8 + 0.25
             ELSE 0.12 END
           + CASE WHEN gd.status = 'approved' THEN 0.25 ELSE 0.0 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM generated_drafts gd, q
       WHERE 'linkedin_drafts' = ANY(q.scopes)
-        AND gd.owner_oid = q.owner_oid
+        AND NOT q.saved_only
+        AND (gd.owner_oid = q.owner_oid OR COALESCE(gd.visibility, 'team') = 'team')
 
       UNION ALL
 
-      -- 3. Crawled Competitor & Industry Blogs (all recent crawled articles + saved bookmarks)
+      -- 3. Crawled Competitor & Industry Blogs (all recent crawled articles + team/personal saved notes)
       SELECT
         'blogs'::text AS entity_type,
         ba.id AS entity_id,
         'external_blog'::text AS trust_tier,
         ba.title AS title,
-        (ba.domain || CASE WHEN ba.is_saved THEN ' · Saved' ELSE '' END)::text AS source_label,
+        (ba.domain || CASE WHEN (ba.is_saved OR sba.article_id IS NOT NULL) THEN ' · Saved' ELSE '' END)::text AS source_label,
         ba.canonical_url AS url,
         left(
-          CASE WHEN COALESCE(ba.saved_notes, '') <> '' THEN ('[Notes: ' || left(ba.saved_notes, 120) || '] ' || COALESCE(NULLIF(ba.summary, ''), NULLIF(ba.content_markdown, ''), ba.title))
+          CASE WHEN COALESCE(NULLIF(sba.notes, ''), NULLIF(ba.saved_notes, ''), '') <> ''
+               THEN ('[Team Notes: ' || left(COALESCE(NULLIF(sba.notes, ''), ba.saved_notes), 140) || '] ' || COALESCE(NULLIF(ba.summary, ''), NULLIF(ba.content_markdown, ''), ba.title))
                ELSE COALESCE(NULLIF(ba.summary, ''), NULLIF(ba.content_markdown, ''), ba.title) END,
           q.snippet_cap
         ) AS snippet,
         ba.published_at AS published_at,
         (
-          CASE WHEN q.fts_or IS NOT NULL AND ba.tsv @@ q.fts_or
-            THEN ts_rank(ba.tsv, q.fts_or) * 1.7 + 1.0
+          CASE WHEN q.fts_or IS NOT NULL AND (
+              ba.tsv @@ q.fts_or
+              OR to_tsvector('english', left(COALESCE(ba.content_markdown, ''), 2400)) @@ q.fts_or
+            )
+            THEN greatest(
+              ts_rank_cd(ba.tsv, q.fts_or) * 1.8,
+              ts_rank_cd(to_tsvector('english', left(COALESCE(ba.content_markdown, ''), 2400)), q.fts_or) * 1.4
+            ) + 1.0
             ELSE 0.06 END
-          + CASE WHEN ba.is_saved THEN 0.30 ELSE 0.0 END
-        )::double precision AS score
-      FROM blog_articles ba, q
+          + CASE WHEN length(q.fuzzy_needle) >= 3 AND ba.title ILIKE ('%' || q.fuzzy_needle || '%') THEN 0.5 ELSE 0.0 END
+          + CASE WHEN (ba.is_saved OR sba.article_id IS NOT NULL) THEN 0.35 ELSE 0.0 END
+          + CASE WHEN ba.published_at >= NOW() - INTERVAL '14 days' THEN 0.12 ELSE 0.0 END
+        )::double precision AS score,
+        (ba.is_saved OR sba.article_id IS NOT NULL) AS is_saved_item
+      FROM blog_articles ba
+      CROSS JOIN q
+      LEFT JOIN LATERAL (
+        SELECT s.article_id, s.notes
+          FROM saved_blog_articles s
+         WHERE s.article_id = ba.id
+           AND (s.owner_oid = q.owner_oid OR s.visibility = 'team')
+         ORDER BY (s.owner_oid = q.owner_oid) DESC, s.saved_at DESC
+         LIMIT 1
+      ) sba ON TRUE
       WHERE 'blogs' = ANY(q.scopes)
-        AND ba.published_at >= NOW() - INTERVAL '95 days'
+        AND (
+          ba.published_at >= NOW() - make_interval(days => q.blog_days)
+          OR ba.is_saved = true
+          OR sba.article_id IS NOT NULL
+        )
+        AND (NOT q.saved_only OR ba.is_saved = true OR sba.article_id IS NOT NULL)
 
       UNION ALL
 
-      -- 4. LinkedIn Watchlist & Saved Feed Posts
+      -- 4. LinkedIn Watchlist & Saved Feed Posts (soft-deleted Recycle Bin posts strictly excluded)
       SELECT
         'linkedin'::text AS entity_type,
         sp.post_id AS entity_id,
         'external_social'::text AS trust_tier,
         left(regexp_replace(sp.post_text, E'[\\r\\n]+', ' ', 'g'), 95)::text AS title,
-        (sp.author || ' (LinkedIn · ' || COALESCE(NULLIF(sp.keyword, ''), 'Watchlist') || ')')::text AS source_label,
+        (
+          sp.author
+          || ' (LinkedIn · ' || COALESCE(NULLIF(sp.keyword, ''), 'Watchlist')
+          || CASE WHEN slsp.post_id IS NOT NULL THEN ' · Saved' ELSE '' END
+          || ')'
+        )::text AS source_label,
         sp.post_url AS url,
-        left(sp.post_text, q.snippet_cap) AS snippet,
+        left(
+          CASE WHEN COALESCE(slsp.notes, '') <> '' THEN ('[Notes: ' || left(slsp.notes, 120) || '] ' || sp.post_text)
+               ELSE sp.post_text END,
+          q.snippet_cap
+        ) AS snippet,
         sp.published_at AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND sp.search_document @@ q.fts_or
-            THEN ts_rank(sp.search_document, q.fts_or) * 1.6 + 1.0
+            THEN ts_rank_cd(sp.search_document, q.fts_or) * 1.6 + 1.0
             WHEN q.fts_or IS NOT NULL AND to_tsvector('english', left(sp.post_text, 1500)) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', left(sp.post_text, 1500)), q.fts_or) * 1.2 + 1.0
+            THEN ts_rank_cd(to_tsvector('english', left(sp.post_text, 1500)), q.fts_or) * 1.2 + 1.0
             ELSE 0.055 END
-        )::double precision AS score
-      FROM social_linkedin_posts sp, q
+          + CASE WHEN slsp.post_id IS NOT NULL THEN 0.30 ELSE 0.0 END
+        )::double precision AS score,
+        (slsp.post_id IS NOT NULL) AS is_saved_item
+      FROM social_linkedin_posts sp
+      CROSS JOIN q
+      LEFT JOIN LATERAL (
+        SELECT s.post_id, s.note AS notes
+          FROM social_linkedin_saved_posts s
+         WHERE s.post_id = sp.post_id
+           AND (s.owner_oid = q.owner_oid OR s.visibility = 'team')
+         ORDER BY (s.owner_oid = q.owner_oid) DESC, s.saved_at DESC
+         LIMIT 1
+      ) slsp ON TRUE
       WHERE 'linkedin' = ANY(q.scopes)
+        AND sp.deleted_at IS NULL
+        AND (NOT q.saved_only OR slsp.post_id IS NOT NULL)
 
       UNION ALL
 
@@ -320,15 +627,17 @@ export async function queryUnifiedKnowledge(
           CASE
             WHEN q.fts_or IS NOT NULL
               AND to_tsvector('english', left(COALESCE(lpc.raw_text, '') || ' ' || COALESCE(lpc.topic_cluster, '') || ' ' || COALESCE(lpc.author_name, ''), 1500)) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', left(COALESCE(lpc.raw_text, ''), 1500)), q.fts_or) * 1.5 + 1.0
+            THEN ts_rank_cd(to_tsvector('english', left(COALESCE(lpc.raw_text, ''), 1500)), q.fts_or) * 1.5 + 1.0
             ELSE 0.05
           END
-          + CASE WHEN lpc.is_founder THEN 0.035 ELSE 0.0 END
-        )::double precision AS score
+          + CASE WHEN lpc.is_founder THEN 0.04 ELSE 0.0 END
+        )::double precision AS score,
+        false AS is_saved_item
       FROM linkedin_posts_corpus lpc, q
       WHERE 'linkedin' = ANY(q.scopes)
+        AND NOT q.saved_only
         AND lpc.is_relevant = TRUE
-        AND lpc.posted_at >= NOW() - INTERVAL '95 days'
+        AND lpc.posted_at >= NOW() - make_interval(days => greatest(95, q.blog_days))
 
       UNION ALL
 
@@ -344,41 +653,85 @@ export async function queryUnifiedKnowledge(
         pt.posted_at AS published_at,
         (
           CASE WHEN q.fts_or IS NOT NULL AND to_tsvector('english', pt.text || ' ' || pt.author_name) @@ q.fts_or
-            THEN ts_rank(to_tsvector('english', pt.text || ' ' || pt.author_name), q.fts_or) * 1.6
+            THEN ts_rank_cd(to_tsvector('english', pt.text || ' ' || pt.author_name), q.fts_or) * 1.6 + 0.35
             ELSE 0.07 END
-        )::double precision AS score
+        )::double precision AS score,
+        false AS is_saved_item
       FROM people_tracker_posts pt
       JOIN people_tracker_targets tgt USING (profile_url)
       CROSS JOIN q
       WHERE 'people' = ANY(q.scopes)
+        AND NOT q.saved_only
         AND tgt.active = true
 
       UNION ALL
 
-      -- 6. Clustered Cyber Incidents, Exploited Vulns & Advisories
+      -- 6. Clustered Cyber Incidents + 19-Column ResOC Dossier + Active 14d Outreach Claim
       SELECT
         'incidents'::text AS entity_type,
         ci.id AS entity_id,
         'external_social'::text AS trust_tier,
         (ci.victim || ': ' || ci.title)::text AS title,
-        ('Cyber Incident (' || upper(ci.severity) || ' · ' || ci.attack_type || ' · ' || ci.country || ')')::text AS source_label,
+        (
+          'Cyber Incident (' || upper(ci.severity) || ' · ' || ci.attack_type || ' · ' || ci.country
+          || CASE WHEN sci.incident_id IS NOT NULL THEN ' · Saved' ELSE '' END
+          || CASE WHEN aol.normalized_company IS NOT NULL THEN ' · Claimed (' || aol.claim_status || ')' ELSE '' END
+          || ')'
+        )::text AS source_label,
         '/cyber-incidents'::text AS url,
         left(
-          ci.summary || ' [' || ci.kind || ', ' || ci.sector || ', ' || ci.source_count::text || ' source(s), reported ' || to_char(ci.reported_date, 'YYYY-MM-DD') || ']',
+          COALESCE(NULLIF(ci.verified_attack_facts, ''), ci.summary)
+          || CASE WHEN ci.resoc_operational_fit <> '' THEN (' | ResOC Fit: ' || left(ci.resoc_operational_fit, 130)) ELSE '' END
+          || CASE WHEN ci.buyer_role_suggested <> '' THEN (' | Target Buyer: ' || ci.buyer_role_suggested) ELSE '' END
+          || CASE WHEN COALESCE(sci.notes, '') <> '' THEN (' | Notes: ' || left(sci.notes, 90)) ELSE '' END
+          || ' [' || ci.kind || ', ' || ci.sector || ', ' || ci.next_action || ', ' || ci.outreach_sensitivity
+          || ', ' || ci.source_count::text || ' src, ' || to_char(ci.reported_date, 'YYYY-MM-DD') || ']',
           q.snippet_cap
         ) AS snippet,
         COALESCE(ci.last_seen_at, ci.first_seen_at) AS published_at,
         (
-          CASE WHEN q.fts_or IS NOT NULL AND ci.tsv @@ q.fts_or
-            THEN ts_rank(ci.tsv, q.fts_or) * 1.8 + 1.1
+          CASE WHEN q.fts_or IS NOT NULL AND (
+              ci.tsv @@ q.fts_or
+              OR to_tsvector('english',
+                coalesce(ci.victim, '') || ' ' || coalesce(ci.title, '') || ' ' || coalesce(ci.attack_type, '') || ' ' ||
+                coalesce(ci.summary, '') || ' ' || coalesce(ci.verified_attack_facts, '') || ' ' ||
+                coalesce(ci.resoc_operational_fit, '') || ' ' || coalesce(ci.buyer_role_suggested, '') || ' ' || coalesce(ci.updates_detail, '')
+              ) @@ q.fts_or
+            )
+            THEN greatest(
+              ts_rank_cd(ci.tsv, q.fts_or),
+              ts_rank_cd(to_tsvector('english', coalesce(ci.victim,'') || ' ' || coalesce(ci.verified_attack_facts,'') || ' ' || coalesce(ci.resoc_operational_fit,'')), q.fts_or)
+            ) * 1.85 + 1.15
             ELSE 0.065 END
+          + CASE WHEN length(q.fuzzy_needle) >= 3 AND (ci.victim ILIKE ('%' || q.fuzzy_needle || '%') OR ci.title ILIKE ('%' || q.fuzzy_needle || '%')) THEN 0.85 ELSE 0.0 END
           + CASE ci.severity WHEN 'critical' THEN 0.25 WHEN 'high' THEN 0.15 ELSE 0.0 END
+          + CASE WHEN sci.incident_id IS NOT NULL THEN 0.30 ELSE 0.0 END
           + least(0.20, ci.source_count * 0.04)
-        )::double precision AS score
-      FROM cyber_incidents ci, q
+          + CASE WHEN ci.reported_date >= CURRENT_DATE - 7 THEN 0.14 ELSE 0.0 END
+        )::double precision AS score,
+        (sci.incident_id IS NOT NULL) AS is_saved_item
+      FROM cyber_incidents ci
+      CROSS JOIN q
+      LEFT JOIN LATERAL (
+        SELECT s.incident_id, s.notes
+          FROM saved_cyber_incidents s
+         WHERE s.incident_id = ci.id
+           AND (s.owner_oid = q.owner_oid OR s.visibility = 'team')
+         ORDER BY (s.owner_oid = q.owner_oid) DESC, s.saved_at DESC
+         LIMIT 1
+      ) sci ON TRUE
+      LEFT JOIN account_outreach_locks aol
+        ON aol.normalized_company = trim(regexp_replace(lower(ci.victim_normalized), '[^a-z0-9]+', ' ', 'g'))
+       AND aol.claim_status NOT IN ('closed', 'won')
+       AND aol.cooldown_until > NOW()
       WHERE 'incidents' = ANY(q.scopes)
         AND ci.triage_status <> 'dismissed'
-        AND ci.first_seen_at >= NOW() - INTERVAL '95 days'
+        AND (
+          ci.reported_date >= CURRENT_DATE - q.incident_days
+          OR ci.first_seen_at >= NOW() - make_interval(days => q.incident_days)
+          OR sci.incident_id IS NOT NULL
+        )
+        AND (NOT q.saved_only OR sci.incident_id IS NOT NULL)
     ),
     filtered AS (
       SELECT
@@ -415,7 +768,7 @@ export async function queryUnifiedKnowledge(
       ORDER BY
         CASE WHEN entity_type IN ('linkedin', 'people') THEN 'social' ELSE entity_type END,
         left(lower(regexp_replace(snippet, '\s+', ' ', 'g')), 90),
-        CASE entity_type WHEN 'founder_truth' THEN 0 WHEN 'blogs' THEN 1 WHEN 'people' THEN 2 WHEN 'linkedin' THEN 3 ELSE 4 END ASC,
+        CASE entity_type WHEN 'founder_truth' THEN 0 WHEN 'incidents' THEN 1 WHEN 'blogs' THEN 2 WHEN 'people' THEN 3 WHEN 'linkedin' THEN 4 ELSE 5 END ASC,
         is_fts_hit DESC,
         score DESC,
         published_at DESC NULLS LAST
@@ -425,7 +778,7 @@ export async function queryUnifiedKnowledge(
         d.*,
         ROW_NUMBER() OVER (
           PARTITION BY d.entity_type, d.source_bucket
-          ORDER BY d.is_fts_hit DESC, d.score DESC, d.published_at DESC NULLS LAST
+          ORDER BY d.is_fts_hit DESC, d.is_saved_item DESC, d.score DESC, d.published_at DESC NULLS LAST
         ) AS source_rank
       FROM deduped d
     ),
@@ -443,23 +796,30 @@ export async function queryUnifiedKnowledge(
         dr.*,
         CASE
           WHEN cardinality(q.scopes) <= 1 THEN 0
-          WHEN q.fts_or IS NOT NULL AND NOT q.is_overview AND NOT q.focus_blogs AND NOT q.focus_linkedin THEN
+          WHEN q.fts_or IS NOT NULL AND NOT q.is_overview AND NOT q.focus_blogs AND NOT q.focus_linkedin AND NOT q.focus_incidents THEN
             CASE
               WHEN dr.is_fts_hit AND (
                 (dr.entity_type = 'founder_truth' AND dr.domain_rank <= 8)
                 OR (dr.entity_type IN ('created_blogs', 'newsletters') AND dr.domain_rank <= 4)
-                OR (dr.entity_type IN ('blogs', 'linkedin', 'people', 'incidents') AND dr.domain_rank <= 4)
+                OR (dr.entity_type IN ('blogs', 'linkedin', 'people', 'incidents') AND dr.domain_rank <= 5)
                 OR (dr.entity_type = 'linkedin_drafts' AND dr.domain_rank <= 2)
               ) THEN 0
               WHEN dr.is_fts_hit THEN 1
               WHEN dr.domain_rank <= 2 THEN 2
               ELSE 3
             END
+          WHEN q.focus_incidents AND NOT q.focus_blogs THEN
+            CASE
+              WHEN dr.entity_type = 'incidents' AND dr.domain_rank <= 10 THEN 0
+              WHEN dr.entity_type = 'founder_truth' AND dr.domain_rank <= 3 THEN 1
+              WHEN dr.entity_type IN ('blogs', 'linkedin', 'created_blogs', 'newsletters') AND dr.domain_rank <= 2 THEN 1
+              ELSE 3
+            END
           WHEN q.focus_blogs AND NOT q.focus_linkedin THEN
             CASE
               WHEN dr.entity_type = 'blogs' AND dr.domain_rank <= 10 THEN 0
               WHEN dr.entity_type = 'founder_truth' AND dr.domain_rank <= 2 THEN 1
-              WHEN dr.entity_type IN ('linkedin', 'people', 'created_blogs', 'newsletters') AND dr.domain_rank <= 2 THEN 1
+              WHEN dr.entity_type IN ('linkedin', 'people', 'incidents', 'created_blogs', 'newsletters') AND dr.domain_rank <= 2 THEN 1
               ELSE 3
             END
           WHEN q.focus_linkedin AND NOT q.focus_blogs THEN
@@ -467,15 +827,15 @@ export async function queryUnifiedKnowledge(
               WHEN dr.entity_type = 'linkedin' AND dr.domain_rank <= 8 THEN 0
               WHEN dr.entity_type = 'people' AND dr.domain_rank <= 4 THEN 0
               WHEN dr.entity_type = 'founder_truth' AND dr.domain_rank <= 2 THEN 1
-              WHEN dr.entity_type IN ('blogs', 'linkedin_drafts', 'newsletters') AND dr.domain_rank <= 1 THEN 1
+              WHEN dr.entity_type IN ('blogs', 'incidents', 'linkedin_drafts', 'newsletters') AND dr.domain_rank <= 1 THEN 1
               ELSE 3
             END
           WHEN (q.focus_blogs AND q.focus_linkedin) OR q.is_overview THEN
             CASE
               WHEN dr.entity_type = 'blogs' AND dr.domain_rank <= 6 THEN 0
               WHEN dr.entity_type = 'linkedin' AND dr.domain_rank <= 5 THEN 0
+              WHEN dr.entity_type = 'incidents' AND dr.domain_rank <= 5 THEN 0
               WHEN dr.entity_type = 'people' AND dr.domain_rank <= 3 THEN 0
-              WHEN dr.entity_type = 'incidents' AND dr.domain_rank <= 4 THEN 0
               WHEN dr.entity_type = 'founder_truth' AND dr.domain_rank <= CASE WHEN q.focus_internal OR NOT (q.focus_blogs OR q.focus_linkedin) THEN 4 ELSE 2 END THEN 1
               WHEN dr.entity_type IN ('created_blogs', 'newsletters', 'linkedin_drafts') AND dr.domain_rank <= 1 THEN 1
               ELSE 3
@@ -483,7 +843,7 @@ export async function queryUnifiedKnowledge(
           ELSE
             CASE WHEN dr.domain_rank <= 3 THEN 0 ELSE 2 END
         END AS priority_tier,
-        (q.is_overview OR q.focus_blogs OR q.focus_linkedin) AS prefer_interleave
+        (q.is_overview OR q.focus_blogs OR q.focus_linkedin OR q.focus_incidents) AS prefer_interleave
       FROM domain_ranked dr, q
     )
     SELECT
@@ -516,7 +876,7 @@ export async function queryUnifiedKnowledge(
     snippet: string;
     published_at: string | null;
     score: number;
-  }>(sql, [query, ownerOid, scopes, snippetCap, limit]);
+  }>(sql, [query, ownerOid, scopes, snippetCap, limit, effectiveQuery, incidentDays, blogDays, savedOnly]);
 
   return result.rows.map((r) => ({
     entityType: r.entity_type,
@@ -531,10 +891,253 @@ export async function queryUnifiedKnowledge(
   }));
 }
 
+/**
+ * Hydrates top 2–3 retrieved hits with full markdown, full 19-column ResOC dossiers,
+ * source URLs, and 14-day outreach lock ownership for deep synthesis.
+ */
+export async function hydrateTopEntities(
+  pool: Pool | undefined,
+  ownerOid: string,
+  hits: UnifiedKnowledgeHit[],
+  maxEntities = 3,
+): Promise<string[]> {
+  if (!pool || hits.length === 0) return [];
+  const candidates = hits
+    .filter((h) => ["incidents", "blogs", "created_blogs", "founder_truth"].includes(h.entityType))
+    .slice(0, maxEntities);
+  const blocks: string[] = [];
+
+  for (const hit of candidates) {
+    try {
+      if (hit.entityType === "incidents") {
+        const res = await pool.query<{
+          victim: string;
+          victim_normalized: string;
+          title: string;
+          severity: string;
+          attack_type: string;
+          country: string;
+          sector: string;
+          reported_date: string;
+          verified_attack_facts: string;
+          updates_detail: string;
+          disruption_downtime: string;
+          recovery_status: string;
+          not_confirmed: string;
+          resoc_operational_fit: string;
+          buyer_role_suggested: string;
+          people_to_contact: string;
+          outreach_sensitivity: string;
+          outreach_sensitivity_reason: string;
+          next_action: string;
+          official_source_url: string | null;
+          summary: string;
+        }>(
+          `SELECT victim, victim_normalized, title, severity, attack_type, country, sector,
+                  to_char(reported_date, 'YYYY-MM-DD') AS reported_date,
+                  verified_attack_facts, updates_detail, disruption_downtime, recovery_status,
+                  not_confirmed, resoc_operational_fit, buyer_role_suggested, people_to_contact,
+                  outreach_sensitivity, outreach_sensitivity_reason, next_action, official_source_url, summary
+             FROM cyber_incidents
+            WHERE id = $1
+            LIMIT 1`,
+          [hit.entityId],
+        );
+        const row = res.rows[0];
+        if (!row) continue;
+        const companyKey = normalizeCompanyKey(row.victim || row.victim_normalized);
+        const lockRes = companyKey
+          ? await pool.query<{
+              claimed_by_name: string;
+              claim_status: string;
+              cooldown_until: string;
+            }>(
+              `SELECT COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
+                      l.claim_status, to_char(l.cooldown_until, 'YYYY-MM-DD') AS cooldown_until
+                 FROM account_outreach_locks l
+                 LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
+                WHERE l.normalized_company = $1
+                  AND l.claim_status NOT IN ('closed', 'won')
+                  AND l.cooldown_until > NOW()
+                LIMIT 1`,
+              [companyKey],
+            )
+          : { rows: [] };
+        const lockText = lockRes.rows[0]
+          ? `ACTIVE LOCK: Claimed by ${lockRes.rows[0].claimed_by_name} (${lockRes.rows[0].claim_status}) until ${lockRes.rows[0].cooldown_until}`
+          : "Outreach Lock: Unclaimed";
+        const srcRes = await pool.query<{ source_name: string; canonical_url: string }>(
+          `SELECT source_name, canonical_url FROM cyber_incident_sources WHERE incident_id = $1 ORDER BY published_at_utc DESC LIMIT 3`,
+          [hit.entityId],
+        );
+        const srcLinks = srcRes.rows.map((s) => `${s.source_name}: ${s.canonical_url}`).join(" | ");
+
+        blocks.push(
+          [
+            `[DEEP INCIDENT DOSSIER | id=${hit.entityId} | ${row.victim} — ${row.severity.toUpperCase()} ${row.attack_type} | ${row.country} · ${row.sector} | ${row.reported_date}]`,
+            `Action Guidance: ${row.next_action} | Sensitivity: ${row.outreach_sensitivity} (${row.outreach_sensitivity_reason || "Standard"}) | ${lockText}`,
+            `Facts: ${(row.verified_attack_facts || row.summary).slice(0, 700)}`,
+            row.disruption_downtime ? `Disruption: ${row.disruption_downtime.slice(0, 220)}` : "",
+            row.recovery_status ? `Recovery: ${row.recovery_status.slice(0, 220)}` : "",
+            row.resoc_operational_fit ? `ResOC Operational Fit: ${row.resoc_operational_fit.slice(0, 320)}` : "",
+            row.buyer_role_suggested || row.people_to_contact
+              ? `Buyers / Contacts: ${[row.buyer_role_suggested, row.people_to_contact].filter(Boolean).join(" — ").slice(0, 200)}`
+              : "",
+            row.not_confirmed ? `Not Confirmed: ${row.not_confirmed.slice(0, 180)}` : "",
+            row.official_source_url || srcLinks ? `Sources: ${[row.official_source_url, srcLinks].filter(Boolean).join(" | ").slice(0, 260)}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        );
+      } else if (hit.entityType === "blogs") {
+        const res = await pool.query<{ title: string; domain: string; canonical_url: string; content_markdown: string; summary: string | null }>(
+          `SELECT title, domain, canonical_url, left(content_markdown, 1800) AS content_markdown, summary
+             FROM blog_articles
+            WHERE id = $1
+            LIMIT 1`,
+          [hit.entityId],
+        );
+        const row = res.rows[0];
+        if (row?.content_markdown) {
+          blocks.push(
+            `[FULL BLOG EXCERPT | id=${hit.entityId} | ${row.domain} | ${row.canonical_url}]\nTitle: ${row.title}\n${row.content_markdown}`,
+          );
+        }
+      } else if (hit.entityType === "created_blogs") {
+        const res = await pool.query<{ title: string; markdown_content: string }>(
+          `SELECT title, left(markdown_content, 1600) AS markdown_content
+             FROM blog_drafts
+            WHERE id = $1 AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')
+            LIMIT 1`,
+          [hit.entityId, ownerOid],
+        );
+        const row = res.rows[0];
+        if (row?.markdown_content) {
+          blocks.push(`[FULL CREATED BLOG DRAFT | id=${hit.entityId}]\nTitle: ${row.title}\n${row.markdown_content}`);
+        }
+      } else if (hit.entityType === "founder_truth" && hit.entityId.startsWith("wdoc:")) {
+        const docId = hit.entityId.slice(5);
+        const res = await pool.query<{ title: string; content_markdown: string }>(
+          `SELECT title, left(content_markdown, 1800) AS content_markdown
+             FROM workspace_knowledge_docs
+            WHERE id = $1::uuid AND owner_oid IN ('workspace', 'local-preview', $2) AND is_active = true
+            LIMIT 1`,
+          [docId, ownerOid],
+        );
+        const row = res.rows[0];
+        if (row?.content_markdown) {
+          blocks.push(`[FULL INTERNAL DOC | id=${hit.entityId}]\nTitle: ${row.title}\n${row.content_markdown}`);
+        }
+      }
+    } catch {
+      // Skip non-UUID or unavailable entity IDs cleanly
+    }
+  }
+  return blocks;
+}
+
+/** Compact live SQL workspace snapshot across Incidents, Blogs, LinkedIn Corpus, Outreach Locks & Campaigns. */
+export async function buildLiveSignalSnapshot(pool: Pool | undefined): Promise<string> {
+  if (!pool) return "";
+  try {
+    const res = await pool.query<{
+      blog_domains: string | null;
+      watchlist_keywords: string | null;
+      corpus_clusters: string | null;
+      corpus_total: number;
+      corpus_founder: number;
+      incidents_total: number;
+      incidents_7d: number;
+      incidents_critical_7d: number;
+      top_victims_14d: string | null;
+      active_locks: string | null;
+      active_collections: string | null;
+    }>(`
+      SELECT
+        (
+          SELECT string_agg(domain || ' (' || cnt || ', latest ' || latest_date || ')', '; ')
+          FROM (
+            SELECT domain, COUNT(*)::int AS cnt, to_char(MAX(published_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS latest_date
+              FROM blog_articles
+             WHERE published_at >= NOW() - INTERVAL '95 days'
+             GROUP BY domain ORDER BY cnt DESC LIMIT 6
+          ) bd
+        ) AS blog_domains,
+        (
+          SELECT string_agg(kw || ' (' || cnt || ')', ', ')
+          FROM (
+            SELECT COALESCE(NULLIF(keyword, ''), 'Watchlist') AS kw, COUNT(*)::int AS cnt
+              FROM social_linkedin_posts WHERE deleted_at IS NULL
+             GROUP BY 1 ORDER BY cnt DESC LIMIT 6
+          ) wk
+        ) AS watchlist_keywords,
+        (
+          SELECT string_agg(cluster || ' (' || cnt || ')', ', ')
+          FROM (
+            SELECT COALESCE(NULLIF(topic_cluster, ''), 'Uncategorized') AS cluster, COUNT(*)::int AS cnt
+              FROM linkedin_posts_corpus WHERE is_relevant = TRUE
+             GROUP BY 1 ORDER BY cnt DESC LIMIT 6
+          ) cc
+        ) AS corpus_clusters,
+        (SELECT COUNT(*)::int FROM linkedin_posts_corpus WHERE is_relevant = TRUE) AS corpus_total,
+        (SELECT COUNT(*)::int FROM linkedin_posts_corpus WHERE is_relevant = TRUE AND is_founder = TRUE) AS corpus_founder,
+        (SELECT COUNT(*)::int FROM cyber_incidents WHERE triage_status <> 'dismissed') AS incidents_total,
+        (SELECT COUNT(*)::int FROM cyber_incidents WHERE triage_status <> 'dismissed' AND reported_date >= CURRENT_DATE - 7) AS incidents_7d,
+        (SELECT COUNT(*)::int FROM cyber_incidents WHERE triage_status <> 'dismissed' AND severity IN ('critical', 'high') AND reported_date >= CURRENT_DATE - 7) AS incidents_critical_7d,
+        (
+          SELECT string_agg(victim || ' [' || severity || '/' || attack_type || ']', ', ')
+          FROM (
+            SELECT victim, severity, attack_type
+              FROM cyber_incidents
+             WHERE triage_status <> 'dismissed' AND reported_date >= CURRENT_DATE - 14
+             ORDER BY (severity = 'critical') DESC, reported_date DESC, source_count DESC
+             LIMIT 6
+          ) tv
+        ) AS top_victims_14d,
+        (
+          SELECT string_agg(l.company_display || ' (' || l.claim_status || ' by ' || COALESCE(NULLIF(u.display_name, ''), u.email, 'member') || ')', '; ')
+          FROM (
+            SELECT company_display, claim_status, claimed_by_oid
+              FROM account_outreach_locks
+             WHERE claim_status NOT IN ('closed', 'won') AND cooldown_until > NOW()
+             ORDER BY updated_at DESC LIMIT 6
+          ) l
+          LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
+        ) AS active_locks,
+        (
+          SELECT string_agg(c.name || ' (' || COALESCE(cnt.c, 0)::text || ')', ', ')
+          FROM team_collections c
+          LEFT JOIN LATERAL (SELECT count(*)::int AS c FROM team_collection_items i WHERE i.collection_id = c.id) cnt ON TRUE
+          WHERE c.visibility = 'team' AND c.status = 'active'
+          LIMIT 6
+        ) AS active_collections
+    `);
+    const row = res.rows[0];
+    if (!row) return "";
+    const parts: string[] = [];
+    parts.push(`Cyber Incidents: ${row.incidents_total} indexed (${row.incidents_7d} in 7d, ${row.incidents_critical_7d} critical/high)`);
+    if (row.top_victims_14d) parts.push(`Top Recent Victims (14d): ${row.top_victims_14d}`);
+    if (row.blog_domains) parts.push(`Monitored Blog Domains (95d): ${row.blog_domains}`);
+    if (row.watchlist_keywords) parts.push(`LinkedIn Watchlist Keywords: ${row.watchlist_keywords}`);
+    if (row.corpus_clusters) parts.push(`LinkedIn Corpus (${row.corpus_total} posts, ${row.corpus_founder} founder): ${row.corpus_clusters}`);
+    if (row.active_locks) parts.push(`Active 14d Outreach Locks: ${row.active_locks}`);
+    if (row.active_collections) parts.push(`Active Team Campaigns: ${row.active_collections}`);
+    return parts.join("\n");
+  } catch {
+    return "";
+  }
+}
+
 export async function getWorkspaceTelemetry(
   pool: Pool | undefined,
   ownerOid: string,
 ): Promise<WorkspaceTelemetry> {
+  const ragMode = isEmbeddingConfigured() ? "hybrid_vector_fts" : "groq_multi_query_fts";
+  const activeModel = modelFor("draft");
+  const ragSummary = ragMode === "hybrid_vector_fts"
+    ? "Hybrid Vector + Multi-Query FTS"
+    : "Groq Multi-Query FTS + pg_trgm + Dossier Hydration";
+
   if (!pool) {
     return {
       crawledBlogSources: 0,
@@ -551,6 +1154,13 @@ export async function getWorkspaceTelemetry(
       linkedinDraftsApproved: 0,
       latestPeopleRunStatus: null,
       latestBlogSyncAt: null,
+      cyberIncidents: 0,
+      savedIncidents: 0,
+      activeOutreachLocks: 0,
+      teamCollections: 0,
+      ragMode,
+      ragSummary,
+      activeModel,
     };
   }
 
@@ -558,11 +1168,11 @@ export async function getWorkspaceTelemetry(
     SELECT
       (SELECT count(*)::int FROM blog_sources WHERE is_active = true) AS crawled_blog_sources,
       (SELECT count(*)::int FROM blog_articles WHERE published_at >= NOW() - INTERVAL '95 days') AS crawled_blog_articles,
-      (SELECT count(*)::int FROM blog_articles WHERE is_saved = true) AS saved_blog_articles,
-      (SELECT count(*)::int FROM blog_drafts WHERE author_oid = $1) AS created_blog_drafts,
-      (SELECT count(*)::int FROM blog_newsletters WHERE author_oid = $1) AS created_newsletters,
-      (SELECT count(*)::int FROM social_linkedin_posts) AS linkedin_feed_posts,
-      (SELECT count(*)::int FROM social_linkedin_saved_posts WHERE owner_oid = $1) AS linkedin_saved_posts,
+      (SELECT count(distinct article_id)::int FROM saved_blog_articles WHERE owner_oid = $1 OR visibility = 'team') AS saved_blog_articles,
+      (SELECT count(*)::int FROM blog_drafts WHERE author_oid = $1 OR COALESCE(visibility, 'team') = 'team') AS created_blog_drafts,
+      (SELECT count(*)::int FROM blog_newsletters WHERE author_oid = $1 OR COALESCE(visibility, 'team') = 'team') AS created_newsletters,
+      (SELECT count(*)::int FROM social_linkedin_posts WHERE deleted_at IS NULL) AS linkedin_feed_posts,
+      (SELECT count(distinct post_id)::int FROM social_linkedin_saved_posts WHERE owner_oid = $1 OR visibility = 'team') AS linkedin_saved_posts,
       (SELECT count(*)::int FROM people_tracker_targets WHERE active = true) AS people_targets,
       (SELECT count(*)::int FROM people_tracker_posts) AS people_posts,
       (SELECT count(*)::int FROM tejas_knowledge_base WHERE metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' IN ('workspace', 'local-preview', $1)) AS founder_knowledge_chunks,
@@ -570,9 +1180,13 @@ export async function getWorkspaceTelemetry(
         (SELECT count(*) FROM workspace_knowledge_docs WHERE owner_oid IN ('workspace', 'local-preview', $1) AND is_active = true AND length(trim(content_markdown)) > 0)
         + (SELECT count(*) FROM linkedin_skill_memory WHERE owner_oid IN ('workspace', 'local-preview', $1) AND content ~* '(^|\\n)\\s*-?\\s*filled:\\s*yes\\b')
       )::int) AS filled_memory_docs,
-      (SELECT count(*)::int FROM generated_drafts WHERE owner_oid = $1 AND status = 'approved') AS linkedin_drafts_approved,
+      (SELECT count(*)::int FROM generated_drafts WHERE (owner_oid = $1 OR COALESCE(visibility, 'team') = 'team') AND status = 'approved') AS linkedin_drafts_approved,
       (SELECT status FROM people_tracker_runs ORDER BY created_at DESC LIMIT 1) AS latest_people_run_status,
-      (SELECT to_char(MAX(last_synced_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM blog_sources) AS latest_blog_sync_at
+      (SELECT to_char(MAX(last_synced_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM blog_sources) AS latest_blog_sync_at,
+      (SELECT count(*)::int FROM cyber_incidents WHERE triage_status <> 'dismissed') AS cyber_incidents,
+      (SELECT count(distinct incident_id)::int FROM saved_cyber_incidents WHERE owner_oid = $1 OR visibility = 'team') AS saved_incidents,
+      (SELECT count(*)::int FROM account_outreach_locks WHERE claim_status NOT IN ('closed', 'won') AND cooldown_until > NOW()) AS active_outreach_locks,
+      (SELECT count(*)::int FROM team_collections WHERE status = 'active' AND (visibility = 'team' OR owner_oid = $1)) AS team_collections
   `;
 
   const row = (await pool.query(sql, [ownerOid])).rows[0] || {};
@@ -591,5 +1205,12 @@ export async function getWorkspaceTelemetry(
     linkedinDraftsApproved: Number(row.linkedin_drafts_approved ?? 0),
     latestPeopleRunStatus: row.latest_people_run_status ?? null,
     latestBlogSyncAt: row.latest_blog_sync_at ?? null,
+    cyberIncidents: Number(row.cyber_incidents ?? 0),
+    savedIncidents: Number(row.saved_incidents ?? 0),
+    activeOutreachLocks: Number(row.active_outreach_locks ?? 0),
+    teamCollections: Number(row.team_collections ?? 0),
+    ragMode,
+    ragSummary,
+    activeModel,
   };
 }

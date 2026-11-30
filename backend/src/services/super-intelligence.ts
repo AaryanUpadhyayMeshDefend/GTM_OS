@@ -5,21 +5,38 @@ import type { PgBoss } from "pg-boss";
 import { z } from "zod";
 import {
   chatClientConfig,
-  invokeWithGroqCooldown,
   modelFor,
-  normalizeChatRateLimitError,
+  parseGroqJsonObjectPayload,
+  runWithGroqPool,
   stripReasoningBlocks,
+  stripThinkingStreamChunk,
   structuredOutputSchema,
   trimChatHistoryForBudget,
 } from "../lib/llm.js";
 import { saveMemory } from "../lib/skills/memory.js";
 import { memoryPaths } from "../lib/skills/catalog.js";
 import { ingestCompanyDocumentToKb } from "../lib/skills/ingest-document.js";
+import { isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
+import { recordAuditEvent } from "../lib/team-rbac.js";
 import { enqueueTejasStudioDraft } from "../workers/linkedin-ingestion-worker.js";
 import { runDailyBlogSync } from "../routes/blog-intelligence.js";
 import { renderManualNewsletterHtml } from "./blog-generator.js";
+import { generateDeepIncidentDossier } from "./incident-dossier.js";
 import type { createPeopleTrackerService } from "./people-tracker.js";
-import { queryUnifiedKnowledge, getWorkspaceTelemetry, normalizeScopes, type TrustTier, type UnifiedKnowledgeHit, type WorkspaceTelemetry } from "./super-knowledge.js";
+import {
+  buildLiveSignalSnapshot,
+  expandQueryWithGroq,
+  getWorkspaceTelemetry,
+  hydrateTopEntities,
+  normalizeScopes,
+  parseRetrievalIntent,
+  queryUnifiedKnowledge,
+  rerankKnowledgeHits,
+  type KnowledgeDomain,
+  type TrustTier,
+  type UnifiedKnowledgeHit,
+  type WorkspaceTelemetry,
+} from "./super-knowledge.js";
 import {
   addSingleWritingRule,
   buildBudgetedBrainContext,
@@ -40,7 +57,24 @@ export type SuperToolName =
   | "add_people_tracker_target"
   | "save_founder_memory"
   | "upsert_knowledge_doc"
-  | "add_writing_rule";
+  | "add_writing_rule"
+  | "claim_outreach_lock"
+  | "generate_incident_deep_brief"
+  | "add_to_collection"
+  | "save_workspace_item";
+
+const ADMIN_APPROVER_ONLY_TOOLS = new Set<SuperToolName>([
+  "upsert_knowledge_doc",
+  "add_writing_rule",
+  "save_founder_memory",
+  "sync_blog_sources",
+  "retry_people_tracker",
+]);
+
+/** Returns true when executing the given tool requires Admin or Approver role. */
+export function isAdminApproverOnlyTool(tool: SuperToolName): boolean {
+  return ADMIN_APPROVER_ONLY_TOOLS.has(tool);
+}
 
 export const SuperIntelActionProposalSchema = z
   .object({
@@ -54,6 +88,10 @@ export const SuperIntelActionProposalSchema = z
       "save_founder_memory",
       "upsert_knowledge_doc",
       "add_writing_rule",
+      "claim_outreach_lock",
+      "generate_incident_deep_brief",
+      "add_to_collection",
+      "save_workspace_item",
     ]),
     title: z.string().min(1).max(140),
     reason: z.string().min(1).max(500),
@@ -76,12 +114,25 @@ export const SuperIntelActionProposalSchema = z
     ruleType: z.string().max(40).nullable(),
     rulePhrase: z.string().max(120).nullable(),
     ruleReplacement: z.string().max(160).nullable(),
+    companyName: z.string().max(200).nullable().optional(),
+    claimStatus: z.string().max(40).nullable().optional(),
+    cooldownDays: z.number().int().nullable().optional(),
+    incidentId: z.string().max(200).nullable().optional(),
+    collectionName: z.string().max(160).nullable().optional(),
+    entityType: z.string().max(40).nullable().optional(),
+    entityId: z.string().max(240).nullable().optional(),
+    visibility: z.string().max(20).nullable().optional(),
+    followUpDays: z.number().int().nullable().optional(),
   })
   .strict();
 
 export const SuperIntelResponseSchema = z.object({
   answer: z.string().min(1).max(16000),
   usedCitationIds: z.array(z.string().max(200)).max(12),
+  proposedActions: z.array(SuperIntelActionProposalSchema).max(4),
+}).strict();
+
+const SuperIntelActionListSchema = z.object({
   proposedActions: z.array(SuperIntelActionProposalSchema).max(4),
 }).strict();
 
@@ -105,33 +156,39 @@ const ACTION_NULLABLE_KEYS = [
   "ruleType",
   "rulePhrase",
   "ruleReplacement",
+  "companyName",
+  "claimStatus",
+  "cooldownDays",
+  "incidentId",
+  "collectionName",
+  "entityType",
+  "entityId",
+  "visibility",
+  "followUpDays",
 ] as const;
 
-/** Parses Groq json_object completions into validated SuperIntelResponseSchema without XGrammar 1460-char truncation. */
-export function parseSuperIntelJsonResponse(rawText: string): z.infer<typeof SuperIntelResponseSchema> {
-  const cleaned = stripReasoningBlocks(rawText)
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  const jsonSlice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
-  const obj = JSON.parse(jsonSlice) as Record<string, unknown>;
-  const rawActions = Array.isArray(obj.proposedActions) ? obj.proposedActions : [];
-  const normalizedActions = rawActions.map((entry) => {
+function normalizeActionItems(rawActions: unknown[]): Array<Record<string, unknown>> {
+  return rawActions.map((entry) => {
     const item = typeof entry === "object" && entry !== null ? { ...(entry as Record<string, unknown>) } : {};
     for (const key of ACTION_NULLABLE_KEYS) {
       if (!(key in item)) item[key] = null;
     }
     return item;
   });
+}
+
+/** Parses Groq json_object completions into validated SuperIntelResponseSchema without XGrammar 1460-char truncation. */
+export function parseSuperIntelJsonResponse(rawText: string): z.infer<typeof SuperIntelResponseSchema> {
+  const obj = parseGroqJsonObjectPayload(rawText) as Record<string, unknown>;
+  const rawActions = Array.isArray(obj.proposedActions) ? obj.proposedActions : [];
   return SuperIntelResponseSchema.parse({
     answer: typeof obj.answer === "string" ? obj.answer : "",
     usedCitationIds: Array.isArray(obj.usedCitationIds) ? obj.usedCitationIds : [],
-    proposedActions: normalizedActions,
+    proposedActions: normalizeActionItems(rawActions),
   });
 }
 
+/** Maps a flat LLM action proposal into strongly typed tool execution arguments. */
 export function buildRawArgsFromProposal(
   act: z.infer<typeof SuperIntelActionProposalSchema>,
 ): Record<string, unknown> {
@@ -183,6 +240,34 @@ export function buildRawArgsFromProposal(
         phraseOrAvoid: (act.rulePhrase ?? act.memoryAddition ?? "").trim(),
         useInstead: (act.ruleReplacement ?? "").trim(),
       };
+    case "claim_outreach_lock":
+      return {
+        company: (act.companyName ?? act.draftTitle ?? act.title).trim(),
+        status: act.claimStatus ?? "claimed",
+        cooldownDays: act.cooldownDays ?? 14,
+        note: (act.memoryAddition ?? act.reason ?? "").trim(),
+        sourceEntityType: act.entityType ?? undefined,
+        sourceEntityId: act.entityId ?? undefined,
+      };
+    case "generate_incident_deep_brief":
+      return {
+        incidentId: (act.incidentId ?? act.entityId ?? act.referenceIds?.[0] ?? "").trim(),
+      };
+    case "add_to_collection":
+      return {
+        collectionName: (act.collectionName ?? act.draftTitle ?? act.title).trim(),
+        entityType: act.entityType ?? "incident",
+        entityId: (act.entityId ?? act.incidentId ?? act.referenceIds?.[0] ?? "").trim(),
+        note: (act.memoryAddition ?? act.reason ?? "").trim(),
+      };
+    case "save_workspace_item":
+      return {
+        entityType: act.entityType ?? "incident",
+        entityId: (act.entityId ?? act.incidentId ?? act.referenceIds?.[0] ?? "").trim(),
+        visibility: act.visibility === "private" ? "private" : "team",
+        followUpDays: act.followUpDays ?? undefined,
+        notes: (act.memoryAddition ?? act.reason ?? "").trim(),
+      };
   }
 }
 
@@ -190,7 +275,11 @@ export type SuperMessage = {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  authorOid?: string;
+  authorName?: string;
   model?: string;
+  ragMode?: string;
+  latencyMs?: number;
   citations?: Array<{
     entityType: string;
     entityId: string;
@@ -198,6 +287,16 @@ export type SuperMessage = {
     title: string;
     sourceLabel: string;
     url: string;
+  }>;
+  retrievedSources?: Array<{
+    entityType: string;
+    entityId: string;
+    trustTier: TrustTier;
+    title: string;
+    sourceLabel: string;
+    url: string;
+    snippet: string;
+    score: number;
   }>;
   createdAt: string;
 };
@@ -208,15 +307,14 @@ export function validateActionArgs(tool: SuperToolName, rawArgs: unknown): Recor
   }
   switch (tool) {
     case "create_blog_draft": {
-      const parsed = z.object({
+      return z.object({
         title: z.string().trim().min(1).max(240),
         markdown_content: z.string().max(30000).default(""),
         reference_article_ids: z.array(z.string()).max(12).optional().default([]),
       }).parse(rawArgs);
-      return parsed;
     }
     case "create_newsletter_edition": {
-      const parsed = z.object({
+      return z.object({
         issue_number: z.coerce.number().int().min(1).max(10000).default(42),
         subject_line: z.string().trim().min(1).max(240),
         preview_text: z.string().max(240).optional().default(""),
@@ -224,16 +322,14 @@ export function validateActionArgs(tool: SuperToolName, rawArgs: unknown): Recor
         reference_article_ids: z.array(z.string()).max(12).optional().default([]),
         full_markdown: z.string().max(30000).optional().default(""),
       }).parse(rawArgs);
-      return parsed;
     }
     case "queue_linkedin_post": {
-      const parsed = z.object({
+      return z.object({
         prompt: z.string().trim().min(5).max(4000),
         variations: z.union([z.literal(1), z.literal(3)]).optional().default(1),
         webResearch: z.boolean().optional().default(false),
         reference_post_ids: z.array(z.string()).max(8).optional().default([]),
       }).parse(rawArgs);
-      return parsed;
     }
     case "sync_blog_sources": {
       return z.object({
@@ -274,108 +370,136 @@ export function validateActionArgs(tool: SuperToolName, rawArgs: unknown): Recor
         }
       }).parse(rawArgs);
     }
-  }
-}
-
-async function buildSignalMacroDigest(pool: Pool | undefined): Promise<string> {
-  if (!pool) return "";
-  try {
-    const res = await pool.query<{
-      blog_domains: string | null;
-      watchlist_keywords: string | null;
-      corpus_clusters: string | null;
-      corpus_total: number;
-      corpus_founder: number;
-    }>(`
-      SELECT
-        (
-          SELECT string_agg(domain || ' (' || cnt || ', latest ' || latest_date || ')', '; ')
-          FROM (
-            SELECT
-              domain,
-              COUNT(*)::int AS cnt,
-              to_char(MAX(published_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS latest_date
-            FROM blog_articles
-            WHERE published_at >= NOW() - INTERVAL '95 days'
-            GROUP BY domain
-            ORDER BY cnt DESC
-            LIMIT 8
-          ) bd
-        ) AS blog_domains,
-        (
-          SELECT string_agg(kw || ' (' || cnt || ')', ', ')
-          FROM (
-            SELECT COALESCE(NULLIF(keyword, ''), 'Watchlist') AS kw, COUNT(*)::int AS cnt
-            FROM social_linkedin_posts
-            GROUP BY 1
-            ORDER BY cnt DESC
-            LIMIT 8
-          ) wk
-        ) AS watchlist_keywords,
-        (
-          SELECT string_agg(cluster || ' (' || cnt || ')', ', ')
-          FROM (
-            SELECT COALESCE(NULLIF(topic_cluster, ''), 'Uncategorized') AS cluster, COUNT(*)::int AS cnt
-            FROM linkedin_posts_corpus
-            WHERE is_relevant = TRUE
-            GROUP BY 1
-            ORDER BY cnt DESC
-            LIMIT 8
-          ) cc
-        ) AS corpus_clusters,
-        (SELECT COUNT(*)::int FROM linkedin_posts_corpus WHERE is_relevant = TRUE) AS corpus_total,
-        (SELECT COUNT(*)::int FROM linkedin_posts_corpus WHERE is_relevant = TRUE AND is_founder = TRUE) AS corpus_founder
-    `);
-    const row = res.rows[0];
-    if (!row) return "";
-    const parts: string[] = [];
-    if (row.blog_domains) parts.push(`Monitored Blog Volume by Domain (95d): ${row.blog_domains}`);
-    if (row.watchlist_keywords) parts.push(`LinkedIn Watchlist Top Keywords: ${row.watchlist_keywords}`);
-    if (row.corpus_clusters) {
-      parts.push(
-        `LinkedIn Relevant Corpus (${row.corpus_total} posts, ${row.corpus_founder} founder): ${row.corpus_clusters}`,
-      );
+    case "claim_outreach_lock": {
+      return z.object({
+        company: z.string().trim().min(1).max(200),
+        status: z.enum(["claimed", "contacted", "replied", "won", "closed"]).default("claimed"),
+        cooldownDays: z.coerce.number().int().min(1).max(90).default(14),
+        note: z.string().trim().max(600).optional().default(""),
+        sourceEntityType: z.string().trim().max(50).optional(),
+        sourceEntityId: z.string().trim().max(200).optional(),
+      }).parse(rawArgs);
     }
-    return parts.join("\n");
-  } catch {
-    return "";
+    case "generate_incident_deep_brief": {
+      return z.object({
+        incidentId: z.string().trim().min(2).max(200),
+      }).parse(rawArgs);
+    }
+    case "add_to_collection": {
+      return z.object({
+        collectionId: z.string().uuid().optional(),
+        collectionName: z.string().trim().min(1).max(160).optional(),
+        entityType: z.enum(["incident", "blog", "linkedin", "created_blog"]).default("incident"),
+        entityId: z.string().trim().min(1).max(240),
+        note: z.string().trim().max(500).optional().default(""),
+      }).superRefine((val, ctx) => {
+        if (!val.collectionId && !val.collectionName) {
+          ctx.addIssue({ code: "custom", path: ["collectionName"], message: "Collection name or ID is required." });
+        }
+      }).parse(rawArgs);
+    }
+    case "save_workspace_item": {
+      return z.object({
+        entityType: z.enum(["incident", "blog", "linkedin"]),
+        entityId: z.string().trim().min(1).max(240),
+        visibility: z.enum(["team", "private"]).default("team"),
+        followUpDays: z.coerce.number().int().min(1).max(90).optional(),
+        notes: z.string().trim().max(800).optional().default(""),
+      }).parse(rawArgs);
+    }
   }
 }
 
-export async function runSuperIntelligenceTurn(input: {
-  pool: Pool | undefined;
-  ownerOid: string;
-  userMessage: string;
-  history: SuperMessage[];
-  scopes?: string[];
-  pageContext?: { pathname?: string; note?: string };
-}): Promise<{
+export type SuperTurnHooks = {
+  onStatus?: (message: string) => void;
+  onSources?: (
+    sources: NonNullable<SuperMessage["retrievedSources"]>,
+    telemetry: WorkspaceTelemetry,
+  ) => void;
+  onDelta?: (chunk: string) => void;
+};
+
+export type SuperTurnResult = {
   answer: string;
   model: string;
+  ragMode: string;
+  latencyMs: number;
   citations: NonNullable<SuperMessage["citations"]>;
+  retrievedSources: NonNullable<SuperMessage["retrievedSources"]>;
   proposedActions: Array<{ tool: SuperToolName; title: string; reason: string; args: Record<string, unknown> }>;
   telemetry: WorkspaceTelemetry;
-}> {
-  const model = modelFor("draft");
-  const config = chatClientConfig(process.env, model);
-  if (!config) {
+};
+
+function extractTextContent(msg: { content: unknown }): string {
+  if (typeof msg.content === "string") return msg.content;
+  if (Array.isArray(msg.content)) {
+    return msg.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("");
+  }
+  return String(msg.content ?? "");
+}
+
+/** Runs Groq-only two-pass Multi-Query Retrieval, Hydration, Streaming Markdown Synthesis, and Conditional Action Extraction. */
+export async function streamSuperIntelligenceTurn(
+  input: {
+    pool: Pool | undefined;
+    ownerOid: string;
+    userMessage: string;
+    history: SuperMessage[];
+    scopes?: string[];
+    pageContext?: { pathname?: string; note?: string };
+  },
+  hooks?: SuperTurnHooks,
+): Promise<SuperTurnResult> {
+  const startedAt = Date.now();
+  const baseModel = modelFor("draft");
+  const baseConfig = chatClientConfig(process.env, baseModel);
+  if (!baseConfig) {
     throw new Error("Configure GROQ_API_KEY in .env to run Super Intelligence.");
   }
 
   const scopes = normalizeScopes(input.scopes);
+  hooks?.onStatus?.("Planning search intents & synonym expansion...");
 
-  // Run sequentially to consume max 1 pool connection at a time (Pool max: 6 safety)
+  const intent = parseRetrievalIntent(input.userMessage, scopes);
+  const searchScopes: KnowledgeDomain[] =
+    intent.suggestedScopes && scopes.length === 8 ? intent.suggestedScopes : scopes;
+
+  const expandedQuery = await expandQueryWithGroq(input.userMessage);
+
+  hooks?.onStatus?.("Searching Workspace Brain, Cyber Incidents, Blogs & LinkedIn...");
   const brain = await loadBrandBrain(input.pool, SHARED_WORKSPACE_OID).catch(() => null);
-  const brainCtx = await buildBudgetedBrainContext(input.pool, SHARED_WORKSPACE_OID, input.userMessage, { ragLimit: 4 }).catch(() => null);
+  const brainCtx = await buildBudgetedBrainContext(input.pool, SHARED_WORKSPACE_OID, expandedQuery, { ragLimit: 6 }).catch(() => null);
   const telemetry = await getWorkspaceTelemetry(input.pool, input.ownerOid);
-  const includeSignalDigest = scopes.some((s) => s === "blogs" || s === "linkedin" || s === "people");
-  const signalDigest = includeSignalDigest ? await buildSignalMacroDigest(input.pool) : "";
-  const hits: UnifiedKnowledgeHit[] = await queryUnifiedKnowledge(
+  const signalSnapshot = await buildLiveSignalSnapshot(input.pool);
+  const candidateHits: UnifiedKnowledgeHit[] = await queryUnifiedKnowledge(
     input.pool,
     input.ownerOid,
     input.userMessage,
-    { scopes, limit: 10, maxSnippetChars: 170 },
+    {
+      scopes: searchScopes,
+      limit: 24,
+      maxSnippetChars: 420,
+      expandedQuery,
+      incidentDays: intent.dateWindowDays,
+      savedOnly: intent.savedOnly,
+    },
   );
+  const hits = rerankKnowledgeHits(input.userMessage, candidateHits, expandedQuery, 10);
+
+  hooks?.onStatus?.("Hydrating top full-text dossiers & articles...");
+  const hydratedBlocks = await hydrateTopEntities(input.pool, input.ownerOid, hits, 3);
+
+  const retrievedSources: NonNullable<SuperMessage["retrievedSources"]> = hits.map((h) => ({
+    entityType: h.entityType,
+    entityId: h.entityId,
+    trustTier: h.trustTier,
+    title: h.title,
+    sourceLabel: h.sourceLabel,
+    url: h.url,
+    snippet: h.snippet,
+    score: h.score,
+  }));
+  hooks?.onSources?.(retrievedSources, telemetry);
 
   const companyName = brain?.brand.companyName || "MeshDefend";
   const competitorLabels = brain?.brand.competitorDomains.slice(0, 4).join(", ") || "competitor domains";
@@ -386,175 +510,232 @@ export async function runSuperIntelligenceTurn(input: {
           (h, idx) =>
             `[REF-${idx + 1} | id=${h.entityId} | type=${h.entityType} | trust=${h.trustTier} | source=${h.sourceLabel}${
               h.publishedAt ? ` | date=${h.publishedAt.slice(0, 10)}` : ""
-            }${h.url ? ` | url=${h.url}` : ""}]\nTitle: ${h.title.slice(0, 90)}\nExcerpt: ${h.snippet.slice(0, 170)}`,
+            }${h.url ? ` | url=${h.url}` : ""}]\nTitle: ${h.title.slice(0, 120)}\nExcerpt: ${h.snippet.slice(0, 380)}`,
         )
-        .join("\n")
-        .slice(0, 2_600)
-    : "No indexed items matched this query yet.";
+        .join("\n\n")
+        .slice(0, 4_200)
+    : "No indexed items matched this query.";
+
+  const hydratedSection = hydratedBlocks.length > 0
+    ? `\n=== DEEP HYDRATED SOURCES (FULL CONTEXT) ===\n${hydratedBlocks.join("\n\n").slice(0, 4_000)}`
+    : "";
 
   const trimmedHistory = trimChatHistoryForBudget(
     input.history.filter((m) => m.role === "user" || m.role === "assistant") as Array<{
       role: "user" | "assistant";
       content: string;
     }>,
-    { maxHistoryChars: 1_800, latestCap: 1_000 },
+    { maxHistoryChars: 2_200, latestCap: 1_200 },
   );
   const historyChars = trimmedHistory.reduce((sum, [, txt]) => sum + txt.length, 0);
-  const safeUserMessage = input.userMessage.slice(0, 1_800);
-  const maxSystemChars = Math.max(3_600, 8_800 - historyChars - safeUserMessage.length);
+  const safeUserMessage = input.userMessage.slice(0, 2_200);
+  const maxSystemChars = Math.max(5_200, 11_800 - historyChars - safeUserMessage.length);
 
-  const compactBrain = brainCtx ? brainCtx.combinedPrompt.slice(0, 1_100) : "";
-  const compactDigest = signalDigest ? signalDigest.slice(0, 650) : "";
+  const compactBrain = brainCtx ? brainCtx.combinedPrompt.slice(0, 1_800) : "";
+  const compactSnapshot = signalSnapshot ? signalSnapshot.slice(0, 1_100) : "";
 
-  const baseInstructions = `You are **${companyName} Super Intelligence** across Blogs, Created Blogs, Newsletters, LinkedIn Feed, People Tracker, LinkedIn Studio & Writing Knowledge Brain.
+  const baseInstructions = `You are **${companyName} Super Intelligence**, unifying Cyber Incidents (ResOC dossiers & 14d outreach claims), Competitor Blogs, Created Blogs, Newsletters, LinkedIn Watchlist/Corpus, People Tracker, Team Campaigns, and Shared Brand Brain.
 
-${compactBrain ? `${compactBrain}\n\n` : ""}TRUST & GROUNDING:
-1. Separate competitor/external claims (${competitorLabels}) from ${companyName}: verified_internal (company truth), author_work (created blogs/drafts), external_blog (competitor articles), external_social (LinkedIn). Cite matching ids in usedCitationIds.
-2. ALL Crawled Articles & LinkedIn/People records below are ALREADY searchable (bookmarks=0 never means unindexed). Never invent URLs or stats.
-3. ACTIONS: Populate proposedActions ONLY when user asks to create/draft/compile/sync/track/save knowledge/add rules (set unused nullable fields to null; Q&A returns []). Actions require user approval before executing.
-4. STYLE: Write crisp, scannable Markdown with clean "### Heading" sections and "- **Label:** insight" bullets. Open directly with key substance (never "Based on retrieved knowledge"). NEVER write "(Reference N)" or "[REF-N]" inline — name people/sources naturally and put matching ids in usedCitationIds.
-Tools: upsert_knowledge_doc (draftTitle, docCategory, docTrustTier, docInjectMode, markdownBody) | add_writing_rule (ruleType, rulePhrase, ruleReplacement) | create_blog_draft (draftTitle, markdownBody, referenceIds) | create_newsletter_edition (issueNumber, subjectLine, previewText, referenceIds, markdownBody) | queue_linkedin_post (promptText, variationsCount 1|3, webResearch, referenceIds) | sync_blog_sources (fullWindow) | retry_people_tracker | add_people_tracker_target (profileUrl) | save_founder_memory (memoryPath, memoryAddition).
+${compactBrain ? `${compactBrain}\n\n` : ""}PROVENANCE & GROUNDING:
+1. Strictly distinguish external/competitor sources (${competitorLabels}, external_blog, external_social) from ${companyName} truth (verified_internal) and team drafts (author_work). Never fabricate incidents, dates, customer names, or metrics.
+2. When citing facts from retrieved items below, include compact markers like [REF-1] or [REF-2] right next to the claim so our UI links exact provenance chips. Do NOT emit raw JSON.
+3. Style: Open directly with executive substance in clean Markdown ("### Section" headers, "- **Point:** ..." bullets, comparison tables when comparing entities). Respect writing guardrails.
 
-=== TELEMETRY ===
-Blog Sources: ${telemetry.crawledBlogSources} | Crawled Articles: ${telemetry.crawledBlogArticles} (Saved: ${telemetry.savedBlogArticles}) | Created Blogs: ${telemetry.createdBlogDrafts} | Newsletters: ${telemetry.createdNewsletters} | Approved LI Drafts: ${telemetry.linkedinDraftsApproved}
-LinkedIn Feed: ${telemetry.linkedinFeedPosts} (Saved: ${telemetry.linkedinSavedPosts}) | People Tracker: ${telemetry.peopleTargets} profiles/${telemetry.peoplePosts} posts | Knowledge Chunks: ${telemetry.founderKnowledgeChunks}
-${compactDigest ? `${compactDigest}\n` : ""}${input.pageContext?.pathname ? `Page: ${input.pageContext.pathname}\n` : ""}
-=== RETRIEVED CROSS-DOMAIN KNOWLEDGE ===
-${contextBlock}`;
+=== LIVE WORKSPACE SNAPSHOT ===
+Blogs: ${telemetry.crawledBlogArticles} (${telemetry.crawledBlogSources} sources, ${telemetry.savedBlogArticles} saved) | Cyber Incidents: ${telemetry.cyberIncidents} (${telemetry.savedIncidents} saved) | Active 14d Claims: ${telemetry.activeOutreachLocks} | Campaigns: ${telemetry.teamCollections}
+Created Blogs: ${telemetry.createdBlogDrafts} | Newsletters: ${telemetry.createdNewsletters} | LinkedIn: ${telemetry.linkedinFeedPosts} (${telemetry.linkedinSavedPosts} saved) | People Tracker: ${telemetry.peopleTargets} profiles/${telemetry.peoplePosts} posts | Knowledge Chunks: ${telemetry.founderKnowledgeChunks}
+${compactSnapshot ? `${compactSnapshot}\n` : ""}${input.pageContext?.pathname ? `Active Route: ${input.pageContext.pathname}\n` : ""}
+=== RETRIEVED CROSS-DOMAIN REFERENCES ===
+${contextBlock}${hydratedSection}`;
 
-  const isGroq = config.baseURL.includes("api.groq.com");
-  const jsonModeHint = isGroq
-    ? `\n\nOUTPUT VALID JSON ONLY: {"answer":"concise structured markdown <= 360 words so JSON closes cleanly","usedCitationIds":[...],"proposedActions":[...]}.`
-    : "";
-
-  const systemBudgetForBase = Math.max(2_200, maxSystemChars - jsonModeHint.length);
-  const finalSystemPrompt = `${baseInstructions.slice(0, systemBudgetForBase)}${jsonModeHint}`;
-
-  const client = new ChatOpenAI({
-    model,
-    temperature: 0.2,
-    maxTokens: isGroq ? 900 : 2500,
-    apiKey: config.apiKey,
-    configuration: { baseURL: config.baseURL },
-    ...(isGroq ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
-    timeout: 45_000,
-    maxRetries: 1,
-  });
-
+  const finalSystemPrompt = baseInstructions.slice(0, maxSystemChars);
   const messages: Array<["system" | "human" | "assistant", string]> = [
     ["system", finalSystemPrompt],
     ...trimmedHistory,
     ["human", safeUserMessage],
   ];
 
-  const extractContentText = (msg: { content: unknown }): string =>
-    typeof msg.content === "string"
-      ? msg.content
-      : Array.isArray(msg.content)
-        ? msg.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
-        : String(msg.content ?? "");
+  hooks?.onStatus?.("Synthesizing intelligence with Groq...");
 
-  let parsed: z.infer<typeof SuperIntelResponseSchema>;
-  try {
-    if (isGroq) {
-      // Groq's strict json_schema truncates ~1,460 chars; json_object can occasionally throw 400 json_validate_failed under tight OTPM.
-      try {
-        const rawMsg = await invokeWithGroqCooldown(() => client.invoke(messages));
-        parsed = parseSuperIntelJsonResponse(extractContentText(rawMsg));
-      } catch (jsonModeErr) {
-        const errMsg = jsonModeErr instanceof Error ? jsonModeErr.message : String(jsonModeErr ?? "");
-        if (!/Failed to generate JSON|json_validate_failed|400|JSON/i.test(errMsg)) {
-          throw jsonModeErr;
+  let usedModel = baseModel;
+  let rawAnswer = "";
+  await runWithGroqPool(
+    {
+      model: baseModel,
+      fallbackModels: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    },
+    async (cfg) => {
+      usedModel = cfg.model;
+      const client = new ChatOpenAI({
+        model: cfg.model,
+        temperature: 0.2,
+        maxTokens: cfg.baseURL.includes("api.groq.com") ? 1700 : 2800,
+        apiKey: cfg.apiKey,
+        configuration: { baseURL: cfg.baseURL },
+        timeout: 45_000,
+        maxRetries: 1,
+      });
+
+      if (hooks?.onDelta) {
+        const thinkState = { inThink: false, carry: "" };
+        let accumulated = "";
+        const stream = await client.stream(messages);
+        for await (const chunk of stream) {
+          const piece = extractTextContent(chunk);
+          if (!piece) continue;
+          accumulated += piece;
+          const visible = stripThinkingStreamChunk(piece, thinkState, false);
+          if (visible) hooks.onDelta(visible);
         }
-        const plainClient = new ChatOpenAI({
-          model,
-          temperature: 0.2,
-          maxTokens: 900,
-          apiKey: config.apiKey,
-          configuration: { baseURL: config.baseURL },
-          timeout: 45_000,
-          maxRetries: 1,
-        });
-        const plainMsg = await invokeWithGroqCooldown(() => plainClient.invoke(messages));
-        const rawPlain = extractContentText(plainMsg);
+        const flushed = stripThinkingStreamChunk("", thinkState, true);
+        if (flushed) hooks.onDelta(flushed);
+        rawAnswer = stripReasoningBlocks(accumulated);
+      } else {
+        const resMsg = await client.invoke(messages);
+        rawAnswer = stripReasoningBlocks(extractTextContent(resMsg));
+      }
+    },
+  );
+
+  // Resolve inline [REF-N] markers into verified citations and strip bracket noise cleanly
+  const usedRefNumbers = new Set<number>();
+  const refMarkerRegex = /\[REF-(\d+)\]/gi;
+  let refMatch: RegExpExecArray | null;
+  while ((refMatch = refMarkerRegex.exec(rawAnswer)) !== null) {
+    const n = Number(refMatch[1]);
+    if (Number.isInteger(n) && n >= 1 && n <= hits.length) {
+      usedRefNumbers.add(n);
+    }
+  }
+  const cleanAnswer = rawAnswer
+    .replace(/\s*\[REF-\d+(?:\s*,\s*REF-\d+)*\]/gi, "")
+    .replace(/\s{2,}\n/g, "\n")
+    .trim();
+
+  const citations: NonNullable<SuperMessage["citations"]> = [];
+  const seenCitations = new Set<string>();
+  const orderedCitationHits =
+    usedRefNumbers.size > 0
+      ? [...usedRefNumbers].map((n) => hits[n - 1]).filter(Boolean)
+      : hits.slice(0, 4);
+  for (const h of orderedCitationHits) {
+    if (!h || seenCitations.has(h.entityId)) continue;
+    seenCitations.add(h.entityId);
+    citations.push({
+      entityType: h.entityType,
+      entityId: h.entityId,
+      trustTier: h.trustTier,
+      title: h.title,
+      sourceLabel: h.sourceLabel,
+      url: h.url,
+    });
+  }
+
+  // Pass B: Dedicated Structured Action Extractor (only when user expresses executable workflow intent)
+  const proposedActions: Array<{ tool: SuperToolName; title: string; reason: string; args: Record<string, unknown> }> = [];
+  if (intent.writeIntent) {
+    hooks?.onStatus?.("Preparing executable workflow actions...");
+    try {
+      const refSummary = hits
+        .slice(0, 8)
+        .map((h, i) => `REF-${i + 1}: id="${h.entityId}", type="${h.entityType}", title="${h.title.slice(0, 90)}"`)
+        .join("\n");
+      const actionExtractorSys = `Extract executable Super Intelligence action proposals ONLY for actions the user explicitly requested. Return JSON ONLY matching: {"proposedActions":[...]}. Set unused optional fields to null.
+Allowed tools:
+- create_blog_draft (draftTitle, markdownBody, referenceIds)
+- create_newsletter_edition (issueNumber, subjectLine, previewText, referenceIds, markdownBody)
+- queue_linkedin_post (promptText, variationsCount 1|3, webResearch, referenceIds)
+- sync_blog_sources (fullWindow)
+- retry_people_tracker
+- add_people_tracker_target (profileUrl)
+- save_founder_memory (memoryPath, memoryAddition)
+- upsert_knowledge_doc (draftTitle, docCategory, docTrustTier, docInjectMode, markdownBody)
+- add_writing_rule (ruleType, rulePhrase, ruleReplacement)
+- claim_outreach_lock (companyName, claimStatus claimed|contacted, cooldownDays, memoryAddition, entityType, entityId)
+- generate_incident_deep_brief (incidentId)
+- add_to_collection (collectionName, entityType incident|blog|linkedin|created_blog, entityId, memoryAddition)
+- save_workspace_item (entityType incident|blog|linkedin, entityId, visibility team|private, followUpDays, memoryAddition)
+
+Available retrieved references:
+${refSummary || "(none)"}`;
+
+      const extracted = await runWithGroqPool(
+        {
+          model: modelFor("fast"),
+          offset: 3,
+          fallbackModels: ["openai/gpt-oss-20b"],
+        },
+        async (cfg) => {
+          const client = new ChatOpenAI({
+            model: cfg.model,
+            temperature: 0,
+            maxTokens: 700,
+            apiKey: cfg.apiKey,
+            configuration: { baseURL: cfg.baseURL },
+            ...(cfg.baseURL.includes("api.groq.com") ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
+            timeout: 25_000,
+            maxRetries: 0,
+          });
+          const msg = await client.invoke([
+            ["system", actionExtractorSys],
+            [
+              "human",
+              `User request: ${safeUserMessage}\n\nSynthesized context:\n${cleanAnswer.slice(0, 1400)}`,
+            ],
+          ]);
+          const parsedObj = parseGroqJsonObjectPayload(extractTextContent(msg)) as Record<string, unknown>;
+          const rawActs = Array.isArray(parsedObj?.proposedActions) ? parsedObj.proposedActions : [];
+          return SuperIntelActionListSchema.parse({ proposedActions: normalizeActionItems(rawActs) });
+        },
+      );
+
+      for (const act of extracted.proposedActions) {
         try {
-          parsed = parseSuperIntelJsonResponse(rawPlain);
-        } catch {
-          const cleanedText = stripReasoningBlocks(rawPlain).trim();
-          if (!cleanedText) throw jsonModeErr;
-          parsed = {
-            answer: cleanedText.slice(0, 15_900),
-            usedCitationIds: [],
-            proposedActions: [],
-          };
+          const rawObj = buildRawArgsFromProposal(act);
+          const validArgs = validateActionArgs(act.tool, rawObj);
+          proposedActions.push({
+            tool: act.tool,
+            title: act.title,
+            reason: act.reason,
+            args: validArgs,
+          });
+        } catch (err) {
+          console.warn(
+            `[SuperIntelligence] Skipped invalid proposed action (${act.tool}):`,
+            err instanceof Error ? err.message : err,
+          );
         }
       }
-    } else {
-      const structuredClient = client.withStructuredOutput(
-        structuredOutputSchema(SuperIntelResponseSchema),
-        { name: "super_intelligence_response", method: "jsonSchema", strict: true, includeRaw: true },
-      );
-      const response = await structuredClient.invoke(messages);
-      parsed = SuperIntelResponseSchema.parse(response.parsed);
-    }
-  } catch (err) {
-    throw normalizeChatRateLimitError(err);
-  }
-
-  // Bind citations only to real hits actually retrieved in this pass
-  const hitById = new Map(hits.map((h) => [h.entityId, h]));
-  const citations: NonNullable<SuperMessage["citations"]> = [];
-  const seen = new Set<string>();
-  for (const cid of parsed.usedCitationIds) {
-    const match = hitById.get(cid);
-    if (match && !seen.has(match.entityId)) {
-      seen.add(match.entityId);
-      citations.push({
-        entityType: match.entityType,
-        entityId: match.entityId,
-        trustTier: match.trustTier,
-        title: match.title,
-        sourceLabel: match.sourceLabel,
-        url: match.url,
-      });
-    }
-  }
-  if (citations.length === 0 && hits.length > 0) {
-    for (const h of hits.slice(0, 4)) {
-      citations.push({
-        entityType: h.entityType,
-        entityId: h.entityId,
-        trustTier: h.trustTier,
-        title: h.title,
-        sourceLabel: h.sourceLabel,
-        url: h.url,
-      });
-    }
-  }
-
-  const proposedActions: Array<{ tool: SuperToolName; title: string; reason: string; args: Record<string, unknown> }> = [];
-  for (const act of parsed.proposedActions) {
-    try {
-      const rawObj = buildRawArgsFromProposal(act);
-      const validArgs = validateActionArgs(act.tool, rawObj);
-      proposedActions.push({
-        tool: act.tool,
-        title: act.title,
-        reason: act.reason,
-        args: validArgs,
-      });
     } catch (err) {
-      console.warn(`[SuperIntelligence] Skipped invalid proposed action (${act.tool}):`, err instanceof Error ? err.message : err);
+      console.warn(
+        "[SuperIntelligence] Action extraction skipped:",
+        err instanceof Error ? err.message : err,
+      );
     }
   }
 
   return {
-    answer: stripReasoningBlocks(parsed.answer) || parsed.answer,
-    model,
+    answer: cleanAnswer || "No grounded response generated.",
+    model: usedModel,
+    ragMode: telemetry.ragMode,
+    latencyMs: Date.now() - startedAt,
     citations,
+    retrievedSources,
     proposedActions,
     telemetry,
   };
+}
+
+/** Synchronous turn wrapper used by non-streaming POST /messages API. */
+export async function runSuperIntelligenceTurn(input: {
+  pool: Pool | undefined;
+  ownerOid: string;
+  userMessage: string;
+  history: SuperMessage[];
+  scopes?: string[];
+  pageContext?: { pathname?: string; note?: string };
+}): Promise<SuperTurnResult> {
+  return streamSuperIntelligenceTurn(input);
 }
 
 export async function executeSuperAction(input: {
@@ -577,8 +758,8 @@ export async function executeSuperAction(input: {
       const refIds = (validated.reference_article_ids as string[]) || [];
       if (pool) {
         await pool.query(
-          `INSERT INTO blog_drafts (id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, created_at, updated_at)
-           VALUES ($1, $2, $3, 'Created by Super Intelligence command', $4, $5, 1, $6, $6)`,
+          `INSERT INTO blog_drafts (id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, visibility, created_at, updated_at)
+           VALUES ($1, $2, $3, 'Created by Super Intelligence command', $4, $5, 1, 'team', $6, $6)`,
           [id, ownerOid, title, refIds, markdown, now],
         );
       }
@@ -603,7 +784,7 @@ export async function executeSuperAction(input: {
       if (pool && allIds.length > 0 && !fullMarkdown) {
         const res = await pool.query<{ title: string; markdown_content: string }>(
           `SELECT title, markdown_content FROM blog_drafts
-            WHERE id = ANY($1) AND author_oid = $2
+            WHERE id = ANY($1) AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')
             ORDER BY updated_at DESC`,
           [allIds, ownerOid],
         );
@@ -630,8 +811,8 @@ export async function executeSuperAction(input: {
       const id = randomUUID();
       if (pool) {
         await pool.query(
-          `INSERT INTO blog_newsletters (id, author_oid, issue_number, subject_line, preview_text, full_markdown, rendered_html, reference_article_ids)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          `INSERT INTO blog_newsletters (id, author_oid, issue_number, subject_line, preview_text, full_markdown, rendered_html, reference_article_ids, visibility)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'team')`,
           [id, ownerOid, issueNum, subjectLine, previewText, fullMarkdown, renderedHtml, allIds],
         );
       }
@@ -650,7 +831,9 @@ export async function executeSuperAction(input: {
       let validSavedIds: string[] = [];
       if (rawRefIds.length > 0) {
         const check = await pool.query<{ post_id: string }>(
-          "SELECT post_id FROM social_linkedin_saved_posts WHERE owner_oid = $1 AND post_id = ANY($2::text[])",
+          `SELECT post_id FROM social_linkedin_saved_posts
+            WHERE (owner_oid = $1 OR COALESCE(visibility, 'team') = 'team')
+              AND post_id = ANY($2::text[])`,
           [ownerOid, rawRefIds],
         );
         validSavedIds = check.rows.map((r) => r.post_id);
@@ -659,7 +842,7 @@ export async function executeSuperAction(input: {
         selectedSavedPostIds: validSavedIds,
         userPrompt: String(validated.prompt),
         editorialOptions: {
-          variations: 1,
+          variations: validated.variations === 3 ? 3 : 1,
           webResearch: Boolean(validated.webResearch),
         },
       });
@@ -760,6 +943,186 @@ export async function executeSuperAction(input: {
         summary: `Added writing rule (${validated.ruleType}: "${validated.phraseOrAvoid}") to Editorial Guardrails.`,
         targetRoute: "/social-intelligence/tools?tab=memory",
         data: { bannedCount: updated.bannedPhrases.length, preferredTermsCount: updated.preferredTerms.length },
+      };
+    }
+
+    case "claim_outreach_lock": {
+      if (!pool) throw new Error("PostgreSQL is required to claim 14-day outreach locks.");
+      const company = String(validated.company);
+      const key = normalizeCompanyKey(company);
+      if (!key) throw new Error("Could not normalize company name.");
+      const existingRes = await pool.query<{
+        claimed_by_oid: string;
+        claimed_by_name: string | null;
+        claim_status: string;
+        cooldown_until: string;
+      }>(
+        `SELECT l.claimed_by_oid,
+                COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
+                l.claim_status, l.cooldown_until::text
+           FROM account_outreach_locks l
+           LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
+          WHERE l.normalized_company = $1
+          LIMIT 1`,
+        [key],
+      );
+      const existing = existingRes.rows[0];
+      if (existing && existing.claimed_by_oid !== ownerOid && isCooldownActive(existing.cooldown_until, existing.claim_status)) {
+        throw new Error(
+          `${company} is already claimed by ${existing.claimed_by_name || "a teammate"} (${existing.claim_status}) until ${new Date(existing.cooldown_until).toLocaleDateString()}.`,
+        );
+      }
+      const cooldownDays = Number(validated.cooldownDays || 14);
+      const up = await pool.query<{ id: string; cooldown_until: string }>(
+        `INSERT INTO account_outreach_locks (
+           normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note
+         ) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5), $6, $7, $8)
+         ON CONFLICT (normalized_company) DO UPDATE
+           SET company_display = EXCLUDED.company_display,
+               claimed_by_oid = EXCLUDED.claimed_by_oid,
+               claim_status = EXCLUDED.claim_status,
+               cooldown_until = EXCLUDED.cooldown_until,
+               source_entity_type = COALESCE(EXCLUDED.source_entity_type, account_outreach_locks.source_entity_type),
+               source_entity_id = COALESCE(EXCLUDED.source_entity_id, account_outreach_locks.source_entity_id),
+               note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE account_outreach_locks.note END,
+               updated_at = NOW()
+         RETURNING id::text, cooldown_until::text`,
+        [
+          key,
+          company,
+          ownerOid,
+          String(validated.status || "claimed"),
+          cooldownDays,
+          validated.sourceEntityType ?? null,
+          validated.sourceEntityId ?? null,
+          String(validated.note || ""),
+        ],
+      );
+      await recordAuditEvent(pool, {
+        actorOid: ownerOid,
+        action: `outreach_lock.${String(validated.status || "claimed")}`,
+        entityType: "outreach_lock",
+        entityId: key,
+        details: { company, cooldownDays, source: "super_intelligence" },
+      });
+      return {
+        summary: `Claimed ${cooldownDays}-day outreach lock on "${company}" (${String(validated.status || "claimed")}).`,
+        targetRoute: "/cyber-incidents",
+        data: { lockId: up.rows[0]?.id, normalizedCompany: key, cooldownUntil: up.rows[0]?.cooldown_until },
+      };
+    }
+
+    case "generate_incident_deep_brief": {
+      if (!pool) throw new Error("PostgreSQL is required to generate incident deep briefs.");
+      const incidentId = String(validated.incidentId);
+      await generateDeepIncidentDossier(pool, incidentId);
+      return {
+        summary: `Generated 19-column ResOC Deep Brief for incident ${incidentId}.`,
+        targetRoute: "/cyber-incidents",
+        data: { incidentId },
+      };
+    }
+
+    case "add_to_collection": {
+      if (!pool) throw new Error("PostgreSQL is required to update Campaign Collections.");
+      let collectionId = validated.collectionId ? String(validated.collectionId) : "";
+      let collectionTitle = String(validated.collectionName || "GTM Campaign");
+      if (!collectionId) {
+        const found = await pool.query<{ id: string; name: string }>(
+          `SELECT id::text, name FROM team_collections
+            WHERE lower(name) = lower($1) AND (visibility = 'team' OR owner_oid = $2)
+            ORDER BY updated_at DESC LIMIT 1`,
+          [collectionTitle, ownerOid],
+        );
+        if (found.rowCount) {
+          collectionId = found.rows[0].id;
+          collectionTitle = found.rows[0].name;
+        } else {
+          const ins = await pool.query<{ id: string; name: string }>(
+            `INSERT INTO team_collections (name, description, owner_oid, visibility, status)
+             VALUES ($1, 'Created via Super Intelligence', $2, 'team', 'active')
+             RETURNING id::text, name`,
+            [collectionTitle, ownerOid],
+          );
+          collectionId = ins.rows[0].id;
+          collectionTitle = ins.rows[0].name;
+        }
+      }
+      const entityType = String(validated.entityType);
+      const entityId = String(validated.entityId);
+      await pool.query(
+        `INSERT INTO team_collection_items (collection_id, entity_type, entity_id, title_snapshot, subtitle_snapshot, added_by_oid, note)
+         VALUES ($1::uuid, $2, $3, $3, $2, $4, $5)
+         ON CONFLICT (collection_id, entity_type, entity_id) DO UPDATE
+           SET note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE team_collection_items.note END,
+               added_at = NOW()`,
+        [collectionId, entityType, entityId, ownerOid, String(validated.note || "")],
+      );
+      await pool.query("UPDATE team_collections SET updated_at = NOW() WHERE id = $1::uuid", [collectionId]);
+      return {
+        summary: `Added ${entityType} (${entityId.slice(0, 24)}) to Campaign Board "${collectionTitle}".`,
+        targetRoute: "/collections",
+        data: { collectionId, entityType, entityId },
+      };
+    }
+
+    case "save_workspace_item": {
+      if (!pool) throw new Error("PostgreSQL is required to save workspace items.");
+      const entityType = validated.entityType as "incident" | "blog" | "linkedin";
+      const entityId = String(validated.entityId);
+      const visibility = validated.visibility === "private" ? "private" : "team";
+      const followUpAt = validated.followUpDays
+        ? new Date(Date.now() + Number(validated.followUpDays) * 86_400_000).toISOString()
+        : null;
+      const notes = String(validated.notes || "");
+
+      if (entityType === "incident") {
+        await pool.query(
+          `INSERT INTO saved_cyber_incidents (owner_oid, incident_id, notes, visibility, follow_up_at)
+           VALUES ($1, $2, $3, $4, $5::timestamptz)
+           ON CONFLICT (owner_oid, incident_id) DO UPDATE
+             SET notes = CASE WHEN EXCLUDED.notes <> '' THEN EXCLUDED.notes ELSE saved_cyber_incidents.notes END,
+                 visibility = EXCLUDED.visibility,
+                 follow_up_at = COALESCE(EXCLUDED.follow_up_at, saved_cyber_incidents.follow_up_at)`,
+          [ownerOid, entityId, notes, visibility, followUpAt],
+        );
+        return {
+          summary: `Saved cyber incident (${visibility}${followUpAt ? `, follow-up in ${validated.followUpDays}d` : ""}).`,
+          targetRoute: "/cyber-incidents",
+          data: { entityType, entityId, visibility },
+        };
+      }
+      if (entityType === "blog") {
+        await pool.query(
+          `INSERT INTO saved_blog_articles (owner_oid, article_id, notes, visibility, follow_up_at)
+           VALUES ($1, $2, $3, $4, $5::timestamptz)
+           ON CONFLICT (owner_oid, article_id) DO UPDATE
+             SET notes = CASE WHEN EXCLUDED.notes <> '' THEN EXCLUDED.notes ELSE saved_blog_articles.notes END,
+                 visibility = EXCLUDED.visibility,
+                 follow_up_at = COALESCE(EXCLUDED.follow_up_at, saved_blog_articles.follow_up_at),
+                 updated_at = NOW()`,
+          [ownerOid, entityId, notes, visibility, followUpAt],
+        );
+        return {
+          summary: `Saved blog article (${visibility}${followUpAt ? `, follow-up in ${validated.followUpDays}d` : ""}).`,
+          targetRoute: "/blog-intelligence",
+          data: { entityType, entityId, visibility },
+        };
+      }
+      await pool.query(
+        `INSERT INTO social_linkedin_saved_posts (owner_oid, post_id, post_payload, note, visibility, follow_up_at)
+         VALUES ($1, $2, COALESCE((SELECT to_jsonb(p.*) FROM social_linkedin_posts p WHERE p.post_id = $2 LIMIT 1), '{}'::jsonb), $3, $4, $5::timestamptz)
+         ON CONFLICT (owner_oid, post_id) DO UPDATE
+           SET note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE social_linkedin_saved_posts.note END,
+               visibility = EXCLUDED.visibility,
+               follow_up_at = COALESCE(EXCLUDED.follow_up_at, social_linkedin_saved_posts.follow_up_at),
+               updated_at = NOW()`,
+        [ownerOid, entityId, notes, visibility, followUpAt],
+      );
+      return {
+        summary: `Saved LinkedIn post (${visibility}${followUpAt ? `, follow-up in ${validated.followUpDays}d` : ""}).`,
+        targetRoute: "/social-intelligence",
+        data: { entityType, entityId, visibility },
       };
     }
   }

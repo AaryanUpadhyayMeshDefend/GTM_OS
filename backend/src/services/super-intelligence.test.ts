@@ -403,3 +403,124 @@ test("Super Intelligence JSON mode parser handles long answers and omits unused 
   assert.equal(parsed.proposedActions[0]?.tool, "sync_blog_sources");
   assert.equal(parsed.proposedActions[0]?.draftTitle, null);
 });
+
+test("Intent planner, BM25 reranker, and streaming <think> filter work accurately", async () => {
+  const { parseRetrievalIntent, rerankKnowledgeHits } = await import("./super-knowledge.js");
+  const { stripThinkingStreamChunk } = await import("../lib/llm.js");
+
+  const plan = parseRetrievalIntent("Draft a post on last 7 days critical saved ransomware breaches and claim outreach for Foxxcon", allKnowledgeDomains);
+  assert.equal(plan.dateWindowDays, 7);
+  assert.equal(plan.savedOnly, true);
+  assert.equal(plan.severityFocus, "critical");
+  assert.equal(plan.writeIntent, true);
+
+  const reranked = rerankKnowledgeHits(
+    "Foxxcon cleanroom recovery",
+    [
+      {
+        entityType: "blogs",
+        entityId: "b1",
+        trustTier: "external_blog",
+        title: "Generic backup note",
+        sourceLabel: "rubrik.com",
+        url: "https://rubrik.com/1",
+        snippet: "Backup trends for cloud workloads.",
+        publishedAt: null,
+        score: 0.4,
+      },
+      {
+        entityType: "founder_truth",
+        entityId: "k1",
+        trustTier: "verified_internal",
+        title: "Foxxcon Cleanroom Recovery Brief",
+        sourceLabel: "MeshDefend Docs",
+        url: "",
+        snippet: "Foxxcon cleanroom recovery validates domain controllers before restore.",
+        publishedAt: null,
+        score: 0.35,
+      },
+    ],
+    "Foxxcon cleanroom",
+    5,
+  );
+  assert.equal(reranked[0]?.entityId, "k1");
+
+  const state = { inThink: false, carry: "" };
+  const chunks = ["Hello ", "<thi", "nk>secret internal", " thought</thi", "nk>World!"];
+  const visible = chunks.map((c) => stripThinkingStreamChunk(c, state, false)).join("") + stripThinkingStreamChunk("", state, true);
+  assert.equal(visible, "Hello World!");
+});
+
+test("New GTM tools validate arguments and enforce role boundaries cleanly", async () => {
+  const { isAdminApproverOnlyTool } = await import("./super-intelligence.js");
+  assert.equal(isAdminApproverOnlyTool("upsert_knowledge_doc"), true);
+  assert.equal(isAdminApproverOnlyTool("add_writing_rule"), true);
+  assert.equal(isAdminApproverOnlyTool("claim_outreach_lock"), false);
+  assert.equal(isAdminApproverOnlyTool("add_to_collection"), false);
+
+  const claimArgs = validateActionArgs("claim_outreach_lock", {
+    company: "Foxxcon",
+    status: "claimed",
+    cooldownDays: 14,
+    note: "Starting outreach",
+  });
+  assert.equal(claimArgs.company, "Foxxcon");
+
+  const saveArgs = validateActionArgs("save_workspace_item", {
+    entityType: "incident",
+    entityId: "inc-123",
+    visibility: "team",
+    followUpDays: 3,
+  });
+  assert.equal(saveArgs.followUpDays, 3);
+
+  assert.throws(() =>
+    validateActionArgs("add_to_collection", {
+      entityType: "incident",
+      entityId: "inc-1",
+    }),
+  );
+});
+
+test("Team-shared Super Intelligence session allows teammate access and owner PATCH updates", async () => {
+  const createRes = mockResponse();
+  await handleSuperIntelligence({
+    request: mockRequest("POST", "/api/super-intelligence/sessions", {
+      title: "Team Threat Brief",
+      visibility: "team",
+      scopes: ["incidents", "founder_truth"],
+    }),
+    response: createRes,
+    url: new URL("http://127.0.0.1:4100/api/super-intelligence/sessions"),
+    ownerOid: "alice",
+    pool: undefined,
+    boss: undefined,
+  });
+  const created = JSON.parse(createRes.body).session;
+  assert.equal(created.visibility, "team");
+
+  const bobListRes = mockResponse();
+  await handleSuperIntelligence({
+    request: mockRequest("GET", "/api/super-intelligence/sessions"),
+    response: bobListRes,
+    url: new URL("http://127.0.0.1:4100/api/super-intelligence/sessions"),
+    ownerOid: "bob",
+    pool: undefined,
+    boss: undefined,
+  });
+  const bobIds = JSON.parse(bobListRes.body).sessions.map((s: any) => s.id);
+  assert.ok(bobIds.includes(created.id), "team session is visible to teammates");
+
+  const patchRes = mockResponse();
+  await handleSuperIntelligence({
+    request: mockRequest("PATCH", `/api/super-intelligence/sessions/${created.id}`, {
+      title: "Updated Brief Title",
+    }),
+    response: patchRes,
+    url: new URL(`http://127.0.0.1:4100/api/super-intelligence/sessions/${created.id}`),
+    ownerOid: "alice",
+    pool: undefined,
+    boss: undefined,
+  });
+  assert.equal(JSON.parse(patchRes.body).session.title, "Updated Brief Title");
+});

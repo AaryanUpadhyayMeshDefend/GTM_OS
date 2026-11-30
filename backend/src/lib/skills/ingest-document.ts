@@ -392,7 +392,10 @@ export async function listUploadedKnowledgeDocs(pool: Pool | undefined, ownerOid
        left(MIN(content), 260) AS preview
      FROM tejas_knowledge_base
      WHERE source_file LIKE 'company-doc/%'
-       AND metadata->>'owner_oid' = $1
+       AND (
+         metadata->>'owner_oid' = $1
+         OR ($1 = 'workspace' AND metadata->>'owner_oid' = 'local-preview')
+       )
      GROUP BY source_file
      ORDER BY MAX(updated_at) DESC`,
     [ownerOid],
@@ -410,7 +413,12 @@ export async function deleteUploadedKnowledgeDoc(
     throw new ApiError(400, "Only uploaded workspace documents can be deleted here.");
   }
   const del = await pool.query(
-    `DELETE FROM tejas_knowledge_base WHERE source_file = $1 AND metadata->>'owner_oid' = $2`,
+    `DELETE FROM tejas_knowledge_base
+      WHERE source_file = $1
+        AND (
+          metadata->>'owner_oid' = $2
+          OR ($2 = 'workspace' AND metadata->>'owner_oid' = 'local-preview')
+        )`,
     [sourceFile, ownerOid],
   );
   return (del.rowCount ?? 0) > 0;

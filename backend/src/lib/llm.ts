@@ -507,3 +507,116 @@ export function buildGroqModelLanes(
   }
   return lanes;
 }
+
+const groqLaneCooldowns = new Map<string, number>();
+let groqRoundRobinCursor = 0;
+
+function laneCooldownKey(apiKey: string, model: string): string {
+  return `${apiKey.slice(-10)}:${model}`;
+}
+
+/**
+ * Executes an LLM call across all configured Groq API keys (and optional fallback models),
+ * skipping keys currently in cooldown and immediately failing over on 429/413/TPM pressure.
+ */
+export async function runWithGroqPool<T>(
+  options: {
+    model: string;
+    fallbackModels?: string[];
+    offset?: number;
+    env?: NodeJS.ProcessEnv;
+  },
+  fn: (cfg: { apiKey: string; baseURL: string; model: string }) => Promise<T>,
+): Promise<T> {
+  const env = options.env ?? process.env;
+  const candidateModels = [...new Set([options.model, ...(options.fallbackModels ?? [])].filter(Boolean))];
+  const lanes: GroqModelLane[] = [];
+  for (const mdl of candidateModels) {
+    const keyCfgs = groqClientConfigs(env, mdl);
+    if (keyCfgs.length > 0) {
+      const start = ((options.offset ?? groqRoundRobinCursor++) % keyCfgs.length + keyCfgs.length) % keyCfgs.length;
+      for (let i = 0; i < keyCfgs.length; i++) {
+        const cfg = keyCfgs[(start + i) % keyCfgs.length];
+        lanes.push({ laneId: `pool-${i}:${mdl}`, apiKey: cfg.apiKey, baseURL: cfg.baseURL, model: mdl });
+      }
+    }
+  }
+
+  if (lanes.length === 0) {
+    const single = chatClientConfig(env, options.model);
+    if (!single) throw new Error("Configure GROQ_API_KEY (or LLM credentials) to run AI completions.");
+    return fn({ apiKey: single.apiKey, baseURL: single.baseURL, model: options.model });
+  }
+
+  const now = Date.now();
+  const ready = lanes.filter((l) => (groqLaneCooldowns.get(laneCooldownKey(l.apiKey, l.model)) ?? 0) <= now);
+  const ordered = ready.length > 0 ? ready : lanes;
+
+  let lastErr: unknown = null;
+  for (const lane of ordered) {
+    try {
+      const res = await fn({ apiKey: lane.apiKey, baseURL: lane.baseURL, model: lane.model });
+      groqLaneCooldowns.delete(laneCooldownKey(lane.apiKey, lane.model));
+      return res;
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err ?? "");
+      const parsed = parseGroqCooldownMs(msg);
+      if (parsed.isRateLimitOrModelDead) {
+        groqLaneCooldowns.set(laneCooldownKey(lane.apiKey, lane.model), Date.now() + parsed.cooldownMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw normalizeChatRateLimitError(lastErr);
+}
+
+/** Incrementally removes `<think>...</think>` reasoning blocks across streaming text chunks. */
+export function stripThinkingStreamChunk(
+  chunk: string,
+  state: { inThink: boolean; carry: string },
+  flushFinal = false,
+): string {
+  const combined = `${state.carry}${chunk}`;
+  state.carry = "";
+  let out = "";
+  let idx = 0;
+
+  while (idx < combined.length) {
+    if (state.inThink) {
+      const closeIdx = combined.indexOf("</think>", idx);
+      if (closeIdx === -1) {
+        if (!flushFinal && combined.length - idx > 8) {
+          state.carry = combined.slice(-8);
+        } else if (!flushFinal) {
+          state.carry = combined.slice(idx);
+        }
+        break;
+      }
+      state.inThink = false;
+      idx = closeIdx + 8;
+      continue;
+    }
+
+    const openIdx = combined.indexOf("<think>", idx);
+    if (openIdx === -1) {
+      if (!flushFinal) {
+        const partialPos = combined.lastIndexOf("<");
+        if (partialPos >= idx && "<think>".startsWith(combined.slice(partialPos))) {
+          out += combined.slice(idx, partialPos);
+          state.carry = combined.slice(partialPos);
+          break;
+        }
+      }
+      out += combined.slice(idx);
+      break;
+    }
+
+    out += combined.slice(idx, openIdx);
+    state.inThink = true;
+    idx = openIdx + 7;
+  }
+
+  return out;
+}

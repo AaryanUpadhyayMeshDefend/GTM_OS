@@ -1624,7 +1624,7 @@ export async function buildBudgetedBrainContext(
   const cleanQuery = query.trim();
 
   if (pool && cleanQuery.length >= 2) {
-    const ragLimit = Math.min(6, Math.max(2, opts?.ragLimit ?? 5));
+    const ragLimit = Math.min(8, Math.max(2, opts?.ragLimit ?? 5));
     try {
       const kbRows = await pool.query<{
         source_file: string;
@@ -1635,11 +1635,15 @@ export async function buildBudgetedBrainContext(
         `SELECT source_file, claim_type, left(content, 850) AS content, metadata
            FROM tejas_knowledge_base
           WHERE claim_type <> 'voice_rule'
-            AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' = $2)
-            AND to_tsvector('english', content) @@ ${textSearchQuery("$1")}
+            AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' IN ('workspace', 'local-preview', $2))
+            AND (
+              to_tsvector('english', COALESCE(metadata->>'doc_title', '') || ' ' || content) @@ ${textSearchQuery("$1")}
+              OR content ILIKE ('%' || left($1, 64) || '%')
+              OR COALESCE(metadata->>'doc_title', '') ILIKE ('%' || left($1, 64) || '%')
+            )
           ORDER BY
             CASE WHEN metadata->>'author_profile_id' = COALESCE($4, '') THEN 0 ELSE 1 END,
-            ts_rank(to_tsvector('english', content), ${textSearchQuery("$1")}) DESC,
+            ts_rank(to_tsvector('english', COALESCE(metadata->>'doc_title', '') || ' ' || content), ${textSearchQuery("$1")}) DESC,
             updated_at DESC
           LIMIT $3`,
         [cleanQuery, ownerOid, ragLimit, brain.activeAuthor.id],
