@@ -320,6 +320,7 @@ async function initialize() {
 
 function errorResponse(error: unknown) {
   if (error instanceof ApiError) return { status: error.status, body: { error: error.message } };
+  console.error("[Server] Unhandled request error:", error);
   return { status: 500, body: { error: "The MeshDefend backend could not complete the request." } };
 }
 

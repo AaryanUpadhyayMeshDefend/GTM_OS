@@ -378,6 +378,10 @@ test("Super Knowledge federated query balances unsaved competitor blogs and Link
   assert.ok(!capturedSql.includes("WHERE ba.is_saved = TRUE"), "does not restrict blogs to saved bookmarks");
   assert.ok(capturedSql.includes("FROM linkedin_posts_corpus lpc"), "includes relevant LinkedIn corpus posts");
   assert.ok(capturedSql.includes("priority_tier") && capturedSql.includes("domain_rank"), "uses balanced per-domain quota ranking");
+
+  const emptyHits = await queryUnifiedKnowledge(fakePool as never, "owner-1", "");
+  assert.ok(Array.isArray(emptyHits));
+  assert.ok(capturedSql.includes("$6::text"), "always binds $6::text even for empty queries so pg never throws 42P18");
 });
 
 test("Super Intelligence JSON mode parser handles long answers and omits unused nullable fields cleanly", async () => {

@@ -413,6 +413,7 @@ export async function queryUnifiedKnowledge(
     WITH q AS (
       SELECT
         $1::text AS raw_text,
+        $6::text AS expanded_text,
         $2::text AS owner_oid,
         $3::text[] AS scopes,
         $4::integer AS snippet_cap,
