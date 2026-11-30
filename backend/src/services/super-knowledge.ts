@@ -67,6 +67,8 @@ export type SearchIntentPlan = {
   dateWindowDays: number;
   savedOnly: boolean;
   severityFocus: "critical" | "high" | null;
+  countryCodes: string[];
+  entityNeedles: string[];
   writeIntent: boolean;
   needsMacroStats: boolean;
   expandedQueries: string[];
@@ -93,7 +95,35 @@ export function normalizeScopes(raw?: string[]): KnowledgeDomain[] {
   return picked.length > 0 ? picked : allKnowledgeDomains;
 }
 
-/** Deterministic intent, time-window, and action classifier so queries never lose date or save filters. */
+const COUNTRY_NAME_TO_CODES: Array<[RegExp, string[]]> = [
+  [/\b(india|indian)\b/i, ["IN"]],
+  [/\b(usa|united states|america|american|u\.s\.)\b/i, ["US"]],
+  [/\b(uk|united kingdom|britain|british|england)\b/i, ["UK", "GB"]],
+  [/\b(france|french)\b/i, ["FR"]],
+  [/\b(germany|german)\b/i, ["DE"]],
+  [/\b(canada|canadian)\b/i, ["CA"]],
+  [/\b(australia|australian)\b/i, ["AU"]],
+  [/\b(singapore)\b/i, ["SG"]],
+  [/\b(japan|japanese)\b/i, ["JP"]],
+  [/\b(south korea|korea|korean)\b/i, ["KR"]],
+  [/\b(middle east|uae|saudi)\b/i, ["AE", "SA"]],
+];
+
+const GENERIC_QUERY_WORDS = new Set([
+  "the", "and", "for", "with", "about", "from", "that", "this", "what", "when", "where", "which", "who", "how",
+  "are", "was", "were", "have", "has", "should", "could", "would", "can", "you", "our", "their", "them", "they",
+  "tell", "show", "give", "find", "list", "check", "compare", "comparison", "summarize", "summarise", "summary",
+  "overview", "themes", "topics", "trends", "biggest", "major", "top", "key", "recent", "recently", "latest", "last", "past",
+  "today", "yesterday", "week", "month", "days", "year", "cyber", "incident", "incidents", "breach", "breaches",
+  "breached", "attack", "attacked", "attacks", "ransomware", "data", "leak", "malware", "phishing", "company",
+  "companies", "victim", "victims", "sector", "outreach", "claim", "claimed", "critical", "high", "severity",
+  "saved", "bookmarked", "only", "posts", "post", "articles", "article", "blog", "blogs", "competitor", "competitors",
+  "linkedin", "signal", "signals", "draft", "drafts", "create", "write", "prepare", "prep", "talking", "points",
+  "positioning", "meshdefend", "into", "between", "across", "versus", "india", "indian", "usa", "uk", "there", "any",
+  "already", "still", "need", "want", "looking", "please",
+]);
+
+/** Deterministic intent, country/entity extractor, time-window, and action classifier. */
 export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]): SearchIntentPlan {
   const q = rawQuery.trim();
   const lower = q.toLowerCase();
@@ -118,13 +148,31 @@ export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]
       ? "high"
       : null;
 
+  const countryCodes: string[] = [];
+  for (const [rx, codes] of COUNTRY_NAME_TO_CODES) {
+    if (rx.test(q)) {
+      for (const c of codes) {
+        if (!countryCodes.includes(c)) countryCodes.push(c);
+      }
+    }
+  }
+
+  const rawTokens = q
+    .replace(/[^\p{L}\p{N}._-]+/gu, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+  const entityNeedles = [...new Set(
+    rawTokens.filter((t) => !GENERIC_QUERY_WORDS.has(t.toLowerCase())),
+  )].slice(0, 6);
+
   const writeIntent =
     /\b(create|draft|write\s+(?:a|an|me|our)|compile|generate|claim\s+(?:outreach|lock|14d)|lock\s+outreach|add\s+(?:to\s+(?:campaign|collection|tracker|rules?)|writing\s+rule|knowledge|memory)|save\s+(?:to|this|memory|doc|incident|post|article|bookmark)|upsert|ban\s+phrase|prefer(?:red)?\s+term|sync\s+blogs?|refresh\s+blogs?|retry\s+people|deep\s+brief|follow[\s-]*up|remind\s+me|snooze)\b/i.test(
       lower,
     );
 
   const needsMacroStats =
-    /\b(how\s+many|count|total|stats|statistics|metrics?|health|status|overview|summar|top\s+\d*|biggest|trends?|compare|comparison|vs|versus|claimed|outreach\s+locks?|campaigns?|collections?|leaderboard|recent|latest)\b/i.test(
+    /\b(how\s+many|count|total|stats|statistics|metrics?|health|status|overview|summar|compare|comparison|versus|vs|across|between|leaderboard|campaigns?|collections?)\b/i.test(
       lower,
     );
 
@@ -132,10 +180,10 @@ export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]
   let suggestedScopes: KnowledgeDomain[] | null = null;
   if (scopes.length === allKnowledgeDomains.length) {
     const hints: KnowledgeDomain[] = [];
-    if (/\b(breach|ransomware|incident|victim|cve|exploit|malware|resoc|attack)\b/i.test(lower)) {
+    if (/\b(breach|breached|ransomware|incident|incidents|victim|cve|exploit|malware|resoc|attack|attacked|outreach)\b/i.test(lower)) {
       hints.push("incidents");
     }
-    if (/\b(blog|article|rubrik|commvault|cohesity|veeam|competitor|rss)\b/i.test(lower)) {
+    if (/\b(blog|blogs|article|articles|rubrik|commvault|cohesity|veeam|competitor|rss)\b/i.test(lower)) {
       hints.push("blogs");
     }
     if (/\b(linkedin|social|watchlist|corpus)\b/i.test(lower)) hints.push("linkedin");
@@ -146,7 +194,8 @@ export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]
     if (/\b(draft|newsletter|created\s*blog)\b/i.test(lower)) {
       hints.push("created_blogs", "newsletters", "linkedin_drafts");
     }
-    if (hints.length > 0 && hints.length <= 3 && !needsMacroStats) {
+    const isMultiCompare = /\b(compare|comparison|versus|vs|across|between)\b/i.test(lower);
+    if (hints.length > 0 && hints.length <= 3 && !isMultiCompare) {
       suggestedScopes = [...new Set([...hints, "founder_truth"])] as KnowledgeDomain[];
     }
   }
@@ -155,6 +204,8 @@ export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]
     dateWindowDays,
     savedOnly,
     severityFocus,
+    countryCodes,
+    entityNeedles,
     writeIntent,
     needsMacroStats,
     expandedQueries: [q],
@@ -225,12 +276,13 @@ export async function expandQueryWithGroq(rawQuery: string): Promise<string> {
   }
 }
 
-/** Node-side lexical BM25 + entity phrase + trust + diversity reranker across candidate hits. */
+/** Node-side lexical BM25 + rare-entity + trust + diversity reranker across candidate hits. */
 export function rerankKnowledgeHits(
   rawQuery: string,
   hits: UnifiedKnowledgeHit[],
   expandedQuery = "",
   maxOut = 12,
+  entityNeedles: string[] = [],
 ): UnifiedKnowledgeHit[] {
   if (hits.length <= 1) return hits.slice(0, maxOut);
 
@@ -242,6 +294,12 @@ export function rerankKnowledgeHits(
       .filter((t) => t.length >= 2);
 
   const queryTerms = [...new Set(tokenize(rawQuery))];
+  const entityTerms = [
+    ...new Set(
+      (entityNeedles.length > 0 ? entityNeedles : queryTerms.filter((t) => !GENERIC_QUERY_WORDS.has(t)))
+        .map((t) => t.toLowerCase()),
+    ),
+  ];
   const expandedTerms = [...new Set(tokenize(expandedQuery).filter((t) => !queryTerms.includes(t)))];
   const phraseNeedle = rawQuery.trim().toLowerCase().slice(0, 48);
 
@@ -255,11 +313,15 @@ export function rerankKnowledgeHits(
       if (titleLow.includes(term)) boost += 0.45;
       if (bodyLow.includes(term)) qHits += 1;
     }
+    for (const ent of entityTerms) {
+      if (titleLow.includes(ent)) boost += 3.2;
+      else if (bodyLow.includes(ent)) boost += 2.0;
+    }
     if (queryTerms.length > 0) {
       boost += (qHits / queryTerms.length) * 0.9;
     }
     for (const syn of expandedTerms) {
-      if (bodyLow.includes(syn)) boost += 0.18;
+      if (bodyLow.includes(syn)) boost += 0.14;
     }
     if (phraseNeedle.length >= 5 && bodyLow.includes(phraseNeedle)) {
       boost += 0.75;
@@ -314,6 +376,9 @@ export async function queryUnifiedKnowledge(
     incidentDays?: number;
     blogDays?: number;
     savedOnly?: boolean;
+    entityNeedles?: string[];
+    countryCodes?: string[];
+    severityFocus?: "critical" | "high" | null;
   },
 ): Promise<UnifiedKnowledgeHit[]> {
   if (!pool) return [];
@@ -322,16 +387,26 @@ export async function queryUnifiedKnowledge(
   const snippetCap = Math.min(900, Math.max(200, options?.maxSnippetChars ?? 480));
   const query = rawQuery.trim();
   const effectiveQuery = (options?.expandedQuery ?? query).trim();
-  const hasTerms = effectiveQuery.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= 3;
+  const hasCoreTerms = query.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= 3;
+  const hasExpTerms = effectiveQuery.replace(/[^\p{L}\p{N}]+/gu, " ").trim().length >= 3;
   const incidentDays = Math.min(365, Math.max(1, options?.incidentDays ?? 180));
   const blogDays = Math.min(365, Math.max(1, options?.blogDays ?? 120));
   const savedOnly = Boolean(options?.savedOnly);
 
+  const entityNeedles = (options?.entityNeedles ?? []).filter((s) => s.trim().length >= 3);
+  const entityPatterns = entityNeedles.map((s) => `%${s.trim()}%`);
+  const countryCodes = (options?.countryCodes ?? []).map((c) => c.toUpperCase());
+  const severityFocus = options?.severityFocus ?? null;
+
   const metaStopwordRegex =
     "\\m(summarize|summarise|summary|overview|themes?|topics?|trends?|biggest|major|top|key|recent|latest|monitored|monitor|monitoring|tracked|track|competitors?|blogs?|articles?|posts?|linkedin|signals?|compare|comparison|versus|vs|across|between|our|their|what|show|tell|give|list|analyze|analyse|current|active|talk|does|mention|say|says|discuss|everything|happening)\\M";
-  const cleanedRawSql = `trim(regexp_replace(regexp_replace($6::text, '${metaStopwordRegex}', ' ', 'gi'), '\\s+', ' ', 'g'))`;
-  const tsClause = hasTerms
-    ? `NULLIF(${textSearchQuery(cleanedRawSql)}, ''::tsquery)`
+  const cleanedCoreSql = `trim(regexp_replace(regexp_replace($1::text, '${metaStopwordRegex}', ' ', 'gi'), '\\s+', ' ', 'g'))`;
+  const cleanedExpSql = `trim(regexp_replace(regexp_replace($6::text, '${metaStopwordRegex}', ' ', 'gi'), '\\s+', ' ', 'g'))`;
+  const coreTsClause = hasCoreTerms
+    ? `NULLIF(${textSearchQuery(cleanedCoreSql)}, ''::tsquery)`
+    : "NULL::tsquery";
+  const expTsClause = hasExpTerms
+    ? `NULLIF(${textSearchQuery(cleanedExpSql)}, ''::tsquery)`
     : "NULL::tsquery";
 
   const sql = `
@@ -341,14 +416,18 @@ export async function queryUnifiedKnowledge(
         $2::text AS owner_oid,
         $3::text[] AS scopes,
         $4::integer AS snippet_cap,
-        ${tsClause} AS fts_or,
+        ${coreTsClause} AS fts_core,
+        ${expTsClause} AS fts_or,
         left(trim($1::text), 80) AS fuzzy_needle,
         $7::integer AS incident_days,
         $8::integer AS blog_days,
         $9::boolean AS saved_only,
+        $10::text[] AS entity_patterns,
+        $11::text[] AS country_codes,
+        $12::text AS severity_focus,
         ($1::text ~* '(blog|blogs|article|articles|competitor|competitors|commvault|rubrik|dell|veeam|cohesity|rss|crawled)') AS focus_blogs,
         ($1::text ~* '(linkedin|signal|signals|social|watchlist|corpus|people|executive|exec|feed)') AS focus_linkedin,
-        ($1::text ~* '(breach|ransomware|incident|incidents|victim|cve|exploit|malware|resoc|outreach|claim)') AS focus_incidents,
+        ($1::text ~* '(breach|breached|ransomware|incident|incidents|victim|cve|exploit|malware|resoc|outreach|claim|attack|attacked)') AS focus_incidents,
         ($1::text ~* '(meshdefend|founder|internal|knowledge|rule|framework|draft|newsletter|created)') AS focus_internal,
         ($1::text ~* '(summar|overview|theme|trend|topic|biggest|major|compare|comparison|\\yvs\\y|versus|across|what are)') AS is_overview
     ),
@@ -690,24 +769,37 @@ export async function queryUnifiedKnowledge(
         ) AS snippet,
         COALESCE(ci.last_seen_at, ci.first_seen_at) AS published_at,
         (
-          CASE WHEN q.fts_or IS NOT NULL AND (
-              ci.tsv @@ q.fts_or
+          CASE WHEN q.fts_core IS NOT NULL AND (
+              ci.tsv @@ q.fts_core
               OR to_tsvector('english',
                 coalesce(ci.victim, '') || ' ' || coalesce(ci.title, '') || ' ' || coalesce(ci.attack_type, '') || ' ' ||
                 coalesce(ci.summary, '') || ' ' || coalesce(ci.verified_attack_facts, '') || ' ' ||
                 coalesce(ci.resoc_operational_fit, '') || ' ' || coalesce(ci.buyer_role_suggested, '') || ' ' || coalesce(ci.updates_detail, '')
-              ) @@ q.fts_or
+              ) @@ q.fts_core
             )
             THEN greatest(
-              ts_rank_cd(ci.tsv, q.fts_or),
-              ts_rank_cd(to_tsvector('english', coalesce(ci.victim,'') || ' ' || coalesce(ci.verified_attack_facts,'') || ' ' || coalesce(ci.resoc_operational_fit,'')), q.fts_or)
-            ) * 1.85 + 1.15
+              ts_rank_cd(ci.tsv, q.fts_core),
+              ts_rank_cd(to_tsvector('english', coalesce(ci.victim,'') || ' ' || coalesce(ci.verified_attack_facts,'') || ' ' || coalesce(ci.resoc_operational_fit,'')), q.fts_core)
+            ) * 2.4 + 1.15
+            WHEN q.fts_or IS NOT NULL AND ci.tsv @@ q.fts_or
+            THEN ts_rank_cd(ci.tsv, q.fts_or) * 0.8 + 0.55
             ELSE 0.065 END
-          + CASE WHEN length(q.fuzzy_needle) >= 3 AND (ci.victim ILIKE ('%' || q.fuzzy_needle || '%') OR ci.title ILIKE ('%' || q.fuzzy_needle || '%')) THEN 0.85 ELSE 0.0 END
-          + CASE ci.severity WHEN 'critical' THEN 0.25 WHEN 'high' THEN 0.15 ELSE 0.0 END
+          + CASE WHEN cardinality(q.entity_patterns) > 0 AND EXISTS (
+              SELECT 1 FROM unnest(q.entity_patterns) ep
+               WHERE ci.victim ILIKE ep OR ci.title ILIKE ep
+            ) THEN 4.5
+            WHEN cardinality(q.entity_patterns) > 0 AND EXISTS (
+              SELECT 1 FROM unnest(q.entity_patterns) ep
+               WHERE ci.summary ILIKE ep OR ci.verified_attack_facts ILIKE ep
+            ) THEN 2.6
+            ELSE 0.0 END
+          + CASE WHEN cardinality(q.country_codes) > 0 AND upper(ci.country) = ANY(q.country_codes) THEN 3.2 ELSE 0.0 END
+          + CASE ci.severity WHEN 'critical' THEN 0.55 WHEN 'high' THEN 0.25 ELSE 0.0 END
           + CASE WHEN sci.incident_id IS NOT NULL THEN 0.30 ELSE 0.0 END
           + least(0.20, ci.source_count * 0.04)
-          + CASE WHEN ci.reported_date >= CURRENT_DATE - 7 THEN 0.14 ELSE 0.0 END
+          + CASE WHEN ci.reported_date >= CURRENT_DATE - 3 THEN 0.90
+                 WHEN ci.reported_date >= CURRENT_DATE - 7 THEN 0.55
+                 WHEN ci.reported_date >= CURRENT_DATE - 14 THEN 0.25 ELSE 0.0 END
         )::double precision AS score,
         (sci.incident_id IS NOT NULL) AS is_saved_item
       FROM cyber_incidents ci
@@ -730,6 +822,18 @@ export async function queryUnifiedKnowledge(
           ci.reported_date >= CURRENT_DATE - q.incident_days
           OR ci.first_seen_at >= NOW() - make_interval(days => q.incident_days)
           OR sci.incident_id IS NOT NULL
+        )
+        AND (
+          q.severity_focus IS NULL
+          OR ci.severity = q.severity_focus
+          OR (q.severity_focus = 'high' AND ci.severity IN ('critical', 'high'))
+        )
+        AND (
+          cardinality(q.country_codes) = 0
+          OR upper(ci.country) = ANY(q.country_codes)
+          OR (upper('IN') = ANY(q.country_codes) AND (ci.title ~* '\\yIndia\\y' OR ci.summary ~* '\\yIndia\\y' OR ci.verified_attack_facts ~* '\\yIndia\\y'))
+          OR (upper('FR') = ANY(q.country_codes) AND (ci.title ~* '\\yFrance\\y' OR ci.summary ~* '\\yFrance\\y'))
+          OR (upper('DE') = ANY(q.country_codes) AND (ci.title ~* '\\yGermany\\y' OR ci.summary ~* '\\yGermany\\y'))
         )
         AND (NOT q.saved_only OR sci.incident_id IS NOT NULL)
     ),
@@ -876,7 +980,20 @@ export async function queryUnifiedKnowledge(
     snippet: string;
     published_at: string | null;
     score: number;
-  }>(sql, [query, ownerOid, scopes, snippetCap, limit, effectiveQuery, incidentDays, blogDays, savedOnly]);
+  }>(sql, [
+    query,
+    ownerOid,
+    scopes,
+    snippetCap,
+    limit,
+    effectiveQuery,
+    incidentDays,
+    blogDays,
+    savedOnly,
+    entityPatterns,
+    countryCodes,
+    severityFocus,
+  ]);
 
   return result.rows.map((r) => ({
     entityType: r.entity_type,

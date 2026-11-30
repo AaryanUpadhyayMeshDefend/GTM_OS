@@ -9,7 +9,9 @@ import { SHARED_WORKSPACE_OID } from "../services/knowledge-brain.js";
 import {
   getWorkspaceTelemetry,
   normalizeScopes,
+  parseRetrievalIntent,
   queryUnifiedKnowledge,
+  rerankKnowledgeHits,
 } from "../services/super-knowledge.js";
 import {
   executeSuperAction,
@@ -117,11 +119,20 @@ export async function handleSuperIntelligence(input: {
     const q = url.searchParams.get("q")?.trim() ?? "";
     const rawScopes = url.searchParams.get("scopes")?.split(",").map((s) => s.trim()).filter(Boolean);
     const scopes = normalizeScopes(rawScopes);
-    const hits = await queryUnifiedKnowledge(pool, ownerOid, q, {
+    const intent = parseRetrievalIntent(q, scopes);
+    const rawHits = await queryUnifiedKnowledge(pool, ownerOid, q, {
       scopes,
-      limit: 18,
+      limit: 24,
       maxSnippetChars: 480,
+      incidentDays: intent.dateWindowDays,
+      savedOnly: intent.savedOnly,
+      entityNeedles: intent.entityNeedles,
+      countryCodes: intent.countryCodes,
+      severityFocus: intent.severityFocus,
     });
+    const hits = q
+      ? rerankKnowledgeHits(q, rawHits, q, 18, intent.entityNeedles)
+      : rawHits.slice(0, 18);
     sendJson(response, 200, { hits, scopes });
     return true;
   }

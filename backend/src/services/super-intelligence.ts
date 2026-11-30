@@ -482,9 +482,12 @@ export async function streamSuperIntelligenceTurn(
       expandedQuery,
       incidentDays: intent.dateWindowDays,
       savedOnly: intent.savedOnly,
+      entityNeedles: intent.entityNeedles,
+      countryCodes: intent.countryCodes,
+      severityFocus: intent.severityFocus,
     },
   );
-  const hits = rerankKnowledgeHits(input.userMessage, candidateHits, expandedQuery, 10);
+  const hits = rerankKnowledgeHits(input.userMessage, candidateHits, expandedQuery, 10, intent.entityNeedles);
 
   hooks?.onStatus?.("Hydrating top full-text dossiers & articles...");
   const hydratedBlocks = await hydrateTopEntities(input.pool, input.ownerOid, hits, 3);
