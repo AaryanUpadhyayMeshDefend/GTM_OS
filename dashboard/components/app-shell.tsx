@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
   Activity,
@@ -196,12 +196,14 @@ function initials(name: string) {
 
 export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
+  const router = useRouter();
   const [view, setView] = useState<DashboardView>("social");
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [brandName, setBrandName] = useState("MeshDefend");
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileName, setProfileName] = useState("");
@@ -211,6 +213,10 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
   const [profileErr, setProfileErr] = useState("");
+  const prefetchedRef = useRef<Set<string>>(new Set());
+  const brandLoadedRef = useRef(false);
+  const userLoadedRef = useRef(false);
+  const prevPathnameRef = useRef(pathname);
   const context = { view, setView, user, setUser };
 
   function openProfileModal() {
@@ -260,32 +266,73 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   }
 
   useEffect(() => {
-    if (pathname === "/login") return;
+    if (pathname === "/login") {
+      brandLoadedRef.current = false;
+      userLoadedRef.current = false;
+      setPendingHref(null);
+      return;
+    }
+
     let active = true;
-    void fetch("/api/knowledge-brain", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d?.brain?.brand?.companyName) {
-          setBrandName(String(d.brain.brand.companyName));
-        }
-      })
-      .catch(() => {});
+    if (!brandLoadedRef.current) {
+      brandLoadedRef.current = true;
+      void fetch("/api/knowledge-brain", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d?.brain?.brand?.companyName) {
+            setBrandName(String(d.brain.brand.companyName));
+          } else if (active && !d) {
+            brandLoadedRef.current = false;
+          }
+        })
+        .catch(() => {
+          if (active) brandLoadedRef.current = false;
+        });
+    }
+
+    if (!userLoadedRef.current) {
+      userLoadedRef.current = true;
+      void fetch("/api/me", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d?.user) {
+            setUser((prev) => (prev && !prev.preview && d.user.preview ? prev : d.user));
+          } else if (active && !d) {
+            userLoadedRef.current = false;
+          }
+        })
+        .catch(() => {
+          if (active) userLoadedRef.current = false;
+        });
+    }
+
     return () => { active = false; };
   }, [pathname]);
 
   useEffect(() => {
-    if (pathname === "/login") return;
-    let active = true;
-    void fetch("/api/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d?.user) {
-          setUser((prev) => (prev && !prev.preview && d.user.preview ? prev : d.user));
-        }
-      })
-      .catch(() => {});
-    return () => { active = false; };
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      setPendingHref(null);
+      window.scrollTo({ top: 0 });
+    } else {
+      setPendingHref(null);
+    }
   }, [pathname]);
+
+  useEffect(() => {
+    if (!pendingHref) return;
+    const timer = window.setTimeout(() => setPendingHref(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingHref]);
+
+  const prefetchRoute = useCallback(
+    (href: string) => {
+      if (prefetchedRef.current.has(href)) return;
+      prefetchedRef.current.add(href);
+      router.prefetch(href);
+    },
+    [router],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -303,20 +350,27 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   }
 
   const renderNavItem = (item: NavItem) => {
-    const active = item.match(pathname);
+    const routeActive = item.match(pathname);
+    const isNavigatingTo = Boolean(pendingHref && pendingHref === item.href && pathname !== item.href);
+    const active = pendingHref ? pendingHref === item.href : routeActive;
     const Icon = item.icon;
 
     return (
       <Link
         key={item.id}
         href={item.href}
-        onClick={() => {
+        onMouseEnter={() => prefetchRoute(item.href)}
+        onFocus={() => prefetchRoute(item.href)}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           setView(item.href.startsWith("/blog-intelligence") ? "blogs" : "social");
           setMobileOpen(false);
-          window.scrollTo({ top: 0 });
+          if (pathname !== item.href) {
+            setPendingHref(item.href);
+          }
         }}
         aria-label={item.label}
-        aria-current={active ? "page" : undefined}
+        aria-current={routeActive ? "page" : undefined}
         title={collapsed ? item.label : undefined}
         className={`group relative flex h-8.5 w-full items-center rounded-lg px-3 text-left text-[12.5px] font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
           collapsed ? "justify-center gap-0 lg:px-0" : "justify-between"
@@ -338,6 +392,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             {item.label}
           </span>
         </div>
+        {isNavigatingTo && !collapsed && (
+          <LoaderCircle size={13} className="shrink-0 animate-spin text-orange-400" />
+        )}
       </Link>
     );
   };
@@ -543,7 +600,17 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             collapsed ? "lg:ml-16" : "lg:ml-60"
           }`}
         >
-          <main className="min-h-screen pt-13 lg:pt-0">
+          <main className="relative min-h-screen pt-13 lg:pt-0">
+            {pendingHref && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-orange-100/80 ${
+                  collapsed ? "lg:left-16" : "lg:left-60"
+                }`}
+              >
+                <div className="nav-progress-bar h-full w-1/2 bg-orange-600" />
+              </div>
+            )}
             {/* Mobile Top Header */}
             <div className="fixed inset-x-0 top-0 z-20 flex h-13 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-sm px-3 lg:hidden">
               <div className="flex items-center gap-2.5">

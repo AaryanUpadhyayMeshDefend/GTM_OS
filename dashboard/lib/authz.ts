@@ -1,7 +1,10 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth, isDevLoginConfigured } from "@/auth";
 import { query } from "@/lib/db";
 import type { AppRole, CurrentUser } from "@/lib/types";
+
+const getRequestSession = cache(async () => auth());
 
 function formatEmailDisplayName(email?: string | null): string {
   const local = (email ?? "").split("@")[0]?.trim() ?? "";
@@ -13,12 +16,12 @@ function formatEmailDisplayName(email?: string | null): string {
     .join(" ");
 }
 
-async function resolveSessionUserFromDb(
+const resolveSessionUserFromDb = cache(async (
   oid: string,
   sessionVersion: number | undefined,
   fallbackName?: string | null,
   fallbackEmail?: string | null,
-): Promise<{ status: "ok"; user: CurrentUser } | { status: "revoked" } | { status: "missing" } | { status: "db_error" }> {
+): Promise<{ status: "ok"; user: CurrentUser } | { status: "revoked" } | { status: "missing" } | { status: "db_error" }> => {
   try {
     const result = await query<{
       display_name: string;
@@ -68,12 +71,12 @@ async function resolveSessionUserFromDb(
     console.error("[authz] resolveSessionUserFromDb failed:", err instanceof Error ? err.message : err);
     return { status: "db_error" };
   }
-}
+});
 
 /** Resolves the currently signed-in user (preferring live Auth.js session over local preview) without redirecting. */
-export async function getShellUser(): Promise<CurrentUser | null> {
+export const getShellUser = cache(async (): Promise<CurrentUser | null> => {
   try {
-    const session = await auth();
+    const session = await getRequestSession();
     if (session?.user?.id) {
       const sv = typeof (session.user as any).sessionVersion === "number"
         ? ((session.user as any).sessionVersion as number)
@@ -120,12 +123,12 @@ export async function getShellUser(): Promise<CurrentUser | null> {
     };
   }
   return null;
-}
+});
 
-export async function requireUser(): Promise<CurrentUser> {
+export const requireUser = cache(async (): Promise<CurrentUser> => {
   if (process.env.NODE_ENV !== "production" && process.env.LOCAL_DASHBOARD_PREVIEW === "true") {
     try {
-      const session = await auth();
+      const session = await getRequestSession();
       if (session?.user?.id) {
         const sv = typeof (session.user as any).sessionVersion === "number"
           ? ((session.user as any).sessionVersion as number)
@@ -153,7 +156,7 @@ export async function requireUser(): Promise<CurrentUser> {
     };
   }
 
-  const session = await auth();
+  const session = await getRequestSession();
   if (!session?.user?.id) redirect("/login");
   const sv = typeof (session.user as any).sessionVersion === "number"
     ? ((session.user as any).sessionVersion as number)
@@ -168,7 +171,7 @@ export async function requireUser(): Promise<CurrentUser> {
   if (dbOut.status === "revoked") redirect("/login?error=access");
   if (dbOut.status === "db_error") redirect("/login?error=db");
   redirect("/login?error=session");
-}
+});
 
 export function hasRole(user: CurrentUser, role: AppRole): boolean {
   return user.roles.includes(role);
