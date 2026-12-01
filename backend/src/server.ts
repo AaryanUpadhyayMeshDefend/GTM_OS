@@ -273,6 +273,7 @@ async function initialize() {
     ["017_team_collaboration_notifications", "../db/017_team_collaboration_notifications.sql"],
     ["018_campaigns_and_digests", "../db/018_campaigns_and_digests.sql"],
     ["019_super_intel_hybrid_rag", "../db/019_super_intel_hybrid_rag.sql"],
+    ["020_newsletter_subscribers", "../db/020_newsletter_subscribers.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

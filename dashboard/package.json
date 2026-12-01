@@ -6,6 +6,7 @@
     "dev": "node --import ./scripts/load-root-env.mjs node_modules/next/dist/bin/next dev",
     "build": "next build",
     "test:studio": "node --import tsx --test lib/saved-post-library.test.ts lib/draft-history.test.ts",
+    "test:newsletter": "node --import tsx --test lib/newsletter.test.ts",
     "test:saved-library": "node --import tsx --test lib/saved-post-library.test.ts",
     "start": "next start",
     "db:migrate": "node --env-file=../.env --import tsx scripts/migrate.ts",
