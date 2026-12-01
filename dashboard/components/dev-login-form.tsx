@@ -21,6 +21,7 @@ export function DevLoginForm() {
   const [email, setEmail] = useState("");
   const [department, setDepartment] = useState<string>("GTM / Sales");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -28,6 +29,7 @@ export function DevLoginForm() {
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   useEffect(() => {
     try {
@@ -57,6 +59,9 @@ export function DevLoginForm() {
     setNotice("");
     setOtpCode("");
     setResendCooldown(0);
+    if (next !== "signup" && next !== "verify_signup") {
+      setConfirmPassword("");
+    }
   }
 
   async function handleSignIn(event: FormEvent<HTMLFormElement>) {
@@ -88,6 +93,10 @@ export function DevLoginForm() {
     event.preventDefault();
     setError("");
     setNotice("");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match. Re-enter the same password.");
+      return;
+    }
     setPending(true);
     try {
       const cleanEmail = email.trim().toLowerCase();
@@ -188,6 +197,10 @@ export function DevLoginForm() {
   async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match. Re-enter the same password.");
+      return;
+    }
     setPending(true);
     try {
       const cleanEmail = email.trim().toLowerCase();
@@ -216,6 +229,7 @@ export function DevLoginForm() {
         return;
       }
       setPassword("");
+      setConfirmPassword("");
       setNewPassword("");
       setNotice("Password updated. Sign in with your new password.");
       switchMode("signin");
@@ -428,6 +442,42 @@ export function DevLoginForm() {
             </div>
           </div>
 
+          <div className="space-y-1">
+            <label htmlFor="signup-confirm-password" className="block text-xs font-medium text-neutral-700">
+              Confirm Password
+            </label>
+            <div className="relative">
+              <input
+                id="signup-confirm-password"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Re-enter your password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                minLength={10}
+                required
+                className={`h-10.5 w-full rounded-xl border bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 focus:ring-4 ${
+                  confirmPassword.length > 0 && password !== confirmPassword
+                    ? "border-[#f97316] focus:border-[#f97316] focus:ring-[#f97316]/15"
+                    : "border-neutral-200 hover:border-neutral-400 focus:border-[#f97316] focus:ring-[#f97316]/15"
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+              >
+                {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            {confirmPassword.length > 0 && password !== confirmPassword && (
+              <p className="text-[11px] font-medium text-[#c2410c]">
+                Passwords do not match.
+              </p>
+            )}
+          </div>
+
           {error && (
             <p
               role="alert"
@@ -571,16 +621,63 @@ export function DevLoginForm() {
             <label htmlFor="reset-new-pw" className="block text-xs font-medium text-neutral-700">
               New Password <span className="text-[11px] font-normal text-neutral-400">(10+ characters)</span>
             </label>
-            <input
-              id="reset-new-pw"
-              type={showPassword ? "text" : "password"}
-              placeholder="Enter new password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              minLength={10}
-              required
-              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
-            />
+            <div className="relative">
+              <input
+                id="reset-new-pw"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Enter new password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                minLength={10}
+                required
+                className="h-11 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+              >
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="reset-confirm-pw" className="block text-xs font-medium text-neutral-700">
+              Confirm New Password
+            </label>
+            <div className="relative">
+              <input
+                id="reset-confirm-pw"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Re-enter new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                minLength={10}
+                required
+                className={`h-11 w-full rounded-xl border bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 focus:ring-4 ${
+                  confirmPassword.length > 0 && newPassword !== confirmPassword
+                    ? "border-[#f97316] focus:border-[#f97316] focus:ring-[#f97316]/15"
+                    : "border-neutral-200 hover:border-neutral-400 focus:border-[#f97316] focus:ring-[#f97316]/15"
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+              >
+                {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            {confirmPassword.length > 0 && newPassword !== confirmPassword && (
+              <p className="text-[11px] font-medium text-[#c2410c]">
+                Passwords do not match.
+              </p>
+            )}
           </div>
 
           {error && (

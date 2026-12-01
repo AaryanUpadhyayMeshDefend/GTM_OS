@@ -382,30 +382,31 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         >
           {/* Brand Header */}
           <div
-            className={`flex shrink-0 items-center border-b border-slate-200/80 px-3.5 ${
+            className={`flex shrink-0 items-center border-b border-slate-200/80 ${
               collapsed
-                ? "h-16 justify-between gap-2 lg:h-auto lg:flex-col lg:justify-center lg:gap-1.5 lg:px-2 lg:py-2.5"
-                : "h-16 gap-3"
+                ? "justify-between gap-2 px-3 py-3 lg:flex-col lg:justify-center lg:gap-2 lg:px-2 lg:py-3"
+                : "h-14 justify-between gap-2 px-3.5"
             }`}
           >
             <Link
               href="/social-intelligence"
-              className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs"
+              className={`flex min-w-0 items-center gap-2.5 ${collapsed ? "lg:justify-center" : "flex-1"}`}
             >
-              <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full scale-[1.35] object-contain" />
-            </Link>
+              <img
+                src="/meshdefend-logo.png"
+                alt="MeshDefend"
+                className="size-8 shrink-0 scale-125 object-contain"
+              />
 
-            <div className={`min-w-0 flex-1 ${collapsed ? "lg:hidden" : ""}`}>
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
+              <div className={`min-w-0 flex-1 ${collapsed ? "lg:hidden" : ""}`}>
+                <div className="truncate text-[14px] font-bold tracking-tight text-slate-950 leading-tight">
                   {brandName}
-                </span>
-                <span className="rounded bg-slate-900/5 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-600">
-                  GTM
-                </span>
+                </div>
+                <div className="truncate text-[10.5px] font-medium text-slate-500 leading-tight">
+                  GTM OS
+                </div>
               </div>
-              <div className="truncate text-[11px] font-medium text-slate-500">Cyber Resilience OS</div>
-            </div>
+            </Link>
 
             {/* Collapse button for desktop */}
             <button
@@ -414,7 +415,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-expanded={!collapsed}
               title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className={`hidden size-6.5 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none lg:grid ${
+              className={`hidden size-7 shrink-0 cursor-pointer place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none lg:grid ${
                 collapsed ? "mx-auto" : "ml-auto"
               }`}
             >
@@ -426,7 +427,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close menu"
-              className="grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden ml-auto"
+              className="ml-auto grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden"
             >
               <X size={15} />
             </button>
@@ -458,14 +459,10 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           </nav>
 
           {/* User Footer */}
-          <footer
-            className={`shrink-0 border-t border-slate-200/80 px-2.5 pt-2.5 ${
-              process.env.NODE_ENV === "development" ? "pb-16" : "pb-12 lg:pb-3"
-            }`}
-          >
+          <footer className="shrink-0 border-t border-slate-200/80 bg-white px-2.5 py-2.5">
             {collapsed ? (
               <div className="flex flex-col items-center gap-2">
-                <NotificationBell compact />
+                <NotificationBell compact placement="sidebar" />
                 <button
                   type="button"
                   onClick={openProfileModal}
@@ -477,53 +474,55 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 {signOutIconButton}
               </div>
             ) : (
-              <div className="space-y-2 rounded-xl border border-slate-200/85 bg-slate-50/80 p-2">
-                <NotificationBell />
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
-                    {initials(displayUserName)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-slate-900">
-                        {displayUserName}
-                      </span>
-                      {user?.roles?.[0] && (
-                        <span className="shrink-0 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-semibold uppercase text-orange-700">
-                          {user.roles[0]}
+              <div className="space-y-2">
+                <NotificationBell placement="sidebar" />
+                <div className="space-y-2 rounded-lg border border-slate-200/90 bg-slate-50/75 p-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
+                      {initials(displayUserName)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-slate-900">
+                          {displayUserName}
                         </span>
-                      )}
+                        {user?.roles?.[0] && (
+                          <span className="shrink-0 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-semibold uppercase text-orange-700">
+                            {user.roles[0]}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[10.5px] text-slate-500">
+                        {displayUserSubtitle}
+                      </div>
                     </div>
-                    <div className="truncate text-[10.5px] text-slate-500">
-                      {displayUserSubtitle}
-                    </div>
+                    {!user?.preview && (
+                      <button
+                        type="button"
+                        onClick={openProfileModal}
+                        aria-label="Profile & Password Settings"
+                        title="Profile & Password"
+                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-900"
+                      >
+                        <Settings2 size={14} />
+                      </button>
+                    )}
                   </div>
-                  {!user?.preview && (
-                    <button
-                      type="button"
-                      onClick={openProfileModal}
-                      aria-label="Profile & Password Settings"
-                      title="Profile & Password"
-                      className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Settings2 size={14} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    disabled={signingOut}
+                    aria-label="Sign out"
+                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {signingOut ? (
+                      <LoaderCircle size={13} className="animate-spin" />
+                    ) : (
+                      <LogOut size={13} strokeWidth={1.75} />
+                    )}
+                    <span>{signingOut ? "Logging out…" : "Log out"}</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  disabled={signingOut}
-                  aria-label="Sign out"
-                  className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {signingOut ? (
-                    <LoaderCircle size={13} className="animate-spin" />
-                  ) : (
-                    <LogOut size={13} strokeWidth={1.75} />
-                  )}
-                  <span>{signingOut ? "Logging out…" : "Log out"}</span>
-                </button>
               </div>
             )}
           </footer>
@@ -560,15 +559,17 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                   <Menu size={17} strokeWidth={1.5} />
                 </button>
                 <div className="flex items-center gap-2">
-                  <div className="flex size-8 items-center justify-center overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs">
-                    <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-full scale-[1.35] object-contain" />
-                  </div>
-                  <span className="text-[13px] font-semibold text-slate-900 tracking-tight">{brandName}</span>
+                  <img
+                    src="/meshdefend-logo.png"
+                    alt="MeshDefend"
+                    className="size-7 shrink-0 scale-125 object-contain"
+                  />
+                  <span className="text-[13.5px] font-bold tracking-tight text-slate-950">{brandName}</span>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <NotificationBell compact />
+                <NotificationBell compact placement="header" />
                 <button
                   type="button"
                   onClick={() => setCopilotOpen(true)}
