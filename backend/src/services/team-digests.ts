@@ -49,7 +49,7 @@ async function dispatchOptionalWebhook(summaryTitle: string, summaryBody: string
 }
 
 export async function runMorningTeamDigest(pool: Pool): Promise<{ recipientsNotified: number; summary: string }> {
-  const [incidentsRes, locksExpiringRes, pendingDraftsRes, recipientsRes] = await Promise.all([
+  const [incidentsRes, locksExpiringRes, pendingDraftsRes, hiringRes, recipientsRes] = await Promise.all([
     pool.query<{ cnt: number; critical_cnt: number }>(
       `SELECT COUNT(*)::int AS cnt,
               COUNT(*) FILTER (WHERE severity IN ('critical', 'high'))::int AS critical_cnt
@@ -66,6 +66,14 @@ export async function runMorningTeamDigest(pool: Pool): Promise<{ recipientsNoti
     pool.query<{ cnt: number }>(
       `SELECT COUNT(*)::int AS cnt FROM generated_drafts WHERE status IN ('pending', 'flagged_warning')`,
     ),
+    pool.query<{ cnt: number; exec_cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt,
+              COUNT(*) FILTER (WHERE seniority_tier IN ('c_suite', 'vp_head'))::int AS exec_cnt
+         FROM hiring_signals
+        WHERE first_seen_at >= now() - interval '24 hours'
+          AND deleted_at IS NULL
+          AND triage_status <> 'dismissed'`,
+    ).catch(() => ({ rows: [{ cnt: 0, exec_cnt: 0 }] })),
     pool.query<{ entra_oid: string }>(
       `SELECT u.entra_oid
          FROM app_users u
@@ -79,10 +87,13 @@ export async function runMorningTeamDigest(pool: Pool): Promise<{ recipientsNoti
   const incCrit = incidentsRes.rows[0]?.critical_cnt ?? 0;
   const locksExpiring = locksExpiringRes.rows[0]?.cnt ?? 0;
   const pendingDrafts = pendingDraftsRes.rows[0]?.cnt ?? 0;
+  const hiringTotal = hiringRes.rows[0]?.cnt ?? 0;
+  const hiringExec = hiringRes.rows[0]?.exec_cnt ?? 0;
 
   const title = "MeshDefend 09:30 IST Morning GTM Brief";
   const summary =
     `Last 24h: ${incTotal} cyber incidents (${incCrit} critical/high) · ` +
+    `${hiringTotal} hiring signals (${hiringExec} C-Suite/VP) · ` +
     `${pendingDrafts} LinkedIn drafts awaiting review · ` +
     `${locksExpiring} outreach lock(s) expiring within 48h.`;
 
@@ -100,7 +111,7 @@ export async function runMorningTeamDigest(pool: Pool): Promise<{ recipientsNoti
     notified++;
   }
 
-  if (incTotal > 0 || pendingDrafts > 0 || locksExpiring > 0) {
+  if (incTotal > 0 || hiringTotal > 0 || pendingDrafts > 0 || locksExpiring > 0) {
     await dispatchOptionalWebhook(title, summary);
   }
 

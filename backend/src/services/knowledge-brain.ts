@@ -184,16 +184,25 @@ export const DEFAULT_BANNED_PHRASES = [
   "synergy",
   "world-class",
   "best-in-class",
+  "guaranteed recovery",
+  "eliminates downtime",
+  "world's first",
+  "works with every tool",
+  "universal compatibility",
+  "fully autonomous recovery",
 ];
 
 export const DEFAULT_TARGET_AUDIENCES: TargetAudienceRule[] = [
-  { key: "ciso", label: "CISO", description: "Chief Information Security Officers managing cyber risk & board governance" },
-  { key: "cto", label: "CTO", description: "CTOs & infrastructure engineering leaders owning recovery architecture" },
-  { key: "operator", label: "IT / security operations", description: "SecOps, backup, and incident response practitioners" },
-  { key: "founder", label: "Business owner", description: "CEOs and founders balancing resilience budgets and operational continuity" },
-  { key: "board", label: "Board / leadership", description: "Executive committees overseeing cyber resilience readiness" },
-  { key: "buyer", label: "Enterprise buyer", description: "Security and infrastructure decision-makers evaluating recovery platforms" },
-  { key: "marketer", label: "B2B marketing leader", description: "Technical GTM and category leaders" },
+  { key: "ceo_board", label: "CEO / board", description: "Executive committees overseeing business continuity, loss exposure, and accountability" },
+  { key: "cio", label: "CIO", description: "Chief Information Officers connecting IT and protection operations to business services" },
+  { key: "ciso", label: "CISO", description: "Chief Information Security Officers managing recovery readiness alongside prevention" },
+  { key: "cro_risk", label: "CRO / risk leader", description: "Risk leaders focused on business impact tolerances, controls, and recovery evidence" },
+  { key: "cto", label: "CTO / infrastructure", description: "Infrastructure leaders managing heterogeneous environments, dependencies, and workflows" },
+  { key: "operator", label: "IT operations / service delivery", description: "Teams handling recurring incidents, cross-tool handoffs, and recovery execution" },
+  { key: "bcdr", label: "Business continuity / DR", description: "BC/DR leaders connecting business priorities and exercises with operational evidence" },
+  { key: "compliance", label: "Compliance / audit", description: "Leaders evaluating traceability, evidence quality, and assurance readiness" },
+  { key: "si_advisory", label: "Systems integrators & advisory", description: "Partners implementing and advising on business-service resilience operations" },
+  { key: "msp", label: "Managed service providers", description: "MSPs delivering ongoing managed resilience operations and readiness reviews" },
 ];
 
 export const DEFAULT_POST_TYPES: PostTypeGuidance[] = [
@@ -212,10 +221,10 @@ export const DEFAULT_LENGTH_PRESETS: LengthPresets = {
 };
 
 const DEFAULT_BLOG_PROMPT =
-  "Ground your technical arguments rigorously against reference sources. Challenge superficial assumptions (e.g., that immutability alone guarantees recovery) with architectural mechanisms, zero corporate fluff.";
+  "Lead with the business recovery readiness problem, not the technology stack. Distinguish data restoration from resuming critical business operations using verified mechanisms and independent sources. Do not use em dashes, hype, or unverified product, metric, or automated cleanroom claims.";
 
 const DEFAULT_NEWSLETTER_PROMPT =
-  "Synthesize authored deep-dives and verified market signals clearly for senior security & engineering leaders. Always keep competitor/external claims strictly attributed to their domains.";
+  "Write What The Resilience (WTR) for CIOs, CISOs, risk leaders, and infrastructure teams. Connect verified industry developments to business impact, service dependencies, and recovery readiness. Keep competitor claims strictly attributed to their domains. Do not use em dashes or fabricate statistics or episodes.";
 
 const DEFAULT_TOOL_STARTERS: Array<{ code: string; name: string; surface: "tools" | "super_intelligence"; skillId?: string; prompt: string }> = [
   { code: "P_WRITER", name: "Post Studio Starter", surface: "tools", skillId: "linkedin-post-writer", prompt: "Write a LinkedIn post aligned with our company knowledge. Help choose the audience, perspective, and structure first." },
@@ -434,14 +443,14 @@ export function defaultBrandBrain(ownerOid = "default"): LoadedBrandBrain {
     brand: {
       ownerOid,
       companyName: "MeshDefend",
-      ownedDomains: ["meshdefend.com"],
+      ownedDomains: ["meshdefend.ai", "meshdefend.com"],
       competitorDomains: ["rubrik.com", "cohesity.com", "commvault.com", "veeam.com"],
       positioningSummary:
-        "Continuous cyber resilience, automated cleanroom recovery validation, and ransomware integrity verification.",
+        "MeshDefend is an Agentic Resilience Operations Platform powered by Agent Mesh™ (ResOC™: Resilience Operations Centre) that helps enterprises strengthen business recovery readiness by connecting business services with IT infrastructure, data protection, and security operations.",
       targetAudiences: DEFAULT_TARGET_AUDIENCES,
-      newsletterName: "What The Resilience (WTR Brief)",
-      newsletterTagline: "Continuous Cyber Resilience Dispatch",
-      newsletterFooter: "MeshDefend Intelligence Engine · Cyber Resilience Dispatch",
+      newsletterName: "What The Resilience (WTR)",
+      newsletterTagline: "Business Recovery Readiness & Resilience Operations",
+      newsletterFooter: "MeshDefend | What The Resilience (WTR) | https://www.meshdefend.ai/",
       newsletterAccentHex: "#0f172a",
       timezone: "Asia/Kolkata",
       blogSyncCron: "0 9 * * *",
@@ -456,7 +465,14 @@ export function defaultBrandBrain(ownerOid = "default"): LoadedBrandBrain {
       bannedPhrases: [...DEFAULT_BANNED_PHRASES],
       preferredTerms: [
         { avoid: "utilize", use_instead: "use", reason: "Prefer crisp plain wording" },
-        { avoid: "leverage", use_instead: "use / apply", reason: "Avoid generic corporate filler" },
+        { avoid: "leverage", use_instead: "apply / use", reason: "Avoid generic corporate filler" },
+        { avoid: "—", use_instead: ", or : (no em dashes)", reason: "MeshDefend style prohibits em dashes" },
+        { avoid: "Mesh Defend", use_instead: "MeshDefend", reason: "Exact brand capitalization" },
+        { avoid: "AgentMesh", use_instead: "Agent Mesh™", reason: "Always include space in Agent Mesh™" },
+        { avoid: "Resilience Operations Center", use_instead: "Resilience Operations Centre", reason: "Use British spelling in ResOC™ expansion" },
+        { avoid: "guaranteed recovery", use_instead: "business recovery readiness", reason: "Avoid unqualified recovery guarantees" },
+        { avoid: "works with every tool", use_instead: "supported integrations and workflows", reason: "Scope compatibility to supported environments" },
+        { avoid: "fully autonomous recovery", use_instead: "human-governed AI-assisted operations", reason: "Emphasize governed execution" },
       ],
       editorialStandardsPrompt: editorialStandardsCompact.slice(0, 1500),
       blogSystemPrompt: DEFAULT_BLOG_PROMPT,
@@ -671,7 +687,12 @@ export async function ensureWorkspaceBrainSeeded(pool: Pool | undefined | null, 
       for (const spec of starterLegacyDocs) {
         const legacy = byPath.get(spec.legacyPath);
         const raw = legacy?.content ?? meshdefendMemoryTemplates[spec.legacyPath] ?? "";
-        const filled = legacy ? isLegacyFilled(raw) : false;
+        const filled =
+          spec.slug === "company-knowledge" || spec.slug === "voice-profile"
+            ? true
+            : legacy
+              ? isLegacyFilled(raw)
+              : false;
         const cleanBody = stripFilledPrefix(raw);
         await client.query(
           `INSERT INTO workspace_knowledge_docs (
@@ -1610,7 +1631,7 @@ export async function buildBudgetedBrainContext(
     if (remainingCoreBudget <= 120) break;
     const text = doc.contentMarkdown.trim();
     if (!text) continue;
-    const perDocCap = Math.min(remainingCoreBudget - 80, 1100);
+    const perDocCap = Math.min(remainingCoreBudget - 80, 1650);
     const header = `[${doc.title} | tier=${doc.trustTier} | category=${doc.category}]`;
     const body = text.slice(0, perDocCap);
     alwaysCoreLines.push(`${header}\n${body}`);

@@ -18,7 +18,9 @@ export type KnowledgeDomain =
   | "people"
   | "founder_truth"
   | "linkedin_drafts"
-  | "incidents";
+  | "incidents"
+  | "rfps"
+  | "hiring";
 
 export type TrustTier =
   | "verified_internal"
@@ -56,6 +58,8 @@ export type WorkspaceTelemetry = {
   latestBlogSyncAt: string | null;
   cyberIncidents: number;
   savedIncidents: number;
+  rfpOpportunities?: number;
+  hiringSignals?: number;
   activeOutreachLocks: number;
   teamCollections: number;
   ragMode: "groq_multi_query_fts" | "hybrid_vector_fts";
@@ -84,6 +88,8 @@ export const allKnowledgeDomains: KnowledgeDomain[] = [
   "founder_truth",
   "linkedin_drafts",
   "incidents",
+  "rfps",
+  "hiring",
 ];
 
 export function normalizeScopes(raw?: string[]): KnowledgeDomain[] {
@@ -99,6 +105,7 @@ const COUNTRY_NAME_TO_CODES: Array<[RegExp, string[]]> = [
   [/\b(india|indian)\b/i, ["IN"]],
   [/\b(usa|united states|america|american|u\.s\.)\b/i, ["US"]],
   [/\b(uk|united kingdom|britain|british|england)\b/i, ["UK", "GB"]],
+  [/\b(indonesia|indonesian|jakarta)\b/i, ["ID"]],
   [/\b(france|french)\b/i, ["FR"]],
   [/\b(germany|german)\b/i, ["DE"]],
   [/\b(canada|canadian)\b/i, ["CA"]],
@@ -121,6 +128,7 @@ const GENERIC_QUERY_WORDS = new Set([
   "linkedin", "signal", "signals", "draft", "drafts", "create", "write", "prepare", "prep", "talking", "points",
   "positioning", "meshdefend", "into", "between", "across", "versus", "india", "indian", "usa", "uk", "there", "any",
   "already", "still", "need", "want", "looking", "please",
+  "rfp", "rfps", "rfi", "tender", "tenders", "procurement", "bid", "bids", "solicitation", "rup", "sirup",
 ]);
 
 /** Deterministic intent, country/entity extractor, time-window, and action classifier. */
@@ -183,12 +191,18 @@ export function parseRetrievalIntent(rawQuery: string, scopes: KnowledgeDomain[]
     if (/\b(breach|breached|ransomware|incident|incidents|victim|cve|exploit|malware|resoc|attack|attacked|outreach)\b/i.test(lower)) {
       hints.push("incidents");
     }
+    if (/\b(rfp|rfps|rfi|tender|tenders|procurement|bid|bids|solicitation|rup|sirup|gem\.gov|sam\.gov|inaproc)\b/i.test(lower)) {
+      hints.push("rfps");
+    }
+    if (/\b(hiring|hire|job|jobs|role|roles|opening|openings|recruit|recruiting|career|ciso|cro|ciro|resilience|continuity|naukri|indeed|glassdoor)\b/i.test(lower)) {
+      hints.push("hiring");
+    }
     if (/\b(blog|blogs|article|articles|rubrik|commvault|cohesity|veeam|competitor|rss)\b/i.test(lower)) {
       hints.push("blogs");
     }
     if (/\b(linkedin|social|watchlist|corpus)\b/i.test(lower)) hints.push("linkedin");
     if (/\b(people\s*tracker|executive|ciso|leader)\b/i.test(lower)) hints.push("people");
-    if (/\b(meshdefend|founder|tejas|cleanroom|product|battlecard|playbook|story|voice|positioning|knowledge|rule)\b/i.test(lower)) {
+    if (/\b(meshdefend|founder|tejas|ravi|resoc|agent\s*mesh|pmvc|mvc|wtr|readiness|cleanroom|product|battlecard|playbook|story|voice|positioning|knowledge|rule)\b/i.test(lower)) {
       hints.push("founder_truth");
     }
     if (/\b(draft|newsletter|created\s*blog)\b/i.test(lower)) {
@@ -429,6 +443,8 @@ export async function queryUnifiedKnowledge(
         ($1::text ~* '(blog|blogs|article|articles|competitor|competitors|commvault|rubrik|dell|veeam|cohesity|rss|crawled)') AS focus_blogs,
         ($1::text ~* '(linkedin|signal|signals|social|watchlist|corpus|people|executive|exec|feed)') AS focus_linkedin,
         ($1::text ~* '(breach|breached|ransomware|incident|incidents|victim|cve|exploit|malware|resoc|outreach|claim|attack|attacked)') AS focus_incidents,
+        ($1::text ~* '(rfp|rfps|rfi|tender|tenders|procurement|bid|bids|solicitation|rup|sirup|gem|inaproc|sam\.gov|deadline)') AS focus_rfps,
+        ($1::text ~* '(hiring|hire|job|jobs|opening|openings|recruit|career|ciso|cro|resilience|continuity|naukri|indeed|glassdoor|greenhouse|lever|ashby)') AS focus_hiring,
         ($1::text ~* '(meshdefend|founder|internal|knowledge|rule|framework|draft|newsletter|created)') AS focus_internal,
         ($1::text ~* '(summar|overview|theme|trend|topic|biggest|major|compare|comparison|\\yvs\\y|versus|across|what are)') AS is_overview
     ),
@@ -837,6 +853,106 @@ export async function queryUnifiedKnowledge(
           OR (upper('DE') = ANY(q.country_codes) AND (ci.title ~* '\\yGermany\\y' OR ci.summary ~* '\\yGermany\\y'))
         )
         AND (NOT q.saved_only OR sci.incident_id IS NOT NULL)
+
+      UNION ALL
+
+      -- 7. RFP / RFI Procurement Opportunities
+      SELECT
+        'rfps'::text AS entity_type,
+        o.id::text AS entity_id,
+        'external_social'::text AS trust_tier,
+        (o.buyer_org || ': ' || o.opportunity_title)::text AS title,
+        (
+          'RFP (' || o.country || ' · ' || o.verification_tier || ' · ' || o.fit_route
+          || CASE WHEN o.is_bookmarked THEN ' · Saved' ELSE '' END
+          || ')'
+        )::text AS source_label,
+        ('/rfp-radar?id=' || o.id::text)::text AS url,
+        left(
+          COALESCE(NULLIF(o.requirements_verified, ''), o.opportunity_title)
+          || CASE WHEN o.meshdefend_fit_analysis <> '' THEN (' | Fit (' || o.fit_score::text || '/100): ' || left(o.meshdefend_fit_analysis, 140)) ELSE '' END
+          || CASE WHEN cardinality(o.tech_tags) > 0 THEN (' | Stack: ' || array_to_string(o.tech_tags, ', ')) ELSE '' END
+          || ' [' || o.notice_stage || ', ' || o.portal_status || ', ID ' || o.stable_notice_id
+          || CASE WHEN o.bid_deadline_display <> '' THEN ', Due ' || o.bid_deadline_display ELSE '' END
+          || ']',
+          q.snippet_cap
+        ) AS snippet,
+        COALESCE(o.last_checked_at, o.updated_at, o.first_seen_at) AS published_at,
+        (
+          CASE WHEN q.fts_core IS NOT NULL AND o.tsv @@ q.fts_core
+            THEN ts_rank_cd(o.tsv, q.fts_core) * 2.4 + 1.25
+            WHEN q.fts_or IS NOT NULL AND o.tsv @@ q.fts_or
+            THEN ts_rank_cd(o.tsv, q.fts_or) * 0.9 + 0.65
+            ELSE 0.065 END
+          + CASE WHEN cardinality(q.entity_patterns) > 0 AND EXISTS (
+              SELECT 1 FROM unnest(q.entity_patterns) ep
+               WHERE o.buyer_org ILIKE ep OR o.opportunity_title ILIKE ep OR o.stable_notice_id ILIKE ep
+            ) THEN 4.5 ELSE 0.0 END
+          + CASE WHEN cardinality(q.country_codes) > 0 AND upper(o.country) = ANY(q.country_codes) THEN 3.0 ELSE 0.0 END
+          + CASE WHEN o.verification_tier = 'PRIMARY_VERIFIED' THEN 0.45 WHEN o.verification_tier = 'BUYER_ATTRIBUTED' THEN 0.25 ELSE 0.0 END
+          + (o.fit_score::double precision / 200.0)
+          + CASE WHEN o.is_bookmarked THEN 0.35 ELSE 0.0 END
+        )::double precision AS score,
+        o.is_bookmarked AS is_saved_item
+      FROM rfp_opportunities o
+      CROSS JOIN q
+      WHERE 'rfps' = ANY(q.scopes)
+        AND o.archived_at IS NULL
+        AND o.fit_route <> 'ARCHIVED_NO_FIT'
+        AND (cardinality(q.country_codes) = 0 OR upper(o.country) = ANY(q.country_codes))
+        AND (NOT q.saved_only OR o.is_bookmarked)
+
+      UNION ALL
+
+      -- 8. Cyber Resilience Multi-Platform Hiring Signals
+      SELECT
+        'hiring'::text AS entity_type,
+        hs.id::text AS entity_id,
+        'external_social'::text AS trust_tier,
+        (hs.company_name || ': ' || hs.raw_title)::text AS title,
+        (
+          'Hiring (' || hs.country_code || ' · ' || array_to_string(hs.platforms_seen, ', ')
+          || CASE WHEN hss.signal_id IS NOT NULL THEN ' · Saved' ELSE '' END
+          || ')'
+        )::text AS source_label,
+        ('/hiring-radar?id=' || hs.id::text)::text AS url,
+        left(
+          'Matched: ' || hs.matched_role_title || ' (' || hs.seniority_tier || ')'
+          || CASE WHEN hs.location_raw <> '' THEN (' · ' || hs.location_raw) ELSE '' END
+          || CASE WHEN hs.salary_text <> '' THEN (' · ' || hs.salary_text) ELSE '' END
+          || CASE WHEN hs.gtm_fit_angle <> '' THEN (' | ' || hs.gtm_fit_angle) ELSE '' END
+          || CASE WHEN cardinality(hs.tech_stack_tags) > 0 THEN (' | Stack: ' || array_to_string(hs.tech_stack_tags, ', ')) ELSE '' END,
+          q.snippet_cap
+        ) AS snippet,
+        COALESCE(hs.posted_at, hs.first_seen_at) AS published_at,
+        (
+          CASE WHEN q.fts_core IS NOT NULL AND hs.tsv @@ q.fts_core
+            THEN ts_rank_cd(hs.tsv, q.fts_core) * 2.4 + 1.15
+            WHEN q.fts_or IS NOT NULL AND hs.tsv @@ q.fts_or
+            THEN ts_rank_cd(hs.tsv, q.fts_or) * 0.9 + 0.60
+            ELSE 0.065 END
+          + CASE WHEN cardinality(q.entity_patterns) > 0 AND EXISTS (
+              SELECT 1 FROM unnest(q.entity_patterns) ep
+               WHERE hs.company_name ILIKE ep OR hs.raw_title ILIKE ep OR hs.matched_role_title ILIKE ep
+            ) THEN 4.2 ELSE 0.0 END
+          + CASE WHEN cardinality(q.country_codes) > 0 AND upper(hs.country_code) = ANY(q.country_codes) THEN 3.0 ELSE 0.0 END
+          + CASE WHEN hs.seniority_tier = 'c_suite' THEN 0.50 WHEN hs.seniority_tier = 'vp_head' THEN 0.30 ELSE 0.0 END
+          + CASE WHEN hss.signal_id IS NOT NULL THEN 0.35 ELSE 0.0 END
+        )::double precision AS score,
+        (hss.signal_id IS NOT NULL) AS is_saved_item
+      FROM hiring_signals hs
+      CROSS JOIN q
+      LEFT JOIN LATERAL (
+        SELECT s.signal_id
+          FROM hiring_saved_signals s
+         WHERE s.signal_id = hs.id AND (s.owner_oid = q.owner_oid OR s.visibility = 'team')
+         LIMIT 1
+      ) hss ON TRUE
+      WHERE 'hiring' = ANY(q.scopes)
+        AND hs.deleted_at IS NULL
+        AND hs.triage_status <> 'dismissed'
+        AND (cardinality(q.country_codes) = 0 OR upper(hs.country_code) = ANY(q.country_codes))
+        AND (NOT q.saved_only OR hss.signal_id IS NOT NULL)
     ),
     filtered AS (
       SELECT
@@ -844,6 +960,8 @@ export async function queryUnifiedKnowledge(
         CASE
           WHEN c.entity_type = 'blogs' THEN split_part(c.source_label, ' ', 1)
           WHEN c.entity_type = 'incidents' THEN c.entity_id
+          WHEN c.entity_type = 'rfps' THEN c.entity_id
+          WHEN c.entity_type = 'hiring' THEN c.entity_id
           WHEN c.entity_type = 'linkedin' AND c.source_label LIKE '%(Founder Signal%' THEN 'founder:' || split_part(c.source_label, ' (', 1)
           WHEN c.entity_type = 'linkedin' AND c.source_label LIKE '%(LinkedIn · %' THEN 'watchlist:' || split_part(split_part(c.source_label, '· ', 2), ')', 1)
           WHEN c.entity_type = 'linkedin' AND c.source_label LIKE '%(LinkedIn Corpus%' THEN 'corpus:' || COALESCE(NULLIF(split_part(split_part(c.source_label, '· ', 2), ')', 1), ''), split_part(c.source_label, ' (', 1))
@@ -901,16 +1019,30 @@ export async function queryUnifiedKnowledge(
         dr.*,
         CASE
           WHEN cardinality(q.scopes) <= 1 THEN 0
-          WHEN q.fts_or IS NOT NULL AND NOT q.is_overview AND NOT q.focus_blogs AND NOT q.focus_linkedin AND NOT q.focus_incidents THEN
+          WHEN q.fts_or IS NOT NULL AND NOT q.is_overview AND NOT q.focus_blogs AND NOT q.focus_linkedin AND NOT q.focus_incidents AND NOT q.focus_rfps AND NOT q.focus_hiring THEN
             CASE
               WHEN dr.is_fts_hit AND (
                 (dr.entity_type = 'founder_truth' AND dr.domain_rank <= 8)
                 OR (dr.entity_type IN ('created_blogs', 'newsletters') AND dr.domain_rank <= 4)
-                OR (dr.entity_type IN ('blogs', 'linkedin', 'people', 'incidents') AND dr.domain_rank <= 5)
+                OR (dr.entity_type IN ('blogs', 'linkedin', 'people', 'incidents', 'rfps', 'hiring') AND dr.domain_rank <= 5)
                 OR (dr.entity_type = 'linkedin_drafts' AND dr.domain_rank <= 2)
               ) THEN 0
               WHEN dr.is_fts_hit THEN 1
               WHEN dr.domain_rank <= 2 THEN 2
+              ELSE 3
+            END
+          WHEN q.focus_hiring AND NOT q.focus_rfps AND NOT q.focus_incidents AND NOT q.focus_blogs THEN
+            CASE
+              WHEN dr.entity_type = 'hiring' AND dr.domain_rank <= 10 THEN 0
+              WHEN dr.entity_type = 'founder_truth' AND dr.domain_rank <= 3 THEN 1
+              WHEN dr.entity_type IN ('incidents', 'linkedin', 'people') AND dr.domain_rank <= 2 THEN 1
+              ELSE 3
+            END
+          WHEN q.focus_rfps AND NOT q.focus_incidents AND NOT q.focus_blogs THEN
+            CASE
+              WHEN dr.entity_type = 'rfps' AND dr.domain_rank <= 10 THEN 0
+              WHEN dr.entity_type = 'founder_truth' AND dr.domain_rank <= 3 THEN 1
+              WHEN dr.entity_type IN ('blogs', 'incidents') AND dr.domain_rank <= 2 THEN 1
               ELSE 3
             END
           WHEN q.focus_incidents AND NOT q.focus_blogs THEN
@@ -1021,13 +1153,110 @@ export async function hydrateTopEntities(
 ): Promise<string[]> {
   if (!pool || hits.length === 0) return [];
   const candidates = hits
-    .filter((h) => ["incidents", "blogs", "created_blogs", "founder_truth"].includes(h.entityType))
+    .filter((h) => ["incidents", "rfps", "hiring", "blogs", "created_blogs", "founder_truth"].includes(h.entityType))
     .slice(0, maxEntities);
   const blocks: string[] = [];
 
   for (const hit of candidates) {
     try {
-      if (hit.entityType === "incidents") {
+      if (hit.entityType === "hiring") {
+        const res = await pool.query<{
+          company_name: string;
+          raw_title: string;
+          matched_role_title: string;
+          seniority_tier: string;
+          role_family: string;
+          country_code: string;
+          location_raw: string;
+          work_mode: string;
+          salary_text: string;
+          platforms_seen: string[];
+          gtm_fit_angle: string;
+          tech_stack_tags: string[];
+          canonical_url: string;
+          direct_apply_url: string;
+          body_text: string;
+        }>(
+          `SELECT company_name, raw_title, matched_role_title, seniority_tier, role_family, country_code,
+                  location_raw, work_mode, salary_text, platforms_seen, gtm_fit_angle, tech_stack_tags,
+                  canonical_url, direct_apply_url, left(body_text, 900) AS body_text
+             FROM hiring_signals
+            WHERE id = $1::uuid AND deleted_at IS NULL
+            LIMIT 1`,
+          [hit.entityId],
+        );
+        const row = res.rows[0];
+        if (!row) continue;
+        blocks.push(
+          [
+            `[HIRING SIGNAL DOSSIER | id=${hit.entityId} | ${row.company_name} (${row.country_code})]`,
+            `Role: ${row.raw_title} (Matched: ${row.matched_role_title} · ${row.seniority_tier} · ${row.role_family})`,
+            `Platforms: ${row.platforms_seen.join(", ")} | Work Mode: ${row.work_mode} | Location: ${row.location_raw || row.country_code}`,
+            row.salary_text ? `Compensation: ${row.salary_text}` : "",
+            row.gtm_fit_angle ? `MeshDefend Fit Angle: ${row.gtm_fit_angle}` : "",
+            row.tech_stack_tags.length ? `Tech/Compliance Stack: ${row.tech_stack_tags.join(", ")}` : "",
+            row.body_text ? `Excerpt: ${row.body_text}` : "",
+            `Source URL: ${row.direct_apply_url || row.canonical_url}`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        );
+      } else if (hit.entityType === "rfps") {
+        const res = await pool.query<{
+          buyer_org: string;
+          country: string;
+          opportunity_title: string;
+          stable_notice_id: string;
+          notice_stage: string;
+          portal_status: string;
+          verification_tier: string;
+          bid_deadline_display: string;
+          bid_deadline_tz: string;
+          budget_emd_text: string;
+          budget_verified: boolean;
+          requirements_verified: string;
+          stated_tech_incumbent: string;
+          incumbent_name: string;
+          meshdefend_fit_analysis: string;
+          fit_route: string;
+          fit_score: number;
+          technical_eligibility_risks: string;
+          outreach_rationale: string;
+          procurement_route: string;
+          official_source_url: string;
+          aggregator_url: string;
+          contacts_display: string;
+        }>(
+          `SELECT buyer_org, country, opportunity_title, stable_notice_id, notice_stage, portal_status,
+                  verification_tier, bid_deadline_display, bid_deadline_tz, budget_emd_text, budget_verified,
+                  requirements_verified, stated_tech_incumbent, incumbent_name, meshdefend_fit_analysis,
+                  fit_route, fit_score, technical_eligibility_risks, outreach_rationale, procurement_route,
+                  official_source_url, aggregator_url, contacts_display
+             FROM rfp_opportunities
+            WHERE id = $1::uuid
+            LIMIT 1`,
+          [hit.entityId],
+        );
+        const row = res.rows[0];
+        if (!row) continue;
+        blocks.push(
+          [
+            `[FULL RFP OPPORTUNITY DOSSIER | id=${hit.entityId} | ${row.buyer_org} (${row.country}) — ${row.stable_notice_id}]`,
+            `Title: ${row.opportunity_title}`,
+            `Verification & Status: ${row.verification_tier} · ${row.notice_stage} · Portal=${row.portal_status} | Deadline=${row.bid_deadline_display || "Open"} (${row.bid_deadline_tz})`,
+            `Budget / EMD: ${row.budget_emd_text || "Not disclosed"} (Primary Verified: ${row.budget_verified ? "Yes" : "No"})`,
+            `Fit & Route: ${row.fit_route} (${row.fit_score}/100) — ${row.meshdefend_fit_analysis.slice(0, 360)}`,
+            row.requirements_verified ? `Verified Requirements: ${row.requirements_verified.slice(0, 600)}` : "",
+            row.stated_tech_incumbent ? `Tech Stack / Incumbent: ${row.stated_tech_incumbent} (Incumbent: ${row.incumbent_name || "None noted"})` : "",
+            row.technical_eligibility_risks ? `Eligibility Risks: ${row.technical_eligibility_risks.slice(0, 260)}` : "",
+            row.contacts_display ? `Contacts (Compliance-Filtered): ${row.contacts_display.slice(0, 240)}` : "",
+            `Procurement Route & Compliant Guidance: ${row.procurement_route || "Official portal"} | ${row.outreach_rationale.slice(0, 220)}`,
+            row.official_source_url || row.aggregator_url ? `Sources: ${[row.official_source_url, row.aggregator_url].filter(Boolean).join(" | ")}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        );
+      } else if (hit.entityType === "incidents") {
         const res = await pool.query<{
           victim: string;
           victim_normalized: string;
@@ -1303,6 +1532,8 @@ export async function getWorkspaceTelemetry(
       (SELECT to_char(MAX(last_synced_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM blog_sources) AS latest_blog_sync_at,
       (SELECT count(*)::int FROM cyber_incidents WHERE triage_status <> 'dismissed') AS cyber_incidents,
       (SELECT count(distinct incident_id)::int FROM saved_cyber_incidents WHERE owner_oid = $1 OR visibility = 'team') AS saved_incidents,
+      (SELECT count(*)::int FROM rfp_opportunities WHERE archived_at IS NULL AND fit_route <> 'ARCHIVED_NO_FIT') AS rfp_opportunities,
+      (SELECT count(*)::int FROM hiring_signals WHERE deleted_at IS NULL AND triage_status <> 'dismissed') AS hiring_signals,
       (SELECT count(*)::int FROM account_outreach_locks WHERE claim_status NOT IN ('closed', 'won') AND cooldown_until > NOW()) AS active_outreach_locks,
       (SELECT count(*)::int FROM team_collections WHERE status = 'active' AND (visibility = 'team' OR owner_oid = $1)) AS team_collections
   `;
@@ -1325,6 +1556,8 @@ export async function getWorkspaceTelemetry(
     latestBlogSyncAt: row.latest_blog_sync_at ?? null,
     cyberIncidents: Number(row.cyber_incidents ?? 0),
     savedIncidents: Number(row.saved_incidents ?? 0),
+    rfpOpportunities: Number(row.rfp_opportunities ?? 0),
+    hiringSignals: Number(row.hiring_signals ?? 0),
     activeOutreachLocks: Number(row.active_outreach_locks ?? 0),
     teamCollections: Number(row.team_collections ?? 0),
     ragMode,

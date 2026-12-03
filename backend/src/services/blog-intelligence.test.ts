@@ -39,7 +39,7 @@ test("Blog generator produces grounded technical markdown from references", asyn
   });
 
   assert.ok(result.title.length > 5, "Draft has a meaningful title");
-  assert.ok(result.markdown.includes("Cleanroom"), "Draft references cleanroom");
+  assert.ok(result.markdown.includes("Business Recovery"), "Draft focuses on business recovery readiness");
   assert.ok(result.markdown.includes("# "), "Draft has markdown headings");
 });
 

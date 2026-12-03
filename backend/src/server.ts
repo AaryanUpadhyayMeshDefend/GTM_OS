@@ -20,6 +20,8 @@ import { syncTejasKnowledge } from "./lib/agents/tejas-memory.js";
 import { handleBlogIntelligence } from "./routes/blog-intelligence.js";
 import { handleFounderHub } from "./routes/founder-hub.js";
 import { handleCyberIncidents } from "./routes/cyber-incidents.js";
+import { handleHiringRadarRoutes } from "./routes/hiring-radar.js";
+import { handleRfpRoutes } from "./routes/rfps.js";
 import { handleKnowledgeBrain } from "./routes/knowledge-brain.js";
 import { handleLinkedinSkills } from "./routes/linkedin-skills.js";
 import { handlePeopleTracker } from "./routes/people-tracker.js";
@@ -133,7 +135,12 @@ async function enforceRbacAndQuota(
 
   if (
     method === "DELETE" &&
-    (pathname.startsWith("/api/cyber-incidents/sources") || pathname.startsWith("/api/blog-intelligence/sources"))
+    (pathname.startsWith("/api/cyber-incidents/sources") ||
+      pathname.startsWith("/api/blog-intelligence/sources") ||
+      pathname.startsWith("/api/rfps/sources") ||
+      pathname.startsWith("/api/hiring-radar/sources") ||
+      /^\/api\/rfps\/[0-9a-f-]{36}$/i.test(pathname) ||
+      /^\/api\/hiring-radar\/[0-9a-f-]{36}$/i.test(pathname))
   ) {
     assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can remove intelligence sources.");
   }
@@ -161,6 +168,13 @@ async function enforceRbacAndQuota(
       /^\/api\/super-intelligence\/sessions\/[^/]+\/messages(\/stream)?$/i.test(pathname)
     ) {
       await consumeUserQuota(db, actor.oid, "ai_generate", Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50));
+    } else if (
+      /^\/api\/rfps\/(harvest|track-url|import\.xlsx)$/.test(pathname) ||
+      /^\/api\/rfps\/[^/]+\/(reverify|draft-brief|upload-pdf)$/.test(pathname)
+    ) {
+      await consumeUserQuota(db, actor.oid, "rfp_ops", Number(process.env.QUOTA_RFP_OPS_HOURLY ?? 40));
+    } else if (pathname === "/api/hiring-radar/sync") {
+      await consumeUserQuota(db, actor.oid, "hiring_sync", Number(process.env.QUOTA_HIRING_SYNC_HOURLY ?? 20));
     }
   }
 }
@@ -274,6 +288,12 @@ async function initialize() {
     ["018_campaigns_and_digests", "../db/018_campaigns_and_digests.sql"],
     ["019_super_intel_hybrid_rag", "../db/019_super_intel_hybrid_rag.sql"],
     ["020_newsletter_subscribers", "../db/020_newsletter_subscribers.sql"],
+    ["021_rfp_radar", "../db/021_rfp_radar.sql"],
+    ["022_hiring_radar", "../db/022_hiring_radar.sql"],
+    ["023_hiring_radar_dedupe_and_schedule", "../db/023_hiring_radar_dedupe_and_schedule.sql"],
+    ["024_company_management", "../db/024_company_management.sql"],
+    ["025_company_careers_v2", "../db/025_company_careers_v2.sql"],
+    ["026_contact_inquiries", "../db/026_contact_inquiries.sql"],
   ];
 
   for (const [name, relPath] of migrations) {
@@ -384,6 +404,12 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
     if (url.pathname === "/api/cyber-incidents" || url.pathname.startsWith("/api/cyber-incidents/")) {
       await handleCyberIncidents(request, response, url, ownerOid, pool ?? null, { triggeredByName: actor.name });
       maybeAuditAction(actor, reqMethod, url.pathname);
+      return;
+    }
+    if (await handleRfpRoutes({ request, response, url, ownerOid, actor, pool, boss })) {
+      return;
+    }
+    if (await handleHiringRadarRoutes({ request, response, url, ownerOid, actor, pool, boss })) {
       return;
     }
     if (url.pathname.startsWith("/api/linkedin-skills/")) {

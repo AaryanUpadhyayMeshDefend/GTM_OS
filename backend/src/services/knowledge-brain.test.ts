@@ -18,7 +18,7 @@ import {
 test("Knowledge Brain returns safe deterministic defaults when pool is null (offline test safety)", async () => {
   const brain = await loadBrandBrain(null, "owner-x");
   assert.equal(brain.brand.companyName, "MeshDefend");
-  assert.equal(brain.brand.newsletterName, "What The Resilience (WTR Brief)");
+  assert.equal(brain.brand.newsletterName, "What The Resilience (WTR)");
   assert.equal(brain.activeAuthor.slug, "tejaspandit1");
   assert.ok(brain.rules.bannedPhrases.includes("game changer"));
   assert.equal(brain.frameworks.filter((f) => f.kind === "formula").length, 20);

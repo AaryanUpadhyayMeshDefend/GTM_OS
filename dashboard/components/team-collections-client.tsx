@@ -178,7 +178,7 @@ export function TeamCollectionsClient() {
               minLength={2}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. BFSI Cleanroom Play Q4"
+              placeholder="e.g. BFSI Recovery Readiness Q4"
               className="h-9.5 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
             />
             <input

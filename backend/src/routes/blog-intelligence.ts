@@ -1178,12 +1178,12 @@ export async function handleBlogIntelligence(
       ];
     }
 
-    const brandTitle = brain?.brand.newsletterName || "What The Resilience (WTR Brief)";
-    const brandFooter = brain?.brand.newsletterFooter || "MeshDefend Intelligence Engine · Continuous Autonomous Cyber Resilience";
+    const brandTitle = brain?.brand.newsletterName || "What The Resilience (WTR)";
+    const brandFooter = brain?.brand.newsletterFooter || "MeshDefend | What The Resilience (WTR) | https://www.meshdefend.ai/";
     const subjectLines: [string, string, string] = [
       `${brandTitle} #${issueNum}: ${marketSignals[0]?.headline || "Weekly Intelligence Dispatch"}`.slice(0, 140),
-      `${brandTitle} #${issueNum}: Field Signals & Technical Briefing`,
-      `${brandTitle} #${issueNum}: Architecture & Threat Debrief`,
+      `${brandTitle} #${issueNum}: Field Signals & Business Recovery Readiness`,
+      `${brandTitle} #${issueNum}: Architecture & Resilience Operations Briefing`,
     ];
 
     const previewText = marketSignals[0]?.takeaway.slice(0, 140) || "Weekly executive intelligence briefing.";
@@ -1192,7 +1192,7 @@ export async function handleBlogIntelligence(
       subjectLine: subjectLines[0],
       previewText,
       leadArticle: {
-        title: marketSignals[0]?.headline || `${brandTitle} — Issue #${issueNum}`,
+        title: marketSignals[0]?.headline || `${brandTitle} | Issue #${issueNum}`,
         markdown: "",
       },
       marketSignals,

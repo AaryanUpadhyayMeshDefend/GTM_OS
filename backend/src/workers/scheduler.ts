@@ -13,12 +13,33 @@ import {
   runIncidentCollect,
   seedIncidentSources,
 } from "../services/incident-pipeline.js";
+import { seedRfpSources } from "../services/rfp-sources-seed.js";
+import { runCountryHarvest } from "../services/rfp-harvesters.js";
+import { analyzeAndPersistRfp, type RfpAnalyzeInput } from "../services/rfp-graph.js";
+import { mapRawHarvestedToAnalyzeInput } from "../routes/rfps.js";
+import { buildDeterministicNoticeKey, computeCanonicalUrlHash, type RfpCountry } from "../lib/rfp-contracts.js";
+import {
+  getApifyScheduleStatus,
+  hiringManualQueue,
+  runHiringSync,
+  seedHiringRegistry,
+  type HiringSyncMode,
+} from "../services/hiring-pipeline.js";
+import { resolveHiringApifyToken } from "../services/hiring-collectors/apify-collectors.js";
 
 const dailyScanQueue = "social-linkedin-daily-scan";
 const blogDailySyncQueue = "blog-intelligence-daily-sync";
 const incidentCollectQueue = "cyber-incident-collect";
 const incidentDigestQueue = "cyber-incident-digest";
 const incidentBacklogDrainQueue = "cyber-incident-backlog-drain";
+const rfpHarvestUsQueue = "rfp.harvest.us";
+const rfpHarvestInQueue = "rfp.harvest.in";
+const rfpHarvestIdQueue = "rfp.harvest.id";
+const rfpHarvestAllQueue = "rfp.harvest.all";
+const rfpAnalyzeQueue = "rfp.analyze";
+const rfpExpireCheckQueue = "rfp.expire-check";
+const hiringFreeSyncQueue = "hiring-radar-free-sync";
+const hiringDailyApifyQueue = "hiring-radar-daily-apify";
 
 async function reconcileOrphanedJobsOnBoot(pool: Pool) {
   try {
@@ -81,6 +102,24 @@ async function reconcileOrphanedJobsOnBoot(pool: Pool) {
               errors = COALESCE(ir.errors, '[]'::jsonb) || '[{"stage":"scheduler","error":"Interrupted during backend restart."}]'::jsonb
         WHERE ir.status = 'running'
           AND ir.started_at < NOW() - INTERVAL '10 seconds'`,
+    );
+
+    await pool.query(
+      `UPDATE hiring_pipeline_runs hr
+          SET status = 'FAILED',
+              completed_at = NOW(),
+              error = COALESCE(NULLIF(hr.error, ''), 'Interrupted during backend restart.')
+        WHERE hr.status IN ('QUEUED', 'RUNNING')
+          AND (
+            NOT EXISTS (
+              SELECT 1 FROM pgboss.job j
+               WHERE j.name = $1
+                 AND j.state IN ('created', 'active', 'retry')
+                 AND j.data->>'runId' = hr.id::text
+            )
+            OR hr.created_at < NOW() - INTERVAL '30 minutes'
+          )`,
+      [hiringManualQueue],
     );
   } catch (err) {
     console.warn("[Scheduler] Non-fatal orphan job reconciliation warning:", err instanceof Error ? err.message : err);
@@ -290,5 +329,213 @@ export async function registerBackgroundSchedulers(input: {
     console.log(`Team Morning Digest (30 9 * * * ${tz}) and Follow-Up Sweeper (15 * * * *) scheduled.`);
   } catch (err) {
     console.warn("[Team Digests] Could not schedule morning digest or follow-up sweeper:", err);
+  }
+
+  try {
+    await seedRfpSources(pool);
+
+    const runScheduledRfpCountryHarvest = async (country: RfpCountry, sourceIds?: string[]) => {
+      const harvested = await runCountryHarvest(pool, country, { sourceIds });
+      for (const item of harvested.slice(0, 15)) {
+        const noticeKey = buildDeterministicNoticeKey({
+          country: item.country,
+          stableNoticeId: item.externalNoticeId ?? undefined,
+          buyerOrg: item.buyerOrg ?? "",
+          opportunityTitle: item.title,
+          deadlineUtc: item.deadlineAt ?? undefined,
+        });
+        const urlHash = computeCanonicalUrlHash(item.sourceUrl, item.sourceUrl);
+        const existing = await pool.query<{ canonical_url_hash: string; bid_deadline_utc: string | null }>(
+          `SELECT canonical_url_hash, bid_deadline_utc::text
+             FROM rfp_opportunities
+            WHERE normalized_notice_key = $1 OR canonical_url_hash = $2
+            LIMIT 1`,
+          [noticeKey.normalizedNoticeKey, urlHash],
+        );
+        const unchanged =
+          Boolean(existing.rows[0]) &&
+          existing.rows[0].canonical_url_hash === urlHash &&
+          Boolean(existing.rows[0].bid_deadline_utc) === Boolean(item.deadlineAt);
+
+        const analyzeInput = mapRawHarvestedToAnalyzeInput(item, SHARED_WORKSPACE_OID);
+        await analyzeAndPersistRfp(pool, {
+          ...analyzeInput,
+          skipLlm: unchanged,
+        }).catch((err) => {
+          console.warn(`[RFP Radar] Failed analyzing ${country} item "${item.title}":`, err);
+        });
+      }
+    };
+
+    for (const [queueName, country, cronExpr] of [
+      [rfpHarvestUsQueue, "US", "0 */2 * * *"],
+      [rfpHarvestInQueue, "IN", "0 */4 * * *"],
+      [rfpHarvestIdQueue, "ID", "30 */4 * * *"],
+    ] as const) {
+      await boss.createQueue(queueName, {
+        expireInSeconds: 1800,
+        heartbeatSeconds: 60,
+        retryLimit: 1,
+        retryDelay: 60,
+      });
+      await boss.work(queueName, { batchSize: 1, localConcurrency: 1 }, async (jobs) => {
+        const jobData = record(jobs[0]?.data);
+        const sourceIds = Array.isArray(jobData.sourceIds)
+          ? jobData.sourceIds.filter((s): s is string => typeof s === "string")
+          : undefined;
+        await runScheduledRfpCountryHarvest(country, sourceIds);
+      });
+      await boss.schedule(queueName, cronExpr, {}, {
+        tz,
+        missed: "once",
+        expireInSeconds: 1800,
+        heartbeatSeconds: 60,
+        retryLimit: 1,
+        retryDelay: 60,
+      });
+    }
+
+    await boss.createQueue(rfpHarvestAllQueue, {
+      expireInSeconds: 3600,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+      retryDelay: 60,
+    });
+    await boss.work(rfpHarvestAllQueue, { batchSize: 1, localConcurrency: 1 }, async (jobs) => {
+      const jobData = record(jobs[0]?.data);
+      const sourceIds = Array.isArray(jobData.sourceIds)
+        ? jobData.sourceIds.filter((s): s is string => typeof s === "string")
+        : undefined;
+      for (const country of ["US", "IN", "ID"] as const) {
+        await runScheduledRfpCountryHarvest(country, sourceIds);
+      }
+    });
+
+    await boss.createQueue(rfpAnalyzeQueue, {
+      expireInSeconds: 600,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    await boss.work(rfpAnalyzeQueue, { batchSize: 1, localConcurrency: 2 }, async (jobs) => {
+      for (const job of jobs) {
+        const payload = job.data as RfpAnalyzeInput | undefined;
+        if (payload && typeof payload === "object") {
+          await analyzeAndPersistRfp(pool, payload);
+        }
+      }
+    });
+
+    await boss.createQueue(rfpExpireCheckQueue, {
+      expireInSeconds: 300,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    await boss.work(rfpExpireCheckQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+      await pool.query(
+        `UPDATE rfp_opportunities
+            SET portal_status = 'deadline_passed',
+                verified_status_summary = CASE
+                  WHEN bid_deadline_display <> '' THEN 'Deadline Passed (' || bid_deadline_display || ')'
+                  ELSE 'Deadline Passed'
+                END,
+                updated_at = NOW()
+          WHERE bid_deadline_utc IS NOT NULL
+            AND bid_deadline_utc < NOW()
+            AND portal_status NOT IN ('deadline_passed', 'cancelled')`,
+      );
+    });
+    await boss.schedule(rfpExpireCheckQueue, "20 * * * *", {}, {
+      tz,
+      missed: "once",
+      expireInSeconds: 300,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    console.log(`RFP / RFI Radar harvesters (US/IN/ID) and hourly expire check (${tz}) scheduled.`);
+  } catch (err) {
+    console.warn("[RFP Radar] Could not schedule RFP Radar harvesters:", err);
+  }
+
+  try {
+    await seedHiringRegistry(pool);
+    await boss.createQueue(hiringManualQueue, {
+      expireInSeconds: 3600,
+      heartbeatSeconds: 60,
+      retryLimit: 0,
+    });
+    await boss.work(hiringManualQueue, { batchSize: 1, localConcurrency: 1 }, async (jobs) => {
+      for (const job of jobs) {
+        const data = record(job.data);
+        const runId = firstString(data.runId);
+        const mode = (firstString(data.mode) || "free_all") as HiringSyncMode;
+        await runHiringSync(pool, {
+          existingRunId: runId || undefined,
+          mode,
+          triggeredByOid: firstString(data.triggeredByOid) || "system",
+          hoursOld: typeof data.hoursOld === "number" ? data.hoursOld : undefined,
+          maxResults: typeof data.maxResults === "number" ? data.maxResults : undefined,
+          includeExecBatches: Boolean(data.includeExecBatches),
+          countries: Array.isArray(data.countries) ? data.countries.filter((c): c is string => typeof c === "string") : undefined,
+        });
+      }
+    });
+
+    if (process.env.HIRING_FREE_SOURCES_AUTO_SCAN_ENABLED !== "false") {
+      await boss.createQueue(hiringFreeSyncQueue, {
+        expireInSeconds: 1800,
+        heartbeatSeconds: 60,
+        retryLimit: 1,
+        retryDelay: 60,
+      });
+      await boss.work(hiringFreeSyncQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+        await runHiringSync(pool, { mode: "free_all", triggeredByOid: "scheduler" });
+      });
+      await boss.schedule(hiringFreeSyncQueue, "30 6 * * *", {}, {
+        tz,
+        missed: "once",
+        expireInSeconds: 1800,
+        heartbeatSeconds: 60,
+        retryLimit: 1,
+      });
+      const existingHiringRuns = await pool
+        .query<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM hiring_pipeline_runs`)
+        .catch(() => ({ rows: [{ cnt: 1 }] }));
+      if ((existingHiringRuns.rows[0]?.cnt ?? 1) === 0) {
+        await boss.send(hiringFreeSyncQueue, { bootstrap: true }).catch(() => {});
+        console.log("[Hiring Radar] Queued initial $0 free bootstrap sync for empty database.");
+      }
+      console.log(`Hiring Radar daily free ATS/boards sync scheduled (30 6 * * * ${tz}).`);
+    }
+
+    if (process.env.HIRING_AUTO_SCAN_ENABLED === "true" && resolveHiringApifyToken()) {
+      await boss.createQueue(hiringDailyApifyQueue, {
+        expireInSeconds: 3600,
+        heartbeatSeconds: 60,
+        retryLimit: 0,
+      });
+      await boss.work(hiringDailyApifyQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+        const status = await getApifyScheduleStatus(pool);
+        if (!status.due) {
+          console.log(`[Hiring Radar] 3-day Apify scan skipped (${status.hoursSinceLast ?? 0}h since last run; waiting for 70h+).`);
+          return;
+        }
+        await runHiringSync(pool, {
+          mode: "apify_3day",
+          triggeredByOid: "scheduler",
+          hoursOld: 80,
+          includeExecBatches: true,
+        });
+      });
+      await boss.schedule(hiringDailyApifyQueue, "30 7 * * *", {}, {
+        tz,
+        missed: "once",
+        expireInSeconds: 3600,
+        heartbeatSeconds: 60,
+        retryLimit: 0,
+      });
+      console.log(`Hiring Radar 3-day Apify scan check enabled (daily check 30 7 * * * ${tz}; runs every >=70h with 80h overlap).`);
+    }
+  } catch (err) {
+    console.warn("[Hiring Radar] Could not register Hiring Radar schedulers:", err);
   }
 }

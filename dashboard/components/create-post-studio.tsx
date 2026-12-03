@@ -2062,7 +2062,7 @@ export function CreatePostStudio({
                           disabled={pipelineBusy || awaitingFormula}
                           value={pipelinePrompt}
                           onChange={(e) => setPipelinePrompt(e.target.value)}
-                          placeholder="E.g. Contrast immutable backups with cleanroom failover testing using one practitioner lesson..."
+                          placeholder="E.g. Contrast data restoration with business recovery readiness using one practitioner lesson..."
                           className={fieldCls}
                         />
                       </div>

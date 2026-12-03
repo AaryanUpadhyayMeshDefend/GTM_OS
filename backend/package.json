@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "node --env-file=../.env --import tsx --watch src/server.ts",
     "build": "tsc",
-    "test": "node --import tsx --test src/workers/linkedin-ingestion-worker.test.ts src/lib/llm.test.ts src/lib/agents/linkedin-formulas.test.ts src/lib/agents/linkedin-graph.test.ts src/lib/agents/consistency.test.ts src/lib/agents/draft-quality.test.ts src/services/blog-intelligence.test.ts src/services/super-intelligence.test.ts src/lib/skills/skills.test.ts src/services/knowledge-brain.test.ts src/lib/incident-utils.test.ts src/services/incident-pipeline.test.ts src/services/incident-dossier.test.ts src/routes/cyber-incidents.test.ts src/routes/social-intelligence.test.ts src/routes/team.test.ts",
+    "test": "node --import tsx --test src/workers/linkedin-ingestion-worker.test.ts src/lib/llm.test.ts src/lib/agents/linkedin-formulas.test.ts src/lib/agents/linkedin-graph.test.ts src/lib/agents/consistency.test.ts src/lib/agents/draft-quality.test.ts src/services/blog-intelligence.test.ts src/services/super-intelligence.test.ts src/lib/skills/skills.test.ts src/services/knowledge-brain.test.ts src/lib/incident-utils.test.ts src/services/incident-pipeline.test.ts src/services/incident-dossier.test.ts src/routes/cyber-incidents.test.ts src/routes/social-intelligence.test.ts src/routes/team.test.ts src/services/rfp-xlsx.test.ts src/services/rfp-harvesters.test.ts src/services/rfp-graph.test.ts src/routes/rfps.test.ts src/lib/hiring-taxonomy.test.ts src/services/hiring-collectors.test.ts src/routes/hiring-radar.test.ts",
     "import:retained-apify": "node --env-file=../.env --import tsx scripts/import-retained-apify-results.ts",
     "import:tejas-knowledge": "node --env-file=../.env --import tsx scripts/import-tejas-knowledge.ts",
     "import:tejas-derived-knowledge": "node --env-file=../.env --import tsx scripts/import-tejas-derived-knowledge.ts",
     "test:tejas-memory": "node --env-file=../.env --import tsx scripts/verify-tejas-memory.ts",
+    "sync:knowledge": "node --env-file=../.env --import tsx scripts/sync-meshdefend-knowledge.ts",
     "retry:corpus-embeddings": "node --env-file=../.env --import tsx scripts/retry-corpus-embeddings.ts",
     "start": "node dist/server.js"
   },
@@ -20,6 +21,8 @@
     "@langchain/openai": "1.8.4",
     "pg": "8.23.1",
     "pg-boss": "^12.38.2",
+    "unpdf": "^2.2.3",
+    "xlsx": "^0.18.5",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -218,88 +218,73 @@ export const mockSampleBlogDraft: BlogDraft = {
   author_oid: "admin",
   version: 1,
   payload_hash: "sha256:c941e73998f5b497491bb49339a7b98ec34293f773950b7194f4c20790b0e52a",
-  title: "Why Immutable Backups Don't Mean Recoverable: The CISO's Guide to Cleanroom Verification",
-  slug: "immutable-backups-cleanroom-verification-guide",
-  target_persona: "CISO & Security Directors",
-  primary_keyword: "cleanroom recovery verification",
+  title: "Why Healthy Backups Do Not Equal Business Recovery Readiness",
+  slug: "data-restoration-vs-business-recovery-readiness",
+  target_persona: "CIO, CISO & Infrastructure Leaders",
+  primary_keyword: "business recovery readiness",
   outline: [
     {
-      h2: "1. The $10M Assumption: Conflating Immutability With Integrity",
-      purpose: "Deconstruct the false security of WORM storage when attacker dwell time exceeds snapshot age.",
+      h2: "1. The Technical Milestone vs Business Outcome Gap",
+      purpose: "Explain why restoring files or virtual machines is not the same as resuming critical business services.",
       key_points: [
-        "WORM stops deletion, not sleeper malware persistence",
-        "Average ransomware dwell time (42 days) vs daily snapshot cycles",
+        "Backup job success measures data protection, not operational service readiness",
+        "Critical services depend on identity, applications, networks, and cross-team coordination",
       ],
     },
     {
-      h2: "2. The Active Directory Recovery Trap",
-      purpose: "Expose how recovering infected domain controllers restarts lateral movement.",
+      h2: "2. Six Recurring Sources of Recovery Uncertainty",
+      purpose: "Highlight fragmented visibility, unclear dependencies, stale plans, and manual coordination.",
       key_points: [
-        "Golden ticket persistence survives standard snapshot restores",
-        "The necessity of forensic quarantine and schema validation before network reconnection",
+        "Disconnects across backup, DR, security, and IT operations",
+        "Why target RTO and RPO differ from verified recovery evidence",
       ],
     },
     {
-      h2: "3. The 4 Continuous Resilience Gates Every Enterprise Needs",
-      purpose: "Introduce MeshDefend's autonomous cleanroom testing paradigm.",
+      h2: "3. Moving Toward Continuous Recovery Readiness (ResOC)",
+      purpose: "Explain MeshDefend's Agentic Resilience Operations Platform and human-governed Agent Mesh approach.",
       key_points: [
-        "Ephemeral hypervisor sandbox isolation",
-        "Differential YARA scanning against current threat actor IOCs",
-        "Cryptographic proof of recovery readiness",
+        "Unified operational visibility across supported environments without rip-and-replace",
+        "Mapping critical service dependencies and Predictable Minimum Viable Company (PMVC) priorities",
       ],
     },
     {
-      h2: "4. Conclusion: Moving from Recovery Point Objectives to Verified Integrity",
-      purpose: "Executive summary and actionable CISO audit checklist.",
+      h2: "4. Conclusion: Three Questions Every Leadership Team Should Ask",
+      purpose: "Anchor discussion around business impact, service recovery, and priority order.",
       key_points: [
-        "RPO/RTO are incomplete without Verified Recovery Verification",
-        "Next steps for quarterly simulation automation",
+        "Start by mapping one critical business service",
+        "Align IT, security, and business stakeholders around shared readiness evidence",
       ],
     },
   ],
-  markdown_content: `# Why Immutable Backups Don't Mean Recoverable: The CISO's Guide to Cleanroom Verification
+  markdown_content: `# Why Healthy Backups Do Not Equal Business Recovery Readiness
 
-When major enterprises suffer ransomware outages, the post-incident postmortems frequently reveal a baffling contradiction:
+When organizations face major operational or cyber disruptions, leadership teams frequently run into the same surprise:
 
-> *"Our backup snapshots were 100% immutable and encrypted. None of the backup files were deleted or encrypted by the attacker. Yet it took us 21 days to recover operations."*
+> *"Our backups were running cleanly, yet restoring critical business operations took days of manual coordination."*
 
-This disconnect stems from a dangerous, multi-million-dollar industry conflation: **confusing storage immutability with system recovery integrity.**
+The disconnect comes from conflating **data restoration** with **business recovery readiness**.
 
-## 1. The $10M Assumption: Conflating Immutability With Integrity
+## 1. Data Restoration Is a Technical Milestone. Business Recovery Is an Outcome.
 
-WORM (Write Once, Read Many) storage and Amazon S3 Object Lock were engineered to prevent an attacker from modifying or purging backup blocks. They do that job admirably.
+Restoring files or virtual machines proves data can be copied back. Resuming a critical business service requires working applications, identity systems, databases, network connectivity, security checks, and authorized teams acting in the right order.
 
-However, modern ransomware operators no longer trigger encryption on Day 1. The average dwell time across enterprise intrusions ranges from 16 to 45 days. During this period:
-- Attackers establish Kerberos persistence.
-- Dormant Cobalt Strike and C2 beacons are written into system folders.
-- Group Policy and Active Directory schemas are poisoned.
+Across most enterprises, investments in backup, disaster recovery, cybersecurity, and infrastructure operations remain strong individually, yet siloed dashboards and static recovery plans create friction whenever decisions must cross teams.
 
-Every night, your automated backup engine dutifully backs up that persistent threat, cryptographically seals it into immutable storage, and gives you a green checkmark. When the ransomware detonates and you restore from that snapshot, you are simply re-installing the adversary directly into your clean network.
+## 2. Three Questions Every Resilience Leader Should Ask
 
-## 2. The Active Directory Recovery Trap
+1. What is at risk, and what would be the business impact of disruption?
+2. Can we recover business operations, not just restore data?
+3. Do we know what our business services depend on, what is affected, and in what order to recover?
 
-Active Directory (AD) is the primary target in 9 out of 10 modern enterprise attacks. Restoring domain controllers from an immutable snapshot without an isolated cleanroom audit introduces catastrophic blind spots:
+## 3. Operationalizing Readiness with ResOC™
 
-\`\`\`
-[ Compromised DC ] ──> Restored without Cleanroom ──> Adversary Beacons Connect ──> Re-infection
-\`\`\`
+MeshDefend takes a complementary **Resilience Operations Centre (ResOC™)** approach powered by **Agent Mesh™**, connecting critical business services with IT infrastructure, data protection, and security operations across supported environments, with human-governed execution rather than rip-and-replace changes.
 
-Without forensic scrutiny within an air-gapped quarantine, any golden tickets, service account hijacking, or modified trust relationships will immediately re-compromise the restored environment.
+## Conclusion
 
-## 3. The 4 Continuous Resilience Gates
-
-True cyber resilience requires continuous, autonomous cleanroom execution—not manual weekend exercises. The MeshDefend Continuous Resilience architecture enforces four mandatory validation gates:
-
-1. **Ephemeral Sandboxing:** Snapshots are automatically spawned into an air-gapped micro-segmented sandbox with strict egress filtering.
-2. **Automated Forensic Differential:** Before any network interface is brought online, file systems and memory dumps are scanned for dormant malware signatures and unauthorized registry changes.
-3. **Application & Identity Consistency:** Active Directory domain structures and database transactions are verified using synthetic integrity tests.
-4. **Verifiable Proof of Recovery:** Generating an immutable compliance receipt verifying that the snapshot was actually booted, validated, and capable of meeting the organization's Recovery Time Objective (RTO).
-
-## Conclusion: Shifting to Verified Recovery
-
-Immutability protects your storage media; cleanroom validation protects your business operations. As regulatory frameworks like DORA and NIS2 demand measurable proof of operational continuity, organizations must stop relying on passive backup status and begin mandating continuous, automated recovery verification.`,
+Start by mapping one critical business service, its dependencies, and the evidence required to recover it with greater confidence.`,
   meta_description:
-    "Why immutable storage alone cannot prevent ransomware re-infection. Discover why cleanroom verification and continuous resilience testing are essential for enterprise recovery.",
+    "Why backup completion is not business recovery readiness. Learn how dependency visibility and ResOC resilience operations help bridge IT, security, and business priorities.",
   evidence_score: 94,
   grounded_evidence: [
     {
@@ -335,121 +320,85 @@ export const mockSampleNewsletter: WTRNewsletter = {
   author_oid: "admin",
   version: 1,
   payload_hash: "sha256:8812a14e95123fc481b7a2d740c838f72a44d82b3127814b9a910ec2981a7b4f",
-  edition_title: "The WTR Brief #24: The Immutable Backup Myth & The Cleanroom Imperative",
+  edition_title: "What The Resilience #24: Data Restoration Is Not Business Recovery",
   issue_number: 24,
   subject_lines: [
-    "Why immutable backups fail during actual ransomware recovery",
-    "The cleanroom checklist every CISO should automate this quarter",
-    "What The Resilience #24: Backup status vs recovery evidence",
+    "Why backup completion does not establish business recovery readiness",
+    "What The Resilience #24: Closing the dependency and coordination gap",
+    "From static recovery plans to continuous operational readiness",
   ],
-  preview_text: "Having an immutable snapshot doesn't mean you can recover. Here is what actually happens.",
+  preview_text: "A backup can succeed while the business service remains difficult to recover. Here is what to examine.",
   executive_takeaway:
-    "Most disaster recovery plans test data preservation, not threat decontamination. If an attacker dwelt in your systems for 30 days, your immutable backups are immutably infected.",
+    "Many organizations invest across backup, DR, security, and IT operations, yet siloed visibility and unmapped dependencies create delays when recovering critical services.",
   podcast_insight:
-    "On this week's episode of What The Resilience, former CISO Dave Shackleford breaks down why 68% of enterprise recovery failures occur because restored systems immediately re-trigger attacker beacons. His advice: 'If your DR test doesn't include sandbox forensic scrubbing, you aren't testing recovery—you're testing copy speed.'",
-  core_deep_dive: `### The Core Tension: Immutability vs. Cleanroom Verification
+    "Hypothetical discussion prompt: What separates a technically successful restore from readiness to resume customer-facing business operations?",
+  core_deep_dive: `### Business Recovery Readiness vs Data Restoration
 
-We've spent a decade convincing boards to invest in immutable backup tiers. But when an attacker has 40+ days of dwell time, your immutable snapshots preserve the attacker's persistence tools right alongside your customer databases.
+Enterprises rarely fail recovery because storage tools failed to copy files. Delays happen when teams lack a shared view of service dependencies, current runbooks, recovery evidence, and cross-team approvals.
 
-**The Golden Ticket Problem:**
-When you restore Active Directory without isolated cleanroom forensics, dormant Kerberos tickets allow immediate re-infection. True resilience requires:
-- Automated air-gapped sandboxing.
-- Pre-bridge forensic differential scans.
-- Verified proof of clean state before production reconnect.`,
+**What a Resilience Operations Centre (ResOC) model emphasizes:**
+- Connecting business priorities (Minimum Viable Company) with technical operations.
+- Mapping upward impact and downward dependencies across applications and shared infrastructure.
+- Supporting human-governed investigation and recovery preparation rather than treating backup status as proof of readiness.`,
   market_signals: [
     {
-      headline: "Rubrik Discloses Active Directory Persistence Vector",
+      headline: "Identity Dependencies Remain Central to Recovery Planning",
       source_domain: "rubrik.com",
       source_url: "https://www.rubrik.com/blog",
-      why_it_matters: "Validates that immutable storage alone is insufficient without identity-layer cleanroom quarantine.",
+      why_it_matters: "Highlights why recovering individual infrastructure servers is incomplete without validated directory and application dependencies.",
     },
     {
-      headline: "Cohesity Issues 7-Step Automated Cleanroom Framework",
+      headline: "Cross-Platform Recovery Operations Focus Shifts to Operational Evidence",
       source_domain: "cohesity.com",
       source_url: "https://www.cohesity.com/blogs",
-      why_it_matters: "Demonstrates that the market is rapidly pivoting from backup capacity to automated recovery validation.",
+      why_it_matters: "Signals wider enterprise demand for verifiable recovery exercises rather than assumed RTO compliance.",
     },
     {
-      headline: "Cloud Workload Microservice Recovery Blind Spots Highlighted",
+      headline: "Hybrid Cloud Workloads Increase Dependency Complexity",
       source_domain: "veeam.com",
       source_url: "https://www.veeam.com/blog",
-      why_it_matters: "Points to why monthly recovery testing fails in distributed, rapidly evolving container architectures.",
+      why_it_matters: "Underscores why static annual recovery diagrams quickly drift from live multi-cloud architectures.",
     },
   ],
   reader_qa: {
-    question: "We run monthly automated restore scripts to an isolated test VM. Does that count as a cleanroom?",
-    asked_by: "Marcus T., VP Infrastructure at Global FinTech",
+    question: "How should we distinguish an RTO target from recovery readiness evidence?",
+    asked_by: "Reader Discussion (Illustrative)",
     response:
-      "It's a great start, Marcus, but only if you are executing active forensic scans and simulated application transactions inside that VM. If your script just boots the VM and checks that Windows starts, you haven't validated that the system is free from dormant backdoors.",
+      "An RTO is a target objective for resumption time, whereas recovery evidence documents what was tested, under what scope and conditions, what dependencies were included, and any open exceptions requiring remediation.",
   },
   actionable_checklist: [
-    "Audit your current RPO/RTO SLAs to check if they include forensic verification time or only bit transfer time.",
-    "Verify whether your Active Directory backup recovery procedures include an air-gapped forensic scan.",
-    "Schedule an unannounced cleanroom test for your primary ERP database snapshot.",
+    "Identify one critical business service and document its application, identity, and shared infrastructure dependencies.",
+    "Review whether recent recovery exercises validated business functionality or only system boot and file restoration.",
+    "Align IT operations, security, and business continuity leads on recovery priority order and approval ownership.",
   ],
-  full_markdown: `# What The Resilience — Issue #24
-## The Immutable Backup Myth & The Cleanroom Imperative
+  full_markdown: `# What The Resilience (WTR) | Issue #24
+## Data Restoration Is Not Business Recovery
 
-**Executive TL;DR:** Most disaster recovery plans test data preservation, not threat decontamination. If an attacker dwelt in your systems for 30 days, your immutable backups are immutably infected.
-
----
-
-### From WTR: Podcast Insight
-On this week's episode of *What The Resilience*, former CISO Dave Shackleford breaks down why 68% of enterprise recovery failures occur because restored systems immediately re-trigger attacker beacons:
-> *"If your DR test doesn't include sandbox forensic scrubbing, you aren't testing recovery—you're testing copy speed."*
+**Executive Summary:** Many organizations invest across backup, DR, security, and IT operations, yet siloed visibility and unmapped dependencies create friction when recovering critical business services.
 
 ---
 
-### Featured Deep Dive
-#### Immutability vs. Cleanroom Verification
-We've spent a decade convincing boards to invest in immutable backup tiers. But when an attacker has 40+ days of dwell time, your immutable snapshots preserve the attacker's persistence tools right alongside your customer databases.
+### Core Theme
+A backup can succeed while the service that depends on it remains hard to resume. Moving toward a Resilience Operations Centre (ResOC) perspective helps leaders connect business priorities, technical dependencies, and recovery evidence.
 
 ---
 
-### Market Signals from the Trenches
-* **Rubrik Discloses Active Directory Persistence Vector:** Validates that immutable storage alone is insufficient without identity-layer cleanroom quarantine.
-* **Cohesity Issues 7-Step Automated Cleanroom Framework:** Market is rapidly pivoting from backup capacity to automated recovery validation.
-* **Cloud Workload Microservice Recovery Blind Spots:** Why monthly recovery testing fails in distributed container architectures.
-
----
-
-### Reader Question & Reply (AMA)
-**Q: Marcus T. asks:** *"We run monthly automated restore scripts to an isolated test VM. Does that count as a cleanroom?"*
-**A:** *"It's a great start, but only if you are executing active forensic scans inside that VM. If your script just checks that Windows starts, you haven't validated that the system is free from dormant backdoors."*
-
----
-
-### CISO Action Checklist for the Week
-1. [ ] Audit your current RPO/RTO SLAs to check if they include forensic verification time.
-2. [ ] Verify whether your Active Directory backup procedures include air-gapped forensic scans.
-3. [ ] Schedule an unannounced cleanroom test for your primary ERP database snapshot.`,
+### WTR Action Checklist
+1. [ ] Map one critical business service end to end with its application, identity, and infrastructure dependencies.
+2. [ ] Distinguish target RTO/RPO objectives from observed test evidence and documented exceptions.
+3. [ ] Confirm escalation ownership and approval steps across IT, security, and continuity teams.`,
   rendered_html: `<div style="max-width:640px;margin:0 auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background-color:#ffffff;color:#1e293b;padding:32px 24px;border:1px solid #e2e8f0;border-radius:12px;">
-  <div style="border-bottom:2px solid #047857;padding-bottom:16px;margin-bottom:24px;">
-    <span style="background-color:#ecfdf5;color:#047857;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">What The Resilience</span>
-    <h1 style="font-size:22px;color:#0f172a;margin:12px 0 4px 0;line-height:1.3;">Issue #24: The Immutable Backup Myth & The Cleanroom Imperative</h1>
-    <p style="font-size:13px;color:#64748b;margin:0;">The Weekly Executive Briefing on Continuous Cyber Resilience</p>
+  <div style="border-bottom:2px solid #ea580c;padding-bottom:16px;margin-bottom:24px;">
+    <span style="background-color:#fff7ed;color:#c2410c;padding:4px 8px;border-radius:4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">What The Resilience</span>
+    <h1 style="font-size:22px;color:#0f172a;margin:12px 0 4px 0;line-height:1.3;">Issue #24: Data Restoration Is Not Business Recovery</h1>
+    <p style="font-size:13px;color:#64748b;margin:0;">Business Recovery Readiness & Resilience Operations</p>
   </div>
-  <div style="background-color:#f8fafc;border-left:4px solid #047857;padding:16px;margin-bottom:24px;border-radius:0 8px 8px 0;">
-    <strong style="display:block;font-size:11px;color:#047857;text-transform:uppercase;margin-bottom:6px;">Executive Briefing</strong>
-    <p style="font-size:14px;line-height:1.6;margin:0;color:#334155;">Most disaster recovery plans test data preservation, not threat decontamination. If an attacker dwelt in your systems for 30 days, your immutable backups are immutably infected.</p>
-  </div>
-  <h2 style="font-size:16px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px;margin-top:24px;">🎙️ From WTR: Podcast Insight</h2>
-  <blockquote style="margin:12px 0;padding:12px 16px;background-color:#f1f5f9;border-radius:6px;font-style:italic;font-size:13px;color:#334155;line-height:1.5;">
-    "If your DR test doesn't include sandbox forensic scrubbing, you aren't testing recovery—you're testing copy speed." — Dave Shackleford, former CISO
-  </blockquote>
-  <h2 style="font-size:16px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px;margin-top:28px;">⚡ Market Signals from the Trenches</h2>
-  <ul style="padding-left:20px;font-size:13px;color:#334155;line-height:1.6;">
-    <li style="margin-bottom:10px;"><strong>Rubrik Discloses AD Persistence:</strong> Demonstrates that immutable storage alone cannot prevent golden ticket re-infection.</li>
-    <li style="margin-bottom:10px;"><strong>Cohesity 7-Step Cleanroom Checklist:</strong> Market rapidly shifts towards automated quarantine protocols.</li>
-    <li style="margin-bottom:10px;"><strong>Cloud Native Recovery Gaps:</strong> Why static monthly DR tests fail in Kubernetes stateful architectures.</li>
-  </ul>
-  <h2 style="font-size:16px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px;margin-top:28px;">💬 Reader Question & Reply (AMA)</h2>
-  <div style="background-color:#f8fafc;padding:14px;border-radius:6px;font-size:13px;line-height:1.6;">
-    <p style="margin:0 0 8px 0;color:#0f172a;"><strong>Q (Marcus T., VP Infra):</strong> "We run monthly automated restore scripts to a test VM. Does that count as a cleanroom?"</p>
-    <p style="margin:0;color:#475569;"><strong>A:</strong> Only if you run active forensic scans inside that VM. If your script just boots the VM and checks that Windows starts, you haven't validated that the system is free from dormant backdoors.</p>
+  <div style="background-color:#f8fafc;border-left:4px solid #ea580c;padding:16px;margin-bottom:24px;border-radius:0 8px 8px 0;">
+    <strong style="display:block;font-size:11px;color:#c2410c;text-transform:uppercase;margin-bottom:6px;">Executive Summary</strong>
+    <p style="font-size:14px;line-height:1.6;margin:0;color:#334155;">A backup is a technical milestone. Resuming critical business operations depends on dependencies, coordination, and validated readiness across IT, protection, and security.</p>
   </div>
   <div style="margin-top:32px;padding-top:16px;border-top:1px solid #e2e8f0;text-align:center;font-size:11px;color:#94a3b8;">
-    MeshDefend GTM Operating System · What The Resilience Editorial Engine
+    MeshDefend | What The Resilience (WTR) | https://www.meshdefend.ai/
   </div>
 </div>`,
   based_on_blog_id: "draft-001",

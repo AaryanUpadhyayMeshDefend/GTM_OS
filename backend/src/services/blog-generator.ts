@@ -41,8 +41,12 @@ export async function generateTechnicalBlog(input: {
 }): Promise<BlogDraftResult> {
   const { references, prompt, brandConfig } = input;
   const companyName = brandConfig?.companyName || "MeshDefend";
-  const positioning = brandConfig?.positioningSummary || "continuous cyber resilience, automated cleanroom recovery validation, and ransomware integrity verification.";
-  const customBlogInstructions = brandConfig?.blogSystemPrompt || "Ground your arguments against the competitor views provided in the references. Do NOT plagiarize or copy verbatim. Challenge common assumptions with architectural mechanisms, zero corporate fluff.";
+  const positioning =
+    brandConfig?.positioningSummary ||
+    "an Agentic Resilience Operations Platform powered by Agent Mesh™ (ResOC™: Resilience Operations Centre) that connects critical business services with IT infrastructure, data protection, and security operations for business recovery readiness.";
+  const customBlogInstructions =
+    brandConfig?.blogSystemPrompt ||
+    "Lead with the business recovery readiness problem, not just the technology stack. Challenge superficial assumptions with concrete operational mechanisms and cite independent external sources. Do not use em dashes or invent metrics, customer stories, or unverified automated cleanroom capabilities.";
   const refContext = references
     .map(
       (r, i) =>
@@ -50,15 +54,15 @@ export async function generateTechnicalBlog(input: {
     )
     .join("\n\n---\n\n");
 
-  const systemPrompt = `You are the Principal Architect at ${companyName}.
+  const systemPrompt = `You are a Principal Resilience Architect writing for ${companyName}.
 ${companyName} positioning: ${positioning}
 ${brandConfig?.brainContext ? `\n=== VERIFIED WORKSPACE KNOWLEDGE ===\n${brandConfig.brainContext.slice(0, 2200)}\n` : ""}
-Your task is to write an original, deeply technical, thought-provoking blog post.
+Your task is to write an original, substantive technical article tailored to senior infrastructure, security, and risk leaders.
 
 ${customBlogInstructions}
-Never invent customer statistics or copy competitor claims as your own.
-Tone: Authoritative, pragmatic, architect-to-architect, zero corporate fluff.
-Output format: Markdown with a strong H1 title, clean H2/H3 section headers, bulleted architectural lessons, and a crisp conclusion.`;
+Never invent customer statistics, unverified performance claims, automated cleanroom provisioning, or copy competitor claims as your own. Do not use em dashes.
+Tone: Direct, pragmatic, credible, educational first, zero corporate hype.
+Output format: Markdown with a strong H1 title, clean H2/H3 section headers, practical tables or bulleted takeaways, and a restrained conclusion.`;
 
   const userMessage = `Reference material:\n${refContext}\n\nEditorial Direction:\n${prompt}\n\nPlease generate the full technical blog post now:`;
 
@@ -96,59 +100,47 @@ Output format: Markdown with a strong H1 title, clean H2/H3 section headers, bul
     }
   }
 
-  // Fallback high-quality template when LLM key is unconfigured or offline
+  // Fallback structured template when LLM key is unconfigured or offline
   const primaryRef = references[0] || {
-    title: "Immutable Snapshots and Cloud Storage",
-    domain: "vendor.com",
+    title: "Data Protection and Recovery Readiness",
+    domain: "industry-reference.example",
     content: "",
   };
 
-  const title = `The Immutability Paradox: Why Cleanroom Validation Trumps Static Snapshots`;
+  const title = `From Data Restoration to Business Recovery Readiness`;
   const markdown = `# ${title}
 
-*Published by MeshDefend Technical Architecture Team*
+## Why Data Restoration Is Only a Technical Milestone
+Many enterprises invest heavily across backup, disaster recovery, cybersecurity, business continuity, and infrastructure operations. When an operational disruption or security incident strikes, teams often discover an uncomfortable gap: individual backups completed cleanly, yet restoring critical business services stalls across disconnected consoles, unclear dependencies, and manual coordination.
 
-## Executive Summary
-Every enterprise disaster recovery playbook contains the same fundamental premise: if our secondary backup snapshots are write-protected and immutable, we can recover from any catastrophic cyber extortion event.
-
-Recent real-world incidents debriefed by our threat intelligence teams prove the opposite. As highlighted in recent analysis from **${primaryRef.domain}** (*"${primaryRef.title}"*), attackers rarely detonate ransomware immediately. Dwell times averaging 14 to 28 days mean corrupted Kerberos tickets, compromised Active Directory schema alterations, and sleeper binaries are already locked inside your "immutable" storage.
-
-Immutability ensures the data cannot be altered by an outside attacker. It does not ensure the data was not already weaponized when written.
+Data restoration proves files or virtual machines were copied back. **Business recovery** requires applications, identity, databases, storage, network connectivity, security checks, and accountable teams to function together around agreed priorities.
 
 ---
 
-## 1. The 3 Attack Vectors That Bypass Snapshot Protection
+## Six Recurring Sources of Recovery Uncertainty
 
-1. **Pre-Staged Privilege Escalation**: Attackers inject secondary domain admin accounts weeks prior to encryption. A restored domain controller simply restores the attacker's master keys.
-2. **Delayed-Action Payload Dormancy**: Malware payloads check local system clocks or command-and-control beacons before detonating. Backups taken during the dwell window faithfully preserve the dropper.
-3. **Hypervisor & Air-Gap Reconnaissance**: If the air-gap management interface is accessible through compromised identity federation (SAML/OAuth), the logical boundary dissolves.
+1. **Fragmented visibility:** Separate operational teams watch separate tools, making it harder to tell which technical issues threaten priority services.
+2. **Unclear dependencies:** Applications rely on shared databases, identity providers, and infrastructure that span teams and environments.
+3. **Static planning:** Recovery runbooks and topology diagrams quickly go stale after production changes.
+4. **Manual coordination:** Reconstructing context across **${primaryRef.domain}**-style protection tools, ticketing, and runbooks delays decisions under pressure.
+5. **Weak recovery evidence:** Target RTOs and RPOs measure intent, not verified readiness of an end-to-end business service.
+6. **Vendor heterogeneity:** Different platforms expose different telemetry and operational workflows.
 
 ---
 
-## 2. The Architectural Solution: Continuous Cleanroom Gates
+## Three Executive Questions to Anchor Resilience Operations
 
-Rather than blindly initiating mass restore jobs into production virtual networks, resilience engineering demands an isolated, automated cleanroom gate:
+1. What is at risk, and what would be the business impact of disruption?
+2. Can we recover critical business operations, not just restore data?
+3. Do we know what each critical service depends on, what is affected, and in what order to recover?
 
-\`\`\`
-[ Production Outage ]
-         ↓
-[ Isolated Cleanroom Quarantine ]
-  ├── 1. Memory & Process Integrity Scan
-  ├── 2. Active Directory Schema Discrepancy Diff
-  ├── 3. Time-Shifted Sandbox Execution (30-day fast-forward)
-  └── 4. Decoupled Identity Validation
-         ↓
-[ Clean Production Reconnect ]
-\`\`\`
+Through a complementary Resilience Operations Centre (ResOC™) operating model, organizations can connect business impact context with IT and security telemetry using human-governed workflows rather than treating recovery as an annual checklist.
 
-## 3. Actionable Checklist for Infrastructure Architects
+## Practical Next Steps
 
-- [ ] Audit snapshot retention windows against your median threat dwell time.
-- [ ] Decouple domain controller disaster recovery from production AD credentials.
-- [ ] Implement automated staging environments that execute sandbox tests prior to final traffic redirection.
-
-## Conclusion
-Resilience is not a storage attribute; it is an operational discipline. Immutability without verification is merely guaranteed preservation of compromised states.`;
+- [ ] Map one critical business service end to end across applications, identity, data protection, and shared infrastructure.
+- [ ] Separate backup completion metrics from service-level recovery evidence reviewed with IT, security, and continuity owners.
+- [ ] Define approval gates and roles before disruption occurs so teams share one operational view during recovery.`;
 
   return { title, markdown };
 }
@@ -293,12 +285,12 @@ export function renderManualNewsletterHtml(input: {
   fullMarkdown: string;
   brandConfig?: DynamicBlogBrandOptions;
 }): string {
-  const brandTitle = escapeEmailHtml(input.brandConfig?.newsletterName || "MeshDefend Newsletter");
-  const brandFooter = escapeEmailHtml(input.brandConfig?.newsletterFooter || "MeshDefend Intelligence Engine · Cyber Resilience Dispatch");
+  const brandTitle = escapeEmailHtml(input.brandConfig?.newsletterName || "What The Resilience (WTR)");
+  const brandFooter = escapeEmailHtml(input.brandConfig?.newsletterFooter || "MeshDefend · What The Resilience (WTR) · https://www.meshdefend.ai/");
   const accentHex = /^#[0-9a-fA-F]{6}$/.test(input.brandConfig?.newsletterAccentHex || "")
     ? input.brandConfig!.newsletterAccentHex!
     : "#0f172a";
-  const safeSubject = escapeEmailHtml(input.subjectLine || `${brandTitle} — Issue #${input.issueNumber}`);
+  const safeSubject = escapeEmailHtml(input.subjectLine || `${brandTitle} | Issue #${input.issueNumber}`);
   const safePreview = escapeEmailHtml(input.previewText || "");
   const lines = (input.fullMarkdown || "").split(/\r?\n/);
   const blocks: string[] = [];
@@ -389,9 +381,9 @@ export function generateNewsletterEmailHtml(input: {
   brandConfig?: DynamicBlogBrandOptions;
 }): string {
   const { issueNumber, subjectLine, previewText, leadArticle, marketSignals, brandConfig } = input;
-  const brandName = escapeEmailHtml(brandConfig?.newsletterName || "What The Resilience (WTR Brief)");
-  const tagline = escapeEmailHtml(brandConfig?.newsletterTagline || "Weekly Intelligence for CISOs and Resilience Architects");
-  const footerText = escapeEmailHtml(brandConfig?.newsletterFooter || "MeshDefend Intelligence Engine · Continuous Autonomous Cyber Resilience");
+  const brandName = escapeEmailHtml(brandConfig?.newsletterName || "What The Resilience (WTR)");
+  const tagline = escapeEmailHtml(brandConfig?.newsletterTagline || "Business Recovery Readiness & Resilience Operations");
+  const footerText = escapeEmailHtml(brandConfig?.newsletterFooter || "MeshDefend · What The Resilience (WTR) · https://www.meshdefend.ai/");
   const accentHex = /^#[0-9a-fA-F]{6}$/.test(brandConfig?.newsletterAccentHex || "")
     ? brandConfig!.newsletterAccentHex!
     : "#0f172a";

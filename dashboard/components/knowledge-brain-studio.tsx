@@ -1094,7 +1094,7 @@ export function KnowledgeBrainStudio({
                   <input
                     value={ragQuery}
                     onChange={(e) => setRagQuery(e.target.value)}
-                    placeholder="Ask a topic (e.g. cleanroom Active Directory recovery)..."
+                    placeholder="Ask a topic (e.g. ResOC business recovery readiness & PMVC)..."
                     className={`${inputCls} flex-1 min-w-[200px]`}
                   />
                   <select value={ragAuthorId} onChange={(e) => setRagAuthorId(e.target.value)} className={`${inputCls} w-44`}>

@@ -155,6 +155,8 @@ async function readSuperFileAsBase64(file: File): Promise<PendingSuperAttachment
 const scopeOptions: Array<{ id: string; label: string }> = [
   { id: "all", label: "All Knowledge" },
   { id: "incidents", label: "Cyber Incidents" },
+  { id: "rfps", label: "RFP Radar" },
+  { id: "hiring", label: "Hiring Radar" },
   { id: "blogs", label: "Web & Competitor Blogs" },
   { id: "founder_truth", label: "Founder Truth" },
   { id: "linkedin", label: "LinkedIn Feed" },
@@ -186,7 +188,7 @@ const trustStyles: Record<TrustTier, { label: string; cls: string }> = {
 const starterCommands = [
   "Summarize the biggest themes across recent Rubrik & Commvault blogs vs our LinkedIn signals.",
   "Summarize the last 7 days critical cyber incidents, outreach sensitivity, and active 14d claims.",
-  "Compare what we have in Created Blogs vs Brand Brain cleanroom recovery docs.",
+  "Compare what we have in Created Blogs vs our internal MeshDefend Knowledge Base on business recovery readiness.",
   "Create a new blog draft outline synthesizing recent ransomware trends with MeshDefend truth.",
 ];
 

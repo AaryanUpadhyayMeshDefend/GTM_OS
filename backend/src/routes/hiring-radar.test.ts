@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import test from "node:test";
+import type { Pool } from "pg";
+import { handleHiringRadarRoutes } from "./hiring-radar.js";
+import { getApifyScheduleStatus } from "../services/hiring-pipeline.js";
+import type { ActorContext } from "../lib/team-rbac.js";
+
+function makeReq(method: string, path: string, body?: unknown): { req: IncomingMessage; url: URL } {
+  const payload = body !== undefined ? [Buffer.from(JSON.stringify(body))] : [];
+  const stream = Readable.from(payload) as unknown as IncomingMessage;
+  stream.method = method;
+  stream.url = path;
+  stream.headers = { host: "127.0.0.1:4100" };
+  return { req: stream, url: new URL(path, "http://127.0.0.1:4100") };
+}
+
+function makeRes() {
+  let statusCode = 200;
+  let body = "";
+  const res = {
+    writeHead(status: number) {
+      statusCode = status;
+      return this;
+    },
+    end(chunk?: string | Buffer) {
+      if (chunk) body += String(chunk);
+    },
+  } as unknown as ServerResponse;
+  return {
+    res,
+    getStatus: () => statusCode,
+    getJson: () => (body ? JSON.parse(body) : null),
+  };
+}
+
+function makeMockPool() {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const client = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      return { rows: [], rowCount: 0 };
+    },
+    release: () => {},
+  };
+  const pool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      if (sql.includes("count(*)::int AS total")) {
+        return { rows: [{ total: 1 }], rowCount: 1 };
+      }
+      if (sql.includes("AS new_24h")) {
+        return {
+          rows: [{ new_24h: 1, total_active: 1, active_companies: 1, c_suite_vp: 1, hiring_posts: 0, saved_count: 0, watched_companies: 1 }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("FROM hiring_signals hs")) {
+        return {
+          rows: [
+            {
+              id: "11111111-1111-1111-1111-111111111111",
+              company_name: "Acme Bank",
+              raw_title: "VP, Cyber Resilience",
+              role_family: "cyber_resilience",
+              seniority_tier: "vp_head",
+              platforms_seen: ["linkedin", "greenhouse"],
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("INSERT INTO hiring_companies")) {
+        return {
+          rows: [{ id: "22222222-2222-2222-2222-222222222222", company_key: "acme", display_name: "Acme", ats_provider: "greenhouse", ats_slug: "acme", is_watched: true }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    connect: async () => client,
+  } as unknown as Pool;
+  return { pool, queries };
+}
+
+const adminActor: ActorContext = {
+  oid: "admin-1",
+  name: "Admin",
+  email: "admin@meshdefend.ai",
+  department: "Leadership",
+  roles: ["admin", "approver", "member"],
+};
+
+const memberActor: ActorContext = {
+  oid: "member-1",
+  name: "Member",
+  email: "member@meshdefend.ai",
+  department: "GTM / Sales",
+  roles: ["member"],
+};
+
+test("GET /api/hiring-radar returns DB feed and KPI strip", async () => {
+  const { pool } = makeMockPool();
+  const { req, url } = makeReq("GET", "/api/hiring-radar?platform=linkedin&seniority=vp_head");
+  const { res, getStatus, getJson } = makeRes();
+
+  const handled = await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+  assert.equal(handled, true);
+  assert.equal(getStatus(), 200);
+  const payload = getJson();
+  assert.equal(payload.total, 1);
+  assert.equal(payload.signals[0].company_name, "Acme Bank");
+  assert.equal(payload.kpis.cSuiteAndVp, 1);
+});
+
+test("POST /api/hiring-radar/companies/watch auto-detects Greenhouse ATS slug", async () => {
+  const { pool, queries } = makeMockPool();
+  const { req, url } = makeReq("POST", "/api/hiring-radar/companies/watch", {
+    companyName: "Acme",
+    atsUrlOrDomain: "https://boards.greenhouse.io/acme",
+    hqCountry: "US",
+  });
+  const { res, getStatus, getJson } = makeRes();
+
+  await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+  assert.equal(getStatus(), 200);
+  const insertQ = queries.find((q) => q.sql.includes("INSERT INTO hiring_companies"));
+  assert.ok(insertQ);
+  assert.equal(insertQ.params[2], "greenhouse");
+  assert.equal(insertQ.params[3], "acme");
+  assert.equal(getJson().company.ats_provider, "greenhouse");
+});
+
+test("GET /api/hiring-radar/taxonomy returns all 12 role families", async () => {
+  const { pool } = makeMockPool();
+  const { req, url } = makeReq("GET", "/api/hiring-radar/taxonomy");
+  const { res, getStatus, getJson } = makeRes();
+
+  await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+  assert.equal(getStatus(), 200);
+  assert.equal(getJson().families.length, 12);
+  assert.ok(getJson().totalRoles >= 235);
+});
+
+test("DELETE /api/hiring-radar/:id rejects plain members with 403", async () => {
+  const { pool } = makeMockPool();
+  const { req, url } = makeReq("DELETE", "/api/hiring-radar/11111111-1111-1111-1111-111111111111");
+  const { res } = makeRes();
+
+  await assert.rejects(
+    () => handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: memberActor.oid, actor: memberActor, pool }),
+    (err: unknown) => (err as { status?: number })?.status === 403,
+  );
+});
+
+test("POST /api/hiring-radar/sync rejects duplicate one_time_backfill with 409", async () => {
+  const pool = {
+    query: async (sql: string) => {
+      if (sql.includes("FROM hiring_pipeline_runs") && sql.includes("one_time_backfill")) {
+        return { rows: [{ status: "SUCCEEDED" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    connect: async () => ({ query: async () => ({ rows: [], rowCount: 0 }), release: () => {} }),
+  } as unknown as Pool;
+
+  const { req, url } = makeReq("POST", "/api/hiring-radar/sync", { mode: "one_time_backfill" });
+  const { res } = makeRes();
+
+  await assert.rejects(
+    () => handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool }),
+    (err: unknown) => (err as { status?: number })?.status === 409,
+  );
+});
+
+test("getApifyScheduleStatus enforces >= 70h (3-day) cadence", async () => {
+  const makePoolWithHoursAgo = (hoursAgo: number) =>
+    ({
+      query: async () => ({
+        rows: [{ completed_at: new Date(Date.now() - hoursAgo * 3_600_000) }],
+        rowCount: 1,
+      }),
+    }) as unknown as Pool;
+
+  const recent = await getApifyScheduleStatus(makePoolWithHoursAgo(24));
+  assert.equal(recent.due, false);
+
+  const due = await getApifyScheduleStatus(makePoolWithHoursAgo(72));
+  assert.equal(due.due, true);
+});

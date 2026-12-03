@@ -1,0 +1,2463 @@
+import type { Pool } from "pg";
+import {
+  extractRfpPdfPages,
+  preExtractDeterministicSignals,
+  type DeterministicPdfSignals,
+  type ExtractedRfpPdfResult,
+} from "../lib/rfp-pdf.js";
+import {
+  isValidPdfMagicBytes,
+  SsrfBlockedError,
+  ssrfSafeFetch,
+  type DnsLookupFn,
+  type SsrfFetchOptions,
+} from "../lib/rfp-ssrf.js";
+import {
+  seedRfpSources,
+  type RfpCountryCode,
+  type RfpRecordKind,
+  type RfpSourceType,
+} from "./rfp-sources-seed.js";
+
+export type VerificationTier =
+  | "OFFICIAL_API"
+  | "OFFICIAL_PORTAL"
+  | "BUYER_ATTRIBUTED"
+  | "AGGREGATOR_ONLY"
+  | "MANUAL_UPLOAD";
+
+export type PortalProbeStatus = "verified" | "unverified_timeout";
+
+export type RawHarvestedOpportunity = {
+  sourceName: string;
+  sourceType: RfpSourceType | "manual_url";
+  country: RfpCountryCode;
+  recordKind: RfpRecordKind;
+  externalNoticeId: string | null;
+  title: string;
+  buyerOrg: string | null;
+  summary: string;
+  sourceUrl: string;
+  pdfUrls: string[];
+  postedAt: string | null;
+  deadlineAt: string | null;
+  deadlineRaw: string | null;
+  budgetAmount: number | null;
+  budgetCurrency: "USD" | "INR" | "IDR" | string | null;
+  budgetRaw: string | null;
+  budgetVerified: boolean;
+  verificationTier: VerificationTier;
+  portalStatus: PortalProbeStatus;
+  language: "en" | "id" | string;
+  contactEmails: string[];
+  naicsOrCategory: string | null;
+  rawPayload: Record<string, unknown>;
+  fetchedAt: string;
+};
+
+export type GemCpppProbeResult = {
+  portalStatus: PortalProbeStatus;
+  verificationTier: "OFFICIAL_PORTAL" | "AGGREGATOR_ONLY";
+  budgetVerified: boolean;
+  url: string;
+  statusCode: number | null;
+  reason: string;
+  pdfUrls: string[];
+  externalNoticeId: string | null;
+  title: string | null;
+  buyerOrg: string | null;
+  budgetAmount: number | null;
+  budgetCurrency: "INR" | null;
+  deadlineAt: string | null;
+  deadlineRaw: string | null;
+};
+
+export type ManualHarvestResult = RawHarvestedOpportunity & {
+  extractedPdf?: ExtractedRfpPdfResult;
+  signals?: DeterministicPdfSignals;
+};
+
+export type HarvesterNetworkOpts = {
+  fetchFn?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
+  timeoutMs?: number;
+  maxBytes?: number;
+  apiKey?: string;
+  now?: Date;
+};
+
+const DEFAULT_UA =
+  "Mozilla/5.0 (compatible; MeshDefend-RfpIntelBot/1.0; +https://meshdefend.io)";
+
+const CAPTCHA_OR_BOT_RE =
+  /\b(?:captcha|recaptcha|g-recaptcha|hcaptcha|cf-turnstile|turnstile|verify\s+you\s+are\s+human|enter\s+(?:the\s+)?security\s+code|validatecaptcha|securimage|bot\s+protection|attention\s+required!\s*\|\s*cloudflare|just\s+a\s+moment\.\.\.)\b/i;
+
+const MONTH_MAP: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  januari: 1,
+  feb: 2,
+  february: 2,
+  februari: 2,
+  mar: 3,
+  march: 3,
+  maret: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  mei: 5,
+  jun: 6,
+  june: 6,
+  juni: 6,
+  jul: 7,
+  july: 7,
+  juli: 7,
+  aug: 8,
+  august: 8,
+  agustus: 8,
+  agt: 8,
+  agu: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  oktober: 10,
+  okt: 10,
+  nov: 11,
+  november: 11,
+  nop: 11,
+  nopember: 11,
+  dec: 12,
+  december: 12,
+  desember: 12,
+  des: 12,
+};
+
+const TZ_OFFSET_MINUTES: Record<string, number> = {
+  WIB: 7 * 60,
+  WITA: 8 * 60,
+  WIT: 9 * 60,
+  IST: 5 * 60 + 30,
+  EST: -5 * 60,
+  EDT: -4 * 60,
+  CST: -6 * 60,
+  CDT: -5 * 60,
+  MST: -7 * 60,
+  MDT: -6 * 60,
+  PST: -8 * 60,
+  PDT: -7 * 60,
+  UTC: 0,
+  GMT: 0,
+};
+
+function decodeHtmlEntities(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&rdquo;|&ldquo;/gi, '"')
+    .replace(/&ndash;/gi, "-")
+    .replace(/&mdash;/gi, "--")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number.parseInt(num, 10);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : "";
+    });
+}
+
+function stripHtml(raw: string, maxLen = 600): string {
+  if (!raw) return "";
+  const cleaned = decodeHtmlEntities(
+    raw
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function toSafePublicHttpUrl(rawHref: string, baseUrl: string): string | null {
+  const trimmed = decodeHtmlEntities(rawHref).trim();
+  if (!trimmed || /^(?:javascript|mailto|tel|data|#):/i.test(trimmed) || trimmed.startsWith("#")) {
+    return null;
+  }
+  try {
+    const resolved = new URL(trimmed, baseUrl);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
+    if (resolved.username || resolved.password) return null;
+    const host = resolved.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.")
+    ) {
+      return null;
+    }
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractPdfLinksFromHtml(html: string, baseUrl: string): string[] {
+  const seen = new Set<string>();
+  const pdfUrls: string[] = [];
+  const hrefRe = /href=["']([^"']+)["']/gi;
+  for (const match of html.matchAll(hrefRe)) {
+    const resolved = toSafePublicHttpUrl(match[1], baseUrl);
+    if (!resolved) continue;
+    if (/\.pdf(?:[?#]|$)|download.*pdf|dokumen.*lelang/i.test(resolved)) {
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        pdfUrls.push(resolved);
+      }
+    }
+  }
+  return pdfUrls;
+}
+
+function extractEmailsFromText(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of text.matchAll(/\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g)) {
+    const email = m[0].trim();
+    const key = email.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(email);
+    }
+  }
+  return out;
+}
+
+function extractNoticeIdFromText(text: string): string | null {
+  const patterns = [
+    /\bGEM\/\d{4}\/[A-Z]\/\d+\b/gi,
+    /\b20\d{2}_[A-Z0-9_]{2,}_\d+_\d+\b/g,
+    /\b(?:Kode[ \t]+(?:Tender|RUP|Paket)|RUP)[ \t]*[:#-]?[ \t]*(\d{5,15})\b/gi,
+    /\b(?:RFP|RFQ|RFI|IFB|NIT)-[A-Z0-9][A-Z0-9/._-]{2,36}\b/gi,
+    /\b(?:Solicitation|Notice[ \t]*ID|Tender[ \t]*(?:ID|No\.?|Ref(?:\.[ \t]*No\.?)?)|NIT[ \t]*(?:No\.?)?|Bid[ \t]*(?:No\.?|Number)|RFP|RFQ|RFI|IFB)(?:[ \t]*(?:No\.?|Number|#))?[ \t]*[:#-]?[ \t]*([A-Z0-9][A-Z0-9/._-]{3,36})\b/gi,
+    /\b(?:FA\d{4}|W\d{3}|47Q|140[A-Z0-9]|GS-\d{2}[A-Z]-)[A-Z0-9-]{3,28}\b/g,
+  ];
+  for (const re of patterns) {
+    for (const m of text.matchAll(re)) {
+      const val = (m[1] ?? m[0]).trim().replace(/[.,;)]+$/, "");
+      if (val.length >= 4 && /\d/.test(val)) return val;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses English, Indian, and Indonesian procurement date/deadline strings (including
+ * `WIB`, `WITA`, `WIT`, `IST`, US timezones, and date ranges like `... s.d. ...`) into UTC ISO strings.
+ */
+export function parseProcurementDateToUtc(
+  rawInput: string | null | undefined,
+  countryHint?: RfpCountryCode,
+): string | null {
+  if (!rawInput) return null;
+  let text = rawInput.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+
+  // If a date range is supplied (e.g. "10 Des 2026 08:00 WIB s.d. 20 Des 2026 17:00 WIB"), pick the closing date
+  const rangeParts = text.split(/\s+(?:s[./]?d\.?|hingga|sampai(?:\s+dengan)?|to)\s+|\s+-\s+/i);
+  if (rangeParts.length > 1) {
+    const lastPart = rangeParts[rangeParts.length - 1].trim();
+    if (/\d{4}/.test(lastPart)) {
+      text = lastPart;
+    }
+  }
+
+  // Handle pure ISO strings with explicit offset or Z directly
+  if (/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))$/.test(text)) {
+    const parsed = new Date(text);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }
+
+  // Detect explicit timezone token (match WITA before WIT using word boundaries)
+  const tzMatch = /\b(WITA|WIB|WIT|IST|EST|EDT|CST|CDT|MST|MDT|PST|PDT|UTC|GMT)\b/i.exec(text);
+  const tzKey = tzMatch ? tzMatch[1].toUpperCase() : null;
+  const offsetMatch = /([+-])(\d{2}):?(\d{2})\b/.exec(text);
+
+  let offsetMinutes: number;
+  if (tzKey && tzKey in TZ_OFFSET_MINUTES) {
+    offsetMinutes = TZ_OFFSET_MINUTES[tzKey];
+  } else if (offsetMatch) {
+    const sign = offsetMatch[1] === "-" ? -1 : 1;
+    offsetMinutes =
+      sign * (Number.parseInt(offsetMatch[2], 10) * 60 + Number.parseInt(offsetMatch[3], 10));
+  } else if (countryHint === "IN") {
+    offsetMinutes = TZ_OFFSET_MINUTES.IST;
+  } else if (countryHint === "ID") {
+    offsetMinutes = TZ_OFFSET_MINUTES.WIB;
+  } else {
+    offsetMinutes = 0;
+  }
+
+  // Extract optional time (supports 14:00, 14.00, 2:30 PM, 14:00:59)
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  let hasTime = false;
+  const timeMatch = /\b(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*(AM|PM)?\b/i.exec(
+    text.replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " "),
+  );
+  if (timeMatch) {
+    hasTime = true;
+    hour = Number.parseInt(timeMatch[1], 10);
+    minute = Number.parseInt(timeMatch[2], 10);
+    second = timeMatch[3] ? Number.parseInt(timeMatch[3], 10) : 0;
+    const ampm = timeMatch[4]?.toUpperCase();
+    if (ampm === "PM" && hour < 12) hour += 12;
+    if (ampm === "AM" && hour === 12) hour = 0;
+  }
+
+  if (!hasTime && !tzKey && !offsetMatch) {
+    offsetMinutes = 0;
+  }
+
+  let year: number | null = null;
+  let month: number | null = null;
+  let day: number | null = null;
+
+  // Pattern 1: YYYY-MM-DD or YYYY/MM/DD
+  const ymd = /\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(text);
+  if (ymd) {
+    year = Number.parseInt(ymd[1], 10);
+    month = Number.parseInt(ymd[2], 10);
+    day = Number.parseInt(ymd[3], 10);
+  }
+
+  // Pattern 2: DD Month YYYY or DD-Month-YYYY (English or Indonesian)
+  if (year === null) {
+    const dmyText = /\b(\d{1,2})[\s-]+([A-Za-z]+),?[\s-]+(20\d{2})\b/.exec(text);
+    if (dmyText) {
+      const mVal = MONTH_MAP[dmyText[2].toLowerCase()];
+      if (mVal) {
+        day = Number.parseInt(dmyText[1], 10);
+        month = mVal;
+        year = Number.parseInt(dmyText[3], 10);
+      }
+    }
+  }
+
+  // Pattern 3: Month DD, YYYY or Month-DD-YYYY
+  if (year === null) {
+    const mdyText = /\b([A-Za-z]+)[\s-]+(\d{1,2}),?[\s-]+(20\d{2})\b/.exec(text);
+    if (mdyText) {
+      const mVal = MONTH_MAP[mdyText[1].toLowerCase()];
+      if (mVal) {
+        month = mVal;
+        day = Number.parseInt(mdyText[2], 10);
+        year = Number.parseInt(mdyText[3], 10);
+      }
+    }
+  }
+
+  // Pattern 4: Numeric DD/MM/YYYY or DD.MM.YYYY or MM/DD/YYYY
+  if (year === null) {
+    const numDate = /\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/.exec(text);
+    if (numDate) {
+      const first = Number.parseInt(numDate[1], 10);
+      const second = Number.parseInt(numDate[2], 10);
+      year = Number.parseInt(numDate[3], 10);
+      if (countryHint === "US" && first <= 12 && second <= 31) {
+        month = first;
+        day = second;
+      } else if (second > 12 && first <= 12) {
+        month = first;
+        day = second;
+      } else {
+        day = first;
+        month = second;
+      }
+    }
+  }
+
+  if (
+    year === null ||
+    month === null ||
+    day === null ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    const fallback = new Date(text);
+    return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
+  }
+
+  const utcMs = Date.UTC(year, month - 1, day, hour, minute, second) - offsetMinutes * 60_000;
+  return new Date(utcMs).toISOString();
+}
+
+function parseLocaleNumber(numStr: string, style: "western" | "idr"): number | null {
+  const cleaned = numStr.trim();
+  if (!cleaned) return null;
+
+  if (style === "idr") {
+    // Indonesian format: 1.500.000.000,00 or 2,5 (with Miliar/Juta)
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(cleaned)) {
+      const normalized = cleaned.replace(/\./g, "").replace(",", ".");
+      const val = Number.parseFloat(normalized);
+      return Number.isFinite(val) ? val : null;
+    }
+    if (/^\d+,\d+$/.test(cleaned)) {
+      const val = Number.parseFloat(cleaned.replace(",", "."));
+      return Number.isFinite(val) ? val : null;
+    }
+    const val = Number.parseFloat(cleaned.replace(/,/g, ""));
+    return Number.isFinite(val) ? val : null;
+  }
+
+  const val = Number.parseFloat(cleaned.replace(/,/g, ""));
+  return Number.isFinite(val) ? val : null;
+}
+
+/**
+ * Parses USD, INR, and IDR budget mentions into canonical numeric amounts.
+ */
+export function parseProcurementBudget(
+  rawText: string,
+  countryHint?: RfpCountryCode,
+): { amount: number | null; currency: "USD" | "INR" | "IDR" | null; raw: string | null } {
+  if (!rawText) return { amount: null, currency: null, raw: null };
+
+  // IDR check first when Rupiah/IDR marker exists
+  const idrMatch = /(?:Rp\.?|IDR)\s*(\d[\d.,]*)(?:\s*(Triliun|Miliar|Milyar|Juta|jt|T|M))?/i.exec(rawText);
+  if (idrMatch) {
+    const base = parseLocaleNumber(idrMatch[1], "idr");
+    if (base !== null) {
+      const unit = (idrMatch[2] ?? "").toLowerCase();
+      let mult = 1;
+      if (unit === "triliun" || unit === "t") mult = 1_000_000_000_000;
+      else if (unit === "miliar" || unit === "milyar" || unit === "m") mult = 1_000_000_000;
+      else if (unit === "juta" || unit === "jt") mult = 1_000_000;
+      return { amount: Math.round(base * mult), currency: "IDR", raw: idrMatch[0].trim() };
+    }
+  }
+
+  // INR check
+  const inrMatch =
+    /(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(Crores?|Cr\.?|Lakhs?|Lac|L|K|M))?/i.exec(rawText);
+  if (inrMatch) {
+    const base = parseLocaleNumber(inrMatch[1], "western");
+    if (base !== null) {
+      const unit = (inrMatch[2] ?? "").toLowerCase().replace(/\.$/, "");
+      let mult = 1;
+      if (unit.startsWith("crore") || unit === "cr") mult = 10_000_000;
+      else if (unit.startsWith("lakh") || unit === "lac" || unit === "l") mult = 100_000;
+      else if (unit === "m") mult = 1_000_000;
+      else if (unit === "k") mult = 1_000;
+      return { amount: Math.round(base * mult), currency: "INR", raw: inrMatch[0].trim() };
+    }
+  }
+
+  // USD check
+  const usdMatch =
+    /(?:\$|USD\s*)(\d[\d,]*(?:\.\d+)?)(?:\s*(billion|million|thousand|B|M|K)\b)?/i.exec(rawText);
+  if (usdMatch && (countryHint === "US" || /\$|USD/i.test(usdMatch[0]))) {
+    const base = parseLocaleNumber(usdMatch[1], "western");
+    if (base !== null) {
+      const unit = (usdMatch[2] ?? "").toLowerCase();
+      let mult = 1;
+      if (unit === "billion" || unit === "b") mult = 1_000_000_000;
+      else if (unit === "million" || unit === "m") mult = 1_000_000;
+      else if (unit === "thousand" || unit === "k") mult = 1_000;
+      return { amount: Math.round(base * mult), currency: "USD", raw: usdMatch[0].trim() };
+    }
+  }
+
+  return { amount: null, currency: null, raw: null };
+}
+
+function unwrapXmlTag(block: string, tagName: string): string {
+  const re = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`, "i");
+  const m = re.exec(block);
+  if (!m) return "";
+  return decodeHtmlEntities(m[1]).trim();
+}
+
+function extractXmlFeedEntries(xml: string, baseUrl: string) {
+  const blocks = xml.match(/<(?:item|entry)(?:\s[^>]*)?>[\s\S]*?<\/(?:item|entry)>/gi) ?? [];
+  const entries: Array<{
+    title: string;
+    link: string;
+    description: string;
+    pubDate: string;
+    author: string;
+    pdfUrls: string[];
+  }> = [];
+
+  for (const block of blocks.slice(0, 100)) {
+    const title = stripHtml(unwrapXmlTag(block, "title"), 260);
+    const altHref = /<link[^>]+rel=["']alternate["'][^>]+href=["']([^"']+)["']/i.exec(block)?.[1];
+    const anyHref = /<link[^>]+href=["']([^"']+)["']/i.exec(block)?.[1];
+    const rawLink = unwrapXmlTag(block, "link") || altHref || anyHref || "";
+    const link = toSafePublicHttpUrl(rawLink, baseUrl);
+    if (!title || !link) continue;
+
+    const description =
+      unwrapXmlTag(block, "description") ||
+      unwrapXmlTag(block, "summary") ||
+      unwrapXmlTag(block, "content:encoded") ||
+      unwrapXmlTag(block, "content");
+    const pubDate =
+      unwrapXmlTag(block, "pubDate") ||
+      unwrapXmlTag(block, "published") ||
+      unwrapXmlTag(block, "updated") ||
+      unwrapXmlTag(block, "dc:date");
+    const author =
+      unwrapXmlTag(block, "dc:creator") ||
+      unwrapXmlTag(block, "author") ||
+      unwrapXmlTag(block, "agency") ||
+      "";
+    const pdfUrls = extractPdfLinksFromHtml(`${block} ${description}`, link);
+    if (/\.pdf(?:[?#]|$)/i.test(link) && !pdfUrls.includes(link)) {
+      pdfUrls.unshift(link);
+    }
+
+    entries.push({ title, link, description, pubDate, author: stripHtml(author, 160), pdfUrls });
+  }
+
+  return entries;
+}
+
+type HtmlOpportunityBlock = {
+  title: string;
+  link: string;
+  buyerOrg: string | null;
+  summary: string;
+  deadlineRaw: string | null;
+  postedRaw: string | null;
+  budgetText: string;
+  noticeId: string | null;
+  pdfUrls: string[];
+  contactEmails: string[];
+};
+
+function extractFieldByLabel(text: string, labels: string[]): string | null {
+  const joined = labels.join("|");
+  const inlineRe = new RegExp(`(?:${joined})\\s*[:\\-]\\s*([^\\n|;]{2,140})`, "i");
+  const inlineMatch = inlineRe.exec(text);
+  if (inlineMatch) return inlineMatch[1].trim();
+  const blockRe = new RegExp(`(?:^|\\n)(?:${joined})\\s*\\n\\s*([^\\n|;]{2,140})`, "i");
+  const blockMatch = blockRe.exec(text);
+  return blockMatch ? blockMatch[1].trim() : null;
+}
+
+function extractBalancedTagBlocks(
+  html: string,
+  tagName: "tr" | "article" | "div" | "li",
+  openTagRe: RegExp,
+): string[] {
+  const blocks: string[] = [];
+  const tokenRe = new RegExp(`<(\\/?)${tagName}\\b[^>]*>`, "gi");
+  let openMatch: RegExpExecArray | null;
+
+  while ((openMatch = openTagRe.exec(html)) !== null) {
+    const startIdx = openMatch.index;
+    tokenRe.lastIndex = startIdx + openMatch[0].length;
+    let depth = 1;
+    let endIdx = -1;
+    let tok: RegExpExecArray | null;
+
+    while ((tok = tokenRe.exec(html)) !== null) {
+      if (tok[1] === "/") {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = tok.index + tok[0].length;
+          break;
+        }
+      } else if (!tok[0].endsWith("/>")) {
+        depth += 1;
+      }
+      if (tok.index - startIdx > 30_000) break;
+    }
+
+    if (endIdx > startIdx) {
+      const chunk = html.slice(startIdx, endIdx);
+      if (chunk.length > 35 && chunk.length < 30_000) {
+        blocks.push(chunk);
+      }
+    }
+  }
+
+  return blocks;
+}
+
+function extractHtmlOpportunityBlocks(html: string, baseUrl: string): HtmlOpportunityBlock[] {
+  const results: HtmlOpportunityBlock[] = [];
+  const seenUrls = new Set<string>();
+  const cleanHtml = html
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, " ")
+    .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, " ");
+
+  const blocks: string[] = [
+    ...extractBalancedTagBlocks(cleanHtml, "tr", /<tr(?:\s[^>]*)?>/gi),
+    ...extractBalancedTagBlocks(cleanHtml, "article", /<article(?:\s[^>]*)?>/gi),
+    ...extractBalancedTagBlocks(
+      cleanHtml,
+      "div",
+      /<div\s[^>]*class=["'][^"']*(?:bid|tender|opp|opportunity|notice|paket|lelang|rup|card|listing|post|row)[^"']*["'][^>]*>/gi,
+    ),
+    ...extractBalancedTagBlocks(
+      cleanHtml,
+      "li",
+      /<li\s[^>]*class=["'][^"']*(?:bid|tender|opp|opportunity|notice|paket|lelang|rup|card|listing|post|row)[^"']*["'][^>]*>/gi,
+    ),
+  ];
+
+  for (const block of blocks) {
+    if (/<th\b/i.test(block) && !/<td\b/i.test(block)) continue;
+    if (/\bmenu-item\b/i.test(block.slice(0, 120))) continue;
+
+    const links = [...block.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+    let primaryLink: string | null = null;
+    let primaryLinkText = "";
+    for (const ln of links) {
+      const candidateUrl = toSafePublicHttpUrl(ln[1], baseUrl);
+      const candidateText = stripHtml(ln[2], 240);
+      if (!candidateUrl) continue;
+      if (/\/(?:become-a-client|sponsorship|about-apex|about-us|contact-us|privacy-policy|terms|login|register)(?:\/|$)/i.test(candidateUrl)) {
+        continue;
+      }
+      if (/\.pdf(?:[?#]|$)/i.test(candidateUrl) && primaryLink) continue;
+      if (candidateText.length >= 4) {
+        primaryLink = candidateUrl;
+        primaryLinkText = candidateText;
+        break;
+      }
+    }
+
+    const headingMatch = /<h[1-5][^>]*>([\s\S]*?)<\/h[1-5]>/i.exec(block);
+    const tdCells = [...block.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => stripHtml(m[1], 240));
+    const title =
+      (headingMatch ? stripHtml(headingMatch[1], 240) : "") ||
+      primaryLinkText ||
+      tdCells.find((c) => c.length >= 10) ||
+      "";
+
+    if (!title || title.length < 8) continue;
+    if (/^(?:home|login|sign in|privacy|terms|contact us|about|skip to|become a client|sponsorship|bid match)$/i.test(title)) continue;
+
+    const resolvedUrl = primaryLink ?? baseUrl;
+    const dedupeKey = `${resolvedUrl}::${title.toLowerCase()}`;
+    if (seenUrls.has(dedupeKey)) continue;
+    seenUrls.add(dedupeKey);
+
+    // Preserve line boundaries for label extraction
+    const blockLines = decodeHtmlEntities(
+      block
+        .replace(/<(?:br|\/p|\/div|\/li|\/td|\/tr|\/h[1-6])[^>]*>/gi, "\n")
+        .replace(/<[^>]+>/g, " "),
+    )
+      .split("\n")
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n");
+
+    const buyerClassMatch =
+      /<(?:span|div|td|p)[^>]*class=["'][^"']*(?:agency|buyer|org|entity|department|issuer|satker|klpd)[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div|td|p)>/i.exec(
+        block,
+      );
+    const buyerOrg =
+      (buyerClassMatch ? stripHtml(buyerClassMatch[1], 160) : null) ||
+      extractFieldByLabel(blockLines, [
+        "Agency",
+        "Buyer",
+        "Organization",
+        "Issued\\s+By",
+        "Issuing\\s+Agency",
+        "Entity",
+        "Department",
+        "Ministry",
+        "K/L/PD",
+        "KLPD",
+        "Satker",
+        "Instansi",
+      ]) ||
+      (tdCells.length >= 3 && tdCells[1].length >= 3 && tdCells[1] !== title ? tdCells[1] : null);
+
+    const deadlineRaw =
+      extractFieldByLabel(blockLines, [
+        "Due\\s*Date",
+        "Deadline",
+        "Closing\\s*Date",
+        "Response\\s*Due",
+        "Submission\\s*Deadline",
+        "Bid\\s*End\\s*Date",
+        "End\\s*Date",
+        "Batas\\s*(?:Akhir|Pemasukan)",
+        "Akhir\\s*Pendaftaran",
+        "Jadwal\\s*Penutupan",
+      ]) ||
+      (/\b\d{1,2}\s+(?:Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember)\s+20\d{2}[^\n]*(?:WITA|WIB|WIT)\b/i.exec(
+        blockLines,
+      )?.[0] ??
+        null);
+
+    const postedRaw = extractFieldByLabel(blockLines, [
+      "Posted(?:\\s*Date)?",
+      "Published",
+      "Issue\\s*Date",
+      "Tanggal\\s*(?:Pembuatan|Tayang|Pengumuman)",
+    ]);
+
+    const pdfUrls = extractPdfLinksFromHtml(block, baseUrl);
+    if (primaryLink && /\.pdf(?:[?#]|$)/i.test(primaryLink) && !pdfUrls.includes(primaryLink)) {
+      pdfUrls.unshift(primaryLink);
+    }
+
+    results.push({
+      title,
+      link: resolvedUrl,
+      buyerOrg,
+      summary: stripHtml(blockLines, 480),
+      deadlineRaw,
+      postedRaw,
+      budgetText: blockLines,
+      noticeId: extractNoticeIdFromText(blockLines),
+      pdfUrls,
+      contactEmails: extractEmailsFromText(blockLines),
+    });
+  }
+
+  return results;
+}
+
+function isOfficialDomain(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host === "sam.gov" ||
+      host.endsWith(".sam.gov") ||
+      host === "data.cityofnewyork.us" ||
+      host.endsWith(".nyc.gov") ||
+      host.endsWith(".gov") ||
+      host.endsWith(".mil") ||
+      host.endsWith(".gov.in") ||
+      host.endsWith(".nic.in") ||
+      host === "rbi.org.in" ||
+      host.endsWith(".rbi.org.in") ||
+      host === "sbi.bank.in" ||
+      host.endsWith(".sbi.bank.in") ||
+      host === "inaproc.id" ||
+      host.endsWith(".inaproc.id") ||
+      host.endsWith(".go.id")
+    );
+  } catch {
+    return false;
+  }
+}
+
+const IT_CYBER_INCLUDE_RE =
+  /\b(cyber(?:security)?|ransomware|backup|disaster\s+recovery|immutab\w+|cleanroom|resilien\w+|soc|siem|edr|xdr|ngfw|firewall|intrusion|vapt|vulnerability|varonis|veeam|rubrik|cohesity|commvault|software|information\s+technology|information\s+system|system\s+security|network\s+traffic|network|cloud|server|storage|it[\s-]+(?:support|services|infrastructure|security|system|network|partner|quality|tech)|pemulihan|keamanan\s+siber|keamanan\s+informasi|jaringan|komputer|sistem\s+informasi|alat\s+pengolah\s+data|aplikasi|perangkat\s+lunak|ti|tik)\b/i;
+
+const PHYSICAL_NOISE_EXCLUDE_RE =
+  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|gabah|jalan\/gang|korsik|pju\s+kwh|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso)\b/i;
+
+function computePayloadHashHex(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= (ch + i) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * Harvests live US federal active solicitations from SAM.gov's public opportunities search API
+ * (zero API key required) and enriches matching IT/Cyber opportunities from SAM.gov's detail endpoint.
+ */
+export async function harvestUsSamPublic(
+  sourceUrl = "https://sam.gov/api/prod/sgs/v1/search/?index=opp&page=0&size=25&sort=-modifiedDate&is_active=true",
+  opts?: HarvesterNetworkOpts & { sourceName?: string; queries?: string[] },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+  const queries = opts?.queries ?? ["cybersecurity", "backup", "disaster recovery", "network security"];
+  const seenIds = new Set<string>();
+  const collected: RawHarvestedOpportunity[] = [];
+  const baseUrl = new URL(sourceUrl);
+
+  for (const q of queries) {
+    const searchUrl = new URL(baseUrl.toString());
+    searchUrl.searchParams.set("index", "opp");
+    searchUrl.searchParams.set("page", "0");
+    searchUrl.searchParams.set("size", "15");
+    searchUrl.searchParams.set("sort", "-modifiedDate");
+    searchUrl.searchParams.set("is_active", "true");
+    searchUrl.searchParams.set("q", q);
+
+    let res;
+    try {
+      res = await ssrfSafeFetch(searchUrl.toString(), {
+        fetchFn: opts?.fetchFn,
+        dnsLookup: opts?.dnsLookup,
+        timeoutMs: opts?.timeoutMs ?? 12_000,
+        maxBytes: opts?.maxBytes,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Accept: "*/*",
+        },
+      });
+    } catch {
+      continue;
+    }
+
+    if (!res.ok) continue;
+    let rows: Array<Record<string, any>> = [];
+    try {
+      const json = JSON.parse(res.body.toString("utf8"));
+      rows = Array.isArray(json?._embedded?.results) ? json._embedded.results : [];
+    } catch {
+      continue;
+    }
+
+    for (const item of rows) {
+      const oppId = String(item._id ?? "").trim();
+      if (!oppId || seenIds.has(oppId)) continue;
+      const title = stripHtml(String(item.title ?? ""), 240);
+      const rawDesc = stripHtml(String(item.descriptions?.[0]?.content ?? ""), 900);
+      const combined = `${title} ${rawDesc} ${JSON.stringify(item.naics ?? [])} ${JSON.stringify(item.psc ?? [])}`;
+      if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined)) continue;
+      const naicsPscJson = JSON.stringify(item.naics ?? []) + JSON.stringify(item.psc ?? []);
+      const isIt =
+        IT_CYBER_INCLUDE_RE.test(title) ||
+        /\b(541512|541513|541519|518210|D310|D318|7030)\b/i.test(naicsPscJson);
+      if (!isIt) continue;
+
+      seenIds.add(oppId);
+      let contactEmails: string[] = [];
+      let detailDesc = rawDesc;
+      const pdfUrls: string[] = [];
+
+      // Enrich top matches with official SAM.gov opportunity detail JSON (POC email & description)
+      if (collected.length < 8) {
+        try {
+          const detRes = await ssrfSafeFetch(
+            `https://sam.gov/api/prod/opps/v2/opportunities/${encodeURIComponent(oppId)}`,
+            {
+              fetchFn: opts?.fetchFn,
+              dnsLookup: opts?.dnsLookup,
+              timeoutMs: 8_000,
+              headers: {
+                "User-Agent":
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                Accept: "*/*",
+              },
+            },
+          );
+          if (detRes.ok) {
+            const det = JSON.parse(detRes.body.toString("utf8"));
+            const pocs = Array.isArray(det?.data2?.pointOfContact)
+              ? det.data2.pointOfContact
+              : Array.isArray(det?.pointOfContact)
+                ? det.pointOfContact
+                : [];
+            contactEmails = pocs
+              .map((p: any) => String(p?.email ?? "").trim())
+              .filter((e: string) => e.includes("@"));
+            const richBody = stripHtml(
+              String(det?.description?.[0]?.body ?? det?.data2?.description ?? ""),
+              900,
+            );
+            if (richBody) detailDesc = richBody;
+            const links = Array.isArray(det?.data2?.resourceLinks) ? det.data2.resourceLinks : [];
+            for (const l of links) {
+              const safe = toSafePublicHttpUrl(String(typeof l === "string" ? l : l?.url ?? ""), "https://sam.gov");
+              if (safe && !pdfUrls.includes(safe)) pdfUrls.push(safe);
+            }
+          }
+        } catch {
+          // Keep base search payload cleanly
+        }
+      }
+
+      const orgNames = Array.isArray(item.organizationHierarchy)
+        ? item.organizationHierarchy.map((o: any) => String(o?.name ?? "").trim()).filter(Boolean)
+        : [];
+      const buyerOrg = orgNames[orgNames.length - 1] || orgNames[0] || "US Federal Agency (SAM.gov)";
+      const solNum = String(item.solicitationNumber ?? oppId).trim();
+      const deadlineRaw = item.responseDate ? String(item.responseDate) : null;
+      const officialViewUrl = `https://sam.gov/opp/${encodeURIComponent(oppId)}/view`;
+      const payloadHash = computePayloadHashHex(`${oppId}|${solNum}|${detailDesc}|${deadlineRaw ?? ""}`);
+
+      collected.push({
+        sourceName: opts?.sourceName ?? "SAM.gov Public Opportunities Search",
+        sourceType: "us_sam_public",
+        country: "US",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: solNum,
+        title,
+        buyerOrg,
+        summary: detailDesc || `${title} — Solicitation ${solNum} on SAM.gov`,
+        sourceUrl: officialViewUrl,
+        pdfUrls,
+        postedAt: parseProcurementDateToUtc(item.publishDate ? String(item.publishDate) : null, "US"),
+        deadlineAt: parseProcurementDateToUtc(deadlineRaw, "US"),
+        deadlineRaw,
+        budgetAmount: null,
+        budgetCurrency: null,
+        budgetRaw: "See SAM.gov solicitation",
+        budgetVerified: false,
+        verificationTier: "OFFICIAL_API",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails,
+        naicsOrCategory: item.naics?.[0]?.code ? String(item.naics[0].code) : null,
+        rawPayload: {
+          samId: oppId,
+          docSha256: payloadHash,
+          buyerDomain: "sam.gov",
+        },
+        fetchedAt,
+      });
+
+      if (collected.length >= 12) break;
+    }
+    if (collected.length >= 12) break;
+  }
+
+  return collected;
+}
+
+/**
+ * Harvests live active procurement solicitations from NYC OpenData City Record Online (`dg92-zbpx.json`).
+ */
+export async function harvestUsNycCityRecord(
+  sourceUrl = "https://data.cityofnewyork.us/resource/dg92-zbpx.json",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+  const terms = ["software", "security", "network", "technology"];
+  const seen = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+
+  for (const term of terms) {
+    const u = new URL(sourceUrl);
+    u.searchParams.set("$limit", "10");
+    u.searchParams.set("$order", "due_date DESC");
+    u.searchParams.set("type_of_notice_description", "Solicitation");
+    u.searchParams.set("$q", term);
+
+    let res;
+    try {
+      res = await ssrfSafeFetch(u.toString(), {
+        fetchFn: opts?.fetchFn,
+        dnsLookup: opts?.dnsLookup,
+        timeoutMs: opts?.timeoutMs ?? 12_000,
+        headers: { "User-Agent": DEFAULT_UA, Accept: "application/json" },
+      });
+    } catch {
+      continue;
+    }
+    if (!res.ok) continue;
+
+    let rows: Array<Record<string, any>> = [];
+    try {
+      const parsed = JSON.parse(res.body.toString("utf8"));
+      rows = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      continue;
+    }
+
+    for (const r of rows) {
+      const reqId = String(r.request_id ?? "").trim();
+      const title = stripHtml(String(r.short_title ?? ""), 240);
+      if (!reqId || !title || seen.has(reqId)) continue;
+      if (/\b(?:cancel|cancellation|plumbing|paving|asphalt|landscape|sanctuary|fire alarm|construction of)\b/i.test(title)) {
+        continue;
+      }
+      if (!IT_CYBER_INCLUDE_RE.test(`${title} ${r.category_description ?? ""} ${r.additional_description_1 ?? ""}`)) {
+        continue;
+      }
+
+      const rawDue = r.due_date ? String(r.due_date).trim() : "";
+      const dueDate = rawDue ? new Date(`${rawDue.replace(/Z$/, "")}-05:00`) : null;
+      if (!rawDue || !dueDate || Number.isNaN(dueDate.getTime()) || dueDate.getTime() < now.getTime() || dueDate.getUTCFullYear() > 2035) {
+        continue;
+      }
+
+      seen.add(reqId);
+      const pin = String(r.pin ?? reqId).trim();
+      const agency = String(r.agency_name ?? "City of New York").trim();
+      const email = typeof r.email === "string" && r.email.includes("@") ? r.email.trim() : "";
+      const contactLine = [r.contact_name ? String(r.contact_name).trim() : "", email].filter(Boolean).join(" — ");
+      const desc = stripHtml(String(r.additional_description_1 ?? ""), 600);
+      const detailUrl = `https://a856-cityrecord.nyc.gov/RequestDetail/${encodeURIComponent(reqId)}`;
+
+      out.push({
+        sourceName: opts?.sourceName ?? "NYC OpenData City Record Solicitations",
+        sourceType: "us_nyc_cityrecord",
+        country: "US",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: `NYC-${pin}`,
+        title,
+        buyerOrg: `NYC — ${agency}`,
+        summary: [
+          desc || title,
+          r.category_description ? `Category: ${r.category_description}` : "",
+          contactLine ? `RFP Contact: ${contactLine}` : "",
+        ]
+          .filter(Boolean)
+          .join(" | "),
+        sourceUrl: detailUrl,
+        pdfUrls: [],
+        postedAt: r.start_date ? parseProcurementDateToUtc(`${String(r.start_date).slice(0, 10)} 00:00 EST`, "US") : null,
+        deadlineAt: dueDate.toISOString(),
+        deadlineRaw: `${rawDue.slice(0, 16).replace("T", " ")} EST`,
+        budgetAmount: r.contract_amount ? parseProcurementBudget(String(r.contract_amount), "US").amount : null,
+        budgetCurrency: r.contract_amount ? "USD" : null,
+        budgetRaw: r.contract_amount ? `$${r.contract_amount}` : "Not disclosed on City Record",
+        budgetVerified: Boolean(r.contract_amount),
+        verificationTier: "OFFICIAL_API",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: email ? [email] : [],
+        naicsOrCategory: r.category_description ? String(r.category_description) : null,
+        rawPayload: {
+          requestId: reqId,
+          pin,
+          docSha256: computePayloadHashHex(`${reqId}|${pin}|${title}|${rawDue}`),
+          buyerDomain: "nyc.gov",
+        },
+        fetchedAt,
+      });
+
+      if (out.length >= 10) break;
+    }
+    if (out.length >= 10) break;
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live open US federal cybersecurity funding/RFP opportunities from Grants.gov public search2 API.
+ */
+export async function harvestUsGrantsGov(
+  sourceUrl = "https://api.grants.gov/v1/api/search2",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  let res;
+  try {
+    res = await ssrfSafeFetch(sourceUrl, {
+      method: "POST",
+      fetchFn: opts?.fetchFn,
+      dnsLookup: opts?.dnsLookup,
+      timeoutMs: opts?.timeoutMs ?? 12_000,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": DEFAULT_UA,
+      },
+      body: JSON.stringify({ rows: 8, keyword: "cybersecurity", oppStatuses: "posted" }),
+    });
+  } catch {
+    return [];
+  }
+
+  if (!res.ok) return [];
+  let hits: Array<Record<string, any>> = [];
+  try {
+    const json = JSON.parse(res.body.toString("utf8"));
+    hits = Array.isArray(json?.data?.oppHits) ? json.data.oppHits : [];
+  } catch {
+    return [];
+  }
+
+  const out: RawHarvestedOpportunity[] = [];
+  for (const h of hits) {
+    const id = String(h.id ?? "").trim();
+    const num = String(h.number ?? id).trim();
+    const title = stripHtml(String(h.title ?? ""), 240);
+    if (!id || !title || !IT_CYBER_INCLUDE_RE.test(title)) continue;
+    const closeDateRaw = typeof h.closeDate === "string" && h.closeDate.trim() ? h.closeDate.trim() : null;
+    const parsedClose = closeDateRaw ? parseProcurementDateToUtc(closeDateRaw, "US") : null;
+    if (parsedClose && new Date(parsedClose).getTime() < now.getTime()) continue;
+
+    out.push({
+      sourceName: opts?.sourceName ?? "Grants.gov Federal Cyber Grants API",
+      sourceType: "us_grants_gov",
+      country: "US",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: num,
+      title,
+      buyerOrg: String(h.agency ?? h.agencyCode ?? "US Federal Agency").trim(),
+      summary: `Federal Grants.gov Opportunity ${num} — ${title}`,
+      sourceUrl: `https://www.grants.gov/search-results-detail/${encodeURIComponent(id)}`,
+      pdfUrls: [],
+      postedAt: h.openDate ? parseProcurementDateToUtc(String(h.openDate), "US") : null,
+      deadlineAt: parsedClose,
+      deadlineRaw: closeDateRaw ? `${closeDateRaw} EST` : null,
+      budgetAmount: null,
+      budgetCurrency: null,
+      budgetRaw: "Federal grant ceiling",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_API",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: [],
+      naicsOrCategory: null,
+      rawPayload: {
+        grantsId: id,
+        docSha256: computePayloadHashHex(`${id}|${num}|${title}`),
+        buyerDomain: "grants.gov",
+      },
+      fetchedAt,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live active Indian public-sector bank IT / Cybersecurity / NGFW / Backup tenders
+ * from State Bank of India's official procurement portal (`sbi.bank.in`).
+ */
+export async function harvestIndiaSbiTenders(
+  sourceUrl = "https://sbi.bank.in/web/sbi-in-the-news/procurement-news",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes ?? 6 * 1024 * 1024,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      Accept: "text/html,*/*",
+    },
+  });
+  if (!res.ok) throw new Error(`SBI Procurement HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const trMatches = html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi);
+  const out: RawHarvestedOpportunity[] = [];
+  const seen = new Set<string>();
+
+  for (const m of trMatches) {
+    const raw = m[1];
+    const text = stripHtml(raw, 900);
+    if (!text || !/2026|2027/i.test(text)) continue;
+    if (PHYSICAL_NOISE_EXCLUDE_RE.test(text)) continue;
+    if (!IT_CYBER_INCLUDE_RE.test(text)) continue;
+
+    const pdfLinks = [...raw.matchAll(/href=["']([^"']+\.pdf[^"']*)["']/gi)]
+      .map((x) => toSafePublicHttpUrl(x[1], "https://sbi.bank.in"))
+      .filter((u): u is string => Boolean(u));
+    if (pdfLinks.length === 0) continue;
+
+    // Extract SBI notice code (e.g. SBI/GITC/IT-NETWORK TECHNOLOGY/2026/2027/1518 or SBIT/AMC-HW/2026-27/01)
+    const idMatch = /\b((?:SBI|SBIT|ITS|GEM)\/[A-Z0-9 ._-]{2,}(?:\/[A-Z0-9 ._-]{2,}){1,5})\b/i.exec(text);
+    const noticeId = idMatch ? idMatch[1].trim() : computePayloadHashHex(text);
+    if (seen.has(noticeId)) continue;
+
+    // Dates formatted like 30-Nov-2026 22-Dec-2026
+    const dates = [...text.matchAll(/\b(\d{1,2}-[A-Za-z]{3}-20\d{2})\b/g)].map((d) => d[1]);
+    const postedRaw = dates[0] ?? null;
+    const closeRaw = dates[1] ?? dates[0] ?? null;
+    const deadlineAt = closeRaw ? parseProcurementDateToUtc(`${closeRaw} 17:00 IST`, "IN") : null;
+    if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+    // Extract title cleanly from ": REQUEST FOR PROPOSAL ... DD-MMM-YYYY"
+    const colonIdx = text.indexOf(":");
+    let title = colonIdx >= 0 ? text.slice(colonIdx + 1) : text;
+    if (closeRaw) {
+      const dateCut = title.search(/\b\d{1,2}-[A-Za-z]{3}-20\d{2}\b/);
+      if (dateCut > 12) title = title.slice(0, dateCut);
+    }
+    title = title.replace(/\b(?:REQUEST FOR PROPOSAL|TENDER NOTICE|RFP)\s+FOR\s+/i, "RFP: ").trim().slice(0, 220);
+    if (title.length < 12) continue;
+
+    const buyerOrg = /^SBI,\s*GITC|^GLOBAL IT CENTRE/i.test(text)
+      ? "State Bank of India — Global IT Centre (GITC)"
+      : "State Bank of India (Public Sector Bank)";
+
+    seen.add(noticeId);
+    out.push({
+      sourceName: opts?.sourceName ?? "SBI Official Procurement & GITC RFPs",
+      sourceType: "in_sbi_procurement",
+      country: "IN",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: noticeId,
+      title,
+      buyerOrg,
+      summary: text.slice(0, 500),
+      sourceUrl: pdfLinks[0],
+      pdfUrls: pdfLinks,
+      postedAt: postedRaw ? parseProcurementDateToUtc(`${postedRaw} 09:00 IST`, "IN") : null,
+      deadlineAt,
+      deadlineRaw: closeRaw ? `${closeRaw} 17:00 IST` : null,
+      budgetAmount: null,
+      budgetCurrency: "INR",
+      budgetRaw: "See SBI RFP PDF",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_PORTAL",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: extractEmailsFromText(text),
+      naicsOrCategory: "Banking IT / Cybersecurity",
+      rawPayload: {
+        portalUrl: sourceUrl,
+        docSha256: computePayloadHashHex(`${noticeId}|${pdfLinks[0]}|${closeRaw ?? ""}`),
+        buyerDomain: "sbi.bank.in",
+      },
+      fetchedAt,
+    });
+
+    if (out.length >= 10) break;
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live active Indian central bank IT / Network / Security RFPs
+ * from Reserve Bank of India (`rbi.org.in`).
+ */
+export async function harvestIndiaRbiTenders(
+  sourceUrl = "https://www.rbi.org.in/Scripts/bs_viewTenders.aspx",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      Accept: "text/html,*/*",
+    },
+  });
+  if (!res.ok) throw new Error(`RBI Tenders HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const out: RawHarvestedOpportunity[] = [];
+  const seen = new Set<string>();
+
+  for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const raw = m[1];
+    const text = stripHtml(raw, 700);
+    if (!text || text.length < 30 || PHYSICAL_NOISE_EXCLUDE_RE.test(text)) continue;
+    if (!IT_CYBER_INCLUDE_RE.test(text)) continue;
+
+    const pdfLinks = [...raw.matchAll(/href=["']([^"']+\.pdf[^"']*)["']/gi)]
+      .map((x) => toSafePublicHttpUrl(x[1], "https://www.rbi.org.in"))
+      .filter((u): u is string => Boolean(u));
+    if (pdfLinks.length === 0) continue;
+
+    const dates = [...text.matchAll(/\b([A-Z][a-z]{2}\s+\d{1,2},\s+20\d{2})\b/g)].map((d) => d[1]);
+    const closeRaw = dates.length >= 2 ? dates[dates.length - 1] : dates[0] ?? null;
+    const deadlineAt = closeRaw ? parseProcurementDateToUtc(`${closeRaw} 17:00 IST`, "IN") : null;
+    if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+    const cleanTitle = text
+      .replace(/^[A-Z][a-z]{2}\s+\d{1,2},\s+20\d{2}\s+/, "")
+      .replace(/\s+[A-Z][a-z]{2}\s+\d{1,2},\s+20\d{2}(?:\s+\d+\s*kb)?$/i, "")
+      .replace(/\s+\d+\s*kb$/i, "")
+      .trim()
+      .slice(0, 220);
+
+    if (cleanTitle.length < 15 || seen.has(pdfLinks[0])) continue;
+    seen.add(pdfLinks[0]);
+
+    const fileCode = /\/([^/]+)\.PDF/i.exec(pdfLinks[0])?.[1]?.slice(0, 24) ?? computePayloadHashHex(pdfLinks[0]);
+    out.push({
+      sourceName: opts?.sourceName ?? "RBI Official Tenders Portal",
+      sourceType: "in_rbi_tenders",
+      country: "IN",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: `RBI-${fileCode}`,
+      title: cleanTitle,
+      buyerOrg: "Reserve Bank of India (RBI)",
+      summary: text.slice(0, 500),
+      sourceUrl: pdfLinks[0],
+      pdfUrls: pdfLinks,
+      postedAt: dates[0] ? parseProcurementDateToUtc(`${dates[0]} 09:00 IST`, "IN") : null,
+      deadlineAt,
+      deadlineRaw: closeRaw ? `${closeRaw} 17:00 IST` : null,
+      budgetAmount: null,
+      budgetCurrency: "INR",
+      budgetRaw: "See RBI RFP document",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_PORTAL",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: [],
+      naicsOrCategory: "Central Bank IT / Network Security",
+      rawPayload: {
+        portalUrl: sourceUrl,
+        docSha256: computePayloadHashHex(`${fileCode}|${pdfLinks[0]}|${closeRaw ?? ""}`),
+        buyerDomain: "rbi.org.in",
+      },
+      fetchedAt,
+    });
+
+    if (out.length >= 8) break;
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live active Indonesian LPSE tenders from `pengadaan.info/lelang`
+ * (strictly marking entries as `AGGREGATOR_ONLY` with `budgetVerified: false` while linking `.go.id` LPSE packets).
+ */
+export async function harvestIndonesiaPengadaanInfo(
+  sourceUrl = "https://pengadaan.info/lelang",
+  opts?: HarvesterNetworkOpts & { sourceName?: string; maxPages?: number },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+  const maxPages = Math.min(Math.max(1, opts?.maxPages ?? 12), 15);
+  const ua =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  const seenKeys = new Set<string>();
+  const itMatched: RawHarvestedOpportunity[] = [];
+  const generalActive: RawHarvestedOpportunity[] = [];
+
+  for (let page = 1; page <= maxPages; page++) {
+    const pageUrl = page === 1 ? sourceUrl : `${sourceUrl}${sourceUrl.includes("?") ? "&" : "?"}page=${page}`;
+    let res;
+    try {
+      res = await ssrfSafeFetch(pageUrl, {
+        fetchFn: opts?.fetchFn,
+        dnsLookup: opts?.dnsLookup,
+        timeoutMs: opts?.timeoutMs ?? 12_000,
+        headers: { "User-Agent": ua, Accept: "text/html,*/*" },
+      });
+    } catch {
+      break;
+    }
+    if (!res.ok) break;
+
+    const html = res.body.toString("utf8");
+    const chunks = html.split(/<div\s+class="col-md-11">/i).slice(1);
+    if (chunks.length === 0) break;
+
+    for (const chunk of chunks) {
+      const titleMatch = /<h4[^>]*>\s*<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(chunk);
+      const aggHref = titleMatch ? toSafePublicHttpUrl(titleMatch[1], "https://pengadaan.info") : null;
+      const title = titleMatch ? stripHtml(titleMatch[2], 240) : "";
+      if (!title || title.length < 6) continue;
+
+      const lpseMatch = /href=["'](https?:\/\/[^"']*\/eproc\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(chunk);
+      const lpseUrl = lpseMatch ? toSafePublicHttpUrl(lpseMatch[1], "https://pengadaan.info") : null;
+      const dateRange = lpseMatch ? stripHtml(lpseMatch[2], 140) : "";
+      const orgMatch = /<h5[^>]*>([\s\S]*?)<\/h5>/i.exec(chunk);
+      const orgRaw = orgMatch ? stripHtml(orgMatch[1], 180) : "";
+      const satkerMatch = /Satker\s*:\s*([^<\n]+)/i.exec(chunk);
+      const satker = satkerMatch ? stripHtml(satkerMatch[1], 140) : "";
+      const hpsMatch = /(Hps\s*Rp[^<]+)/i.exec(chunk);
+      const hpsRaw = hpsMatch ? stripHtml(hpsMatch[1], 64) : "";
+
+      const tenderIdMatch = /\/(\d{6,14})(?:$|\?|\/)/.exec(lpseUrl ?? "");
+      const tenderId = tenderIdMatch ? `LPSE-${tenderIdMatch[1]}` : `ID-${computePayloadHashHex(title + orgRaw)}`;
+      if (seenKeys.has(tenderId)) continue;
+      seenKeys.add(tenderId);
+
+      const deadlineAt = dateRange ? parseProcurementDateToUtc(`${dateRange} WIB`, "ID") : null;
+      if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+      const budget = parseProcurementBudget(hpsRaw, "ID");
+      const buyerOrg = [orgRaw.replace(/\s*-\s*$/, ""), satker && satker !== "-" ? satker : ""].filter(Boolean).join(" — ") || "LPSE Indonesia";
+      const combined = `${title} ${buyerOrg}`;
+      const isNoise = PHYSICAL_NOISE_EXCLUDE_RE.test(combined) || /\b(?:pembangunan jalan|renovasi|pemeliharaan gedung|jasa keamanan|katering)\b/i.test(title);
+      const isIt = IT_CYBER_INCLUDE_RE.test(combined) || /\b(?:server|jaringan|komputer|laptop|pc|scanner|printer|internet|elektronik)\b/i.test(title);
+
+      const opp: RawHarvestedOpportunity = {
+        sourceName: opts?.sourceName ?? "Pengadaan.info Live LPSE Indonesia",
+        sourceType: "id_pengadaan_info",
+        country: "ID",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: tenderId,
+        title,
+        buyerOrg,
+        summary: `${buyerOrg} — ${title}${hpsRaw ? ` (${hpsRaw})` : ""}${dateRange ? ` [${dateRange} WIB]` : ""}`,
+        sourceUrl: lpseUrl || aggHref || pageUrl,
+        pdfUrls: [],
+        postedAt: null,
+        deadlineAt,
+        deadlineRaw: dateRange ? `${dateRange} WIB` : null,
+        budgetAmount: budget.amount,
+        budgetCurrency: "IDR",
+        budgetRaw: hpsRaw ? `${hpsRaw} (Aggregator HPS — belum terverifikasi primer)` : "Lihat portal LPSE",
+        budgetVerified: false,
+        verificationTier: "AGGREGATOR_ONLY",
+        portalStatus: "verified",
+        language: "id",
+        contactEmails: [],
+        naicsOrCategory: isIt ? "Pengadaan TI / Sistem Informasi" : "Pengadaan Pemerintah Indonesia",
+        rawPayload: {
+          aggregatorUrl: aggHref || pageUrl,
+          lpseUrl: lpseUrl || "",
+        },
+        fetchedAt,
+      };
+
+      if (isIt) {
+        itMatched.push(opp);
+      } else if (!isNoise) {
+        generalActive.push(opp);
+      }
+    }
+    if (itMatched.length >= 8) break;
+  }
+
+  return itMatched.length > 0 ? itMatched.slice(0, 10) : generalActive.slice(0, 6);
+}
+
+/**
+ * Harvests US federal procurement opportunities from SAM.gov Opportunities v2 API.
+ * Cleanly returns `[]` if `SAM_GOV_API_KEY` is not configured.
+ */
+export async function harvestUsSamGov(
+  opts?: HarvesterNetworkOpts & {
+    sourceUrl?: string;
+    sourceName?: string;
+    keywords?: string[];
+    daysBack?: number;
+    limit?: number;
+  },
+): Promise<RawHarvestedOpportunity[]> {
+  const apiKey = opts?.apiKey?.trim() || process.env.SAM_GOV_API_KEY?.trim() || "";
+  if (!apiKey) {
+    return [];
+  }
+
+  const now = opts?.now ?? new Date();
+  const daysBack = Math.max(1, opts?.daysBack ?? 14);
+  const fromDate = new Date(now.getTime() - daysBack * 86_400_000);
+  const fmtUsDate = (d: Date) =>
+    `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}/${d.getUTCFullYear()}`;
+
+  const base = new URL(opts?.sourceUrl || "https://api.sam.gov/opportunities/v2/search");
+  base.searchParams.set("api_key", apiKey);
+  base.searchParams.set("postedFrom", fmtUsDate(fromDate));
+  base.searchParams.set("postedTo", fmtUsDate(now));
+  base.searchParams.set("limit", String(opts?.limit ?? 25));
+  base.searchParams.set("ptype", "o,p,k,r");
+  if (opts?.keywords?.length) {
+    base.searchParams.set("title", opts.keywords.join(" OR "));
+  }
+
+  const res = await ssrfSafeFetch(base.toString(), {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: {
+      Accept: "application/json",
+      "User-Agent": DEFAULT_UA,
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`SAM.gov v2 API HTTP ${res.status}`);
+  }
+
+  const json = JSON.parse(res.body.toString("utf8")) as {
+    opportunitiesData?: Array<Record<string, any>>;
+  };
+  const rows = Array.isArray(json?.opportunitiesData) ? json.opportunitiesData : [];
+  const fetchedAt = now.toISOString();
+
+  return rows.map((opp) => {
+    const noticeId = opp.noticeId ? String(opp.noticeId) : opp.solicitationNumber ? String(opp.solicitationNumber) : null;
+    const rawUiLink = typeof opp.uiLink === "string" ? opp.uiLink : "";
+    const sourceUrl =
+      toSafePublicHttpUrl(rawUiLink, "https://sam.gov") ||
+      (noticeId ? `https://sam.gov/opp/${encodeURIComponent(noticeId)}/view` : "https://sam.gov");
+
+    const resourceLinks = Array.isArray(opp.resourceLinks) ? opp.resourceLinks : [];
+    const pdfUrls: string[] = [];
+    for (const rl of resourceLinks) {
+      const candidate = typeof rl === "string" ? rl : typeof rl?.url === "string" ? rl.url : "";
+      const safe = toSafePublicHttpUrl(candidate, sourceUrl);
+      if (safe && !pdfUrls.includes(safe)) {
+        pdfUrls.push(safe);
+      }
+    }
+
+    const pocs = Array.isArray(opp.pointOfContact) ? opp.pointOfContact : [];
+    const contactEmails = pocs
+      .map((p: any) => (typeof p?.email === "string" ? p.email.trim() : ""))
+      .filter((e: string) => e.includes("@"));
+
+    const awardAmountRaw = opp.award?.amount ?? opp.estimatedTotalValue ?? null;
+    const parsedBudget =
+      typeof awardAmountRaw === "number"
+        ? { amount: awardAmountRaw, currency: "USD" as const, raw: `$${awardAmountRaw}` }
+        : parseProcurementBudget(String(awardAmountRaw ?? ""), "US");
+
+    const buyerOrg =
+      (typeof opp.fullParentPathName === "string" && opp.fullParentPathName.trim()) ||
+      (typeof opp.department === "string" && opp.department.trim()) ||
+      (typeof opp.subTier === "string" && opp.subTier.trim()) ||
+      null;
+
+    const deadlineRaw = opp.responseDeadLine ? String(opp.responseDeadLine) : null;
+
+    return {
+      sourceName: opts?.sourceName ?? "SAM.gov Opportunities v2 API",
+      sourceType: "sam_gov_api",
+      country: "US",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: noticeId || (opp.solicitationNumber ? String(opp.solicitationNumber) : null),
+      title: stripHtml(String(opp.title || "Untitled Federal Opportunity"), 260),
+      buyerOrg,
+      summary: stripHtml(String(opp.description || opp.title || ""), 600),
+      sourceUrl,
+      pdfUrls,
+      postedAt: parseProcurementDateToUtc(opp.postedDate ? String(opp.postedDate) : null, "US"),
+      deadlineAt: parseProcurementDateToUtc(deadlineRaw, "US"),
+      deadlineRaw,
+      budgetAmount: parsedBudget.amount,
+      budgetCurrency: parsedBudget.amount !== null ? "USD" : null,
+      budgetRaw: parsedBudget.raw,
+      budgetVerified: parsedBudget.amount !== null,
+      verificationTier: "OFFICIAL_API",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails,
+      naicsOrCategory: opp.naicsCode ? String(opp.naicsCode) : null,
+      rawPayload: {
+        noticeId,
+        solicitationNumber: opp.solicitationNumber ?? null,
+        type: opp.type ?? null,
+        baseType: opp.baseType ?? null,
+        setAside: opp.typeOfSetAsideDescription ?? opp.typeOfSetAside ?? null,
+      },
+      fetchedAt,
+    };
+  });
+}
+
+/**
+ * Harvests US state/local procurement RSS/Atom feeds or APEX HTML bid-match pages
+ * (normalizing Washington APEX opportunities to `BUYER_ATTRIBUTED`).
+ */
+export async function harvestUsApexOrHtml(
+  sourceUrl = "https://washingtonapex.org/resources/bid-match/",
+  opts?: HarvesterNetworkOpts & { sourceName?: string; sourceType?: RfpSourceType },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: {
+      "User-Agent": DEFAULT_UA,
+      Accept: "text/html, application/rss+xml, application/atom+xml, application/xml, */*",
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`US APEX/State feed HTTP ${res.status} (${res.url})`);
+  }
+
+  const text = res.body.toString("utf8");
+  const isApex = /washingtonapex\.org/i.test(res.url) || opts?.sourceType === "us_apex_html";
+  const sourceType: RfpSourceType = opts?.sourceType ?? (isApex ? "us_apex_html" : "us_state_feed");
+  const sourceName =
+    opts?.sourceName ?? (isApex ? "Washington APEX Bid Match" : "US State & Local Procurement Feed");
+
+  if (/<(?:rss|feed|rdf:RDF)\b/i.test(text)) {
+    const entries = extractXmlFeedEntries(text, res.url);
+    return entries.map((entry) => {
+      const combined = `${entry.title} ${entry.description}`;
+      const budget = parseProcurementBudget(combined, "US");
+      const buyerOrg = entry.author || extractFieldByLabel(stripHtml(entry.description, 600), ["Agency", "Buyer", "Issued By"]) || null;
+      const tier: VerificationTier = isApex
+        ? "BUYER_ATTRIBUTED"
+        : isOfficialDomain(entry.link)
+          ? "OFFICIAL_PORTAL"
+          : buyerOrg
+            ? "BUYER_ATTRIBUTED"
+            : "AGGREGATOR_ONLY";
+      return {
+        sourceName,
+        sourceType,
+        country: "US",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: extractNoticeIdFromText(combined),
+        title: entry.title,
+        buyerOrg,
+        summary: stripHtml(entry.description, 480),
+        sourceUrl: entry.link,
+        pdfUrls: entry.pdfUrls,
+        postedAt: parseProcurementDateToUtc(entry.pubDate, "US"),
+        deadlineAt: null,
+        deadlineRaw: null,
+        budgetAmount: budget.amount,
+        budgetCurrency: budget.amount !== null ? "USD" : null,
+        budgetRaw: budget.raw,
+        budgetVerified: budget.amount !== null && tier === "OFFICIAL_PORTAL",
+        verificationTier: tier,
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: extractEmailsFromText(entry.description),
+        naicsOrCategory: null,
+        rawPayload: { feedUrl: res.url },
+        fetchedAt,
+      };
+    });
+  }
+
+  const blocks = extractHtmlOpportunityBlocks(text, res.url);
+  return blocks.map((b) => {
+    const budget = parseProcurementBudget(`${b.title} ${b.budgetText}`, "US");
+    const tier: VerificationTier = isApex
+      ? "BUYER_ATTRIBUTED"
+      : isOfficialDomain(b.link)
+        ? "OFFICIAL_PORTAL"
+        : b.buyerOrg
+          ? "BUYER_ATTRIBUTED"
+          : "AGGREGATOR_ONLY";
+
+    return {
+      sourceName,
+      sourceType,
+      country: "US",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: b.noticeId,
+      title: b.title,
+      buyerOrg: b.buyerOrg || (isApex ? "Washington APEX Attributed Buyer" : null),
+      summary: b.summary,
+      sourceUrl: b.link,
+      pdfUrls: b.pdfUrls,
+      postedAt: parseProcurementDateToUtc(b.postedRaw, "US"),
+      deadlineAt: parseProcurementDateToUtc(b.deadlineRaw, "US"),
+      deadlineRaw: b.deadlineRaw,
+      budgetAmount: budget.amount,
+      budgetCurrency: budget.amount !== null ? "USD" : null,
+      budgetRaw: budget.raw,
+      budgetVerified: budget.amount !== null && tier === "OFFICIAL_PORTAL",
+      verificationTier: tier,
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: b.contactEmails,
+      naicsOrCategory: null,
+      rawPayload: { pageUrl: res.url },
+      fetchedAt,
+    };
+  });
+}
+
+/**
+ * Harvests Indian tender aggregators (e.g. TenderHut).
+ * Always tags aggregator-sourced entries as `AGGREGATOR_ONLY` with `budgetVerified: false`
+ * until corroborated on an official GeM/CPPP portal. Never bypasses CAPTCHAs.
+ */
+export async function harvestIndiaAggregators(
+  sourceUrl = "https://www.tenderhut.in/search?q=cyber+backup+veeam+ransomware",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: {
+      "User-Agent": DEFAULT_UA,
+      Accept: "text/html, application/rss+xml, application/xml, */*",
+    },
+  });
+
+  if (res.status === 403 || res.status === 429) {
+    return [];
+  }
+  if (!res.ok) {
+    throw new Error(`India aggregator HTTP ${res.status} (${res.url})`);
+  }
+
+  const bodyText = res.body.toString("utf8");
+  if (CAPTCHA_OR_BOT_RE.test(bodyText)) {
+    return [];
+  }
+
+  const sourceName = opts?.sourceName ?? "TenderHut India (Cyber / Backup / Veeam)";
+
+  if (/<(?:rss|feed|rdf:RDF)\b/i.test(bodyText)) {
+    return extractXmlFeedEntries(bodyText, res.url).map((entry) => {
+      const combined = `${entry.title} ${entry.description}`;
+      const budget = parseProcurementBudget(combined, "IN");
+      return {
+        sourceName,
+        sourceType: "in_aggregator",
+        country: "IN",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: extractNoticeIdFromText(combined),
+        title: entry.title,
+        buyerOrg: entry.author || null,
+        summary: stripHtml(entry.description, 480),
+        sourceUrl: entry.link,
+        pdfUrls: entry.pdfUrls,
+        postedAt: parseProcurementDateToUtc(entry.pubDate, "IN"),
+        deadlineAt: null,
+        deadlineRaw: null,
+        budgetAmount: budget.amount,
+        budgetCurrency: budget.amount !== null ? "INR" : null,
+        budgetRaw: budget.raw,
+        budgetVerified: false,
+        verificationTier: "AGGREGATOR_ONLY",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: extractEmailsFromText(entry.description),
+        naicsOrCategory: null,
+        rawPayload: { aggregatorUrl: res.url },
+        fetchedAt,
+      };
+    });
+  }
+
+  return extractHtmlOpportunityBlocks(bodyText, res.url).map((b) => {
+    const budget = parseProcurementBudget(`${b.title} ${b.budgetText}`, "IN");
+    return {
+      sourceName,
+      sourceType: "in_aggregator",
+      country: "IN",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: b.noticeId,
+      title: b.title,
+      buyerOrg: b.buyerOrg,
+      summary: b.summary,
+      sourceUrl: b.link,
+      pdfUrls: b.pdfUrls,
+      postedAt: parseProcurementDateToUtc(b.postedRaw, "IN"),
+      deadlineAt: parseProcurementDateToUtc(b.deadlineRaw, "IN"),
+      deadlineRaw: b.deadlineRaw,
+      budgetAmount: budget.amount,
+      budgetCurrency: budget.amount !== null ? "INR" : null,
+      budgetRaw: budget.raw,
+      budgetVerified: false,
+      verificationTier: "AGGREGATOR_ONLY",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: b.contactEmails,
+      naicsOrCategory: null,
+      rawPayload: { aggregatorUrl: res.url },
+      fetchedAt,
+    };
+  });
+}
+
+/**
+ * Executes a polite 12-second bounded SSRF probe against India GeM / CPPP portal URLs.
+ * Never solves or bypasses CAPTCHAs: cleanly degrades on CAPTCHA, HTTP 403/429/5xx,
+ * or timeout to `portalStatus: 'unverified_timeout'`, `verificationTier: 'AGGREGATOR_ONLY'`,
+ * `budgetVerified: false`.
+ */
+export async function probeIndiaGemCppp(
+  targetUrl: string,
+  opts?: HarvesterNetworkOpts,
+): Promise<GemCpppProbeResult> {
+  const boundedTimeoutMs = Math.min(Math.max(100, opts?.timeoutMs ?? 12_000), 12_000);
+
+  let res;
+  try {
+    res = await ssrfSafeFetch(targetUrl, {
+      fetchFn: opts?.fetchFn,
+      dnsLookup: opts?.dnsLookup,
+      timeoutMs: boundedTimeoutMs,
+      maxBytes: opts?.maxBytes ?? 5 * 1024 * 1024,
+      headers: {
+        "User-Agent": DEFAULT_UA,
+        Accept: "text/html,application/pdf,application/json,*/*",
+      },
+    });
+  } catch (err) {
+    if (err instanceof SsrfBlockedError) {
+      throw err;
+    }
+    return {
+      portalStatus: "unverified_timeout",
+      verificationTier: "AGGREGATOR_ONLY",
+      budgetVerified: false,
+      url: targetUrl,
+      statusCode: null,
+      reason: err instanceof Error ? err.message : String(err),
+      pdfUrls: [],
+      externalNoticeId: null,
+      title: null,
+      buyerOrg: null,
+      budgetAmount: null,
+      budgetCurrency: null,
+      deadlineAt: null,
+      deadlineRaw: null,
+    };
+  }
+
+  if (res.status === 403 || res.status === 401 || res.status === 429 || !res.ok) {
+    return {
+      portalStatus: "unverified_timeout",
+      verificationTier: "AGGREGATOR_ONLY",
+      budgetVerified: false,
+      url: res.url,
+      statusCode: res.status,
+      reason: `Official portal returned HTTP ${res.status}; skipping bypass.`,
+      pdfUrls: [],
+      externalNoticeId: null,
+      title: null,
+      buyerOrg: null,
+      budgetAmount: null,
+      budgetCurrency: null,
+      deadlineAt: null,
+      deadlineRaw: null,
+    };
+  }
+
+  if (isValidPdfMagicBytes(res.body)) {
+    return {
+      portalStatus: "verified",
+      verificationTier: "OFFICIAL_PORTAL",
+      budgetVerified: false,
+      url: res.url,
+      statusCode: res.status,
+      reason: "Official portal PDF document fetched directly.",
+      pdfUrls: [res.url],
+      externalNoticeId: extractNoticeIdFromText(res.url),
+      title: null,
+      buyerOrg: null,
+      budgetAmount: null,
+      budgetCurrency: null,
+      deadlineAt: null,
+      deadlineRaw: null,
+    };
+  }
+
+  const html = res.body.toString("utf8");
+  if (CAPTCHA_OR_BOT_RE.test(html)) {
+    return {
+      portalStatus: "unverified_timeout",
+      verificationTier: "AGGREGATOR_ONLY",
+      budgetVerified: false,
+      url: res.url,
+      statusCode: res.status,
+      reason: "CAPTCHA or anti-bot gate encountered; zero bypass performed.",
+      pdfUrls: [],
+      externalNoticeId: null,
+      title: null,
+      buyerOrg: null,
+      budgetAmount: null,
+      budgetCurrency: null,
+      deadlineAt: null,
+      deadlineRaw: null,
+    };
+  }
+
+  const plain = stripHtml(html, 4_000);
+  const pdfUrls = extractPdfLinksFromHtml(html, res.url);
+  const titleMatch = /<h1[^>]*>([\s\S]*?)<\/h1>|<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = titleMatch ? stripHtml(titleMatch[1] ?? titleMatch[2], 240) : null;
+  const buyerOrg = extractFieldByLabel(plain, [
+    "Ministry",
+    "Department",
+    "Organisation",
+    "Organization",
+    "Buyer",
+  ]);
+  const deadlineRaw = extractFieldByLabel(plain, [
+    "Bid End Date",
+    "Closing Date",
+    "Submission End Date",
+    "Deadline",
+  ]);
+  const budget = parseProcurementBudget(plain, "IN");
+
+  return {
+    portalStatus: "verified",
+    verificationTier: "OFFICIAL_PORTAL",
+    budgetVerified: budget.amount !== null,
+    url: res.url,
+    statusCode: res.status,
+    reason: "Official portal page verified without CAPTCHA gate.",
+    pdfUrls,
+    externalNoticeId: extractNoticeIdFromText(plain),
+    title,
+    buyerOrg,
+    budgetAmount: budget.amount,
+    budgetCurrency: budget.amount !== null ? "INR" : null,
+    deadlineAt: parseProcurementDateToUtc(deadlineRaw, "IN"),
+    deadlineRaw,
+  };
+}
+
+/**
+ * Harvests Indonesian procurement feeds (`inaproc.id`, regional `lpse` SPSE portals as `ACTIVE_TENDER`,
+ * and `sirup.lkpp.go.id` strictly separated as `PLAN_RUP`).
+ * Normalizes WIB (`+07:00`), WITA (`+08:00`), and WIT (`+09:00`) deadlines to UTC ISO timestamps.
+ */
+export async function harvestIndonesiaInaproc(
+  sourceUrl = "https://inaproc.id/",
+  opts?: HarvesterNetworkOpts & {
+    sourceName?: string;
+    sourceType?: RfpSourceType;
+    recordKind?: RfpRecordKind;
+  },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: {
+      "User-Agent": DEFAULT_UA,
+      Accept: "application/json, text/html, application/xml, */*",
+    },
+  });
+
+  if (res.status === 403 || res.status === 429) {
+    return [];
+  }
+  if (!res.ok) {
+    throw new Error(`Indonesia procurement HTTP ${res.status} (${res.url})`);
+  }
+
+  const isSirup =
+    opts?.recordKind === "PLAN_RUP" ||
+    opts?.sourceType === "id_sirup_rup" ||
+    /sirup\.lkpp\.go\.id/i.test(res.url);
+  const recordKind: RfpRecordKind = isSirup ? "PLAN_RUP" : "ACTIVE_TENDER";
+  const sourceType: RfpSourceType =
+    opts?.sourceType ?? (isSirup ? "id_sirup_rup" : /lpse\./i.test(res.url) ? "id_lpse" : "id_inaproc");
+  const sourceName =
+    opts?.sourceName ??
+    (isSirup ? "SiRUP LKPP Rencana Umum Pengadaan (RUP)" : "INAPROC Pengadaan Nasional");
+
+  const bodyText = res.body.toString("utf8");
+  if (CAPTCHA_OR_BOT_RE.test(bodyText)) {
+    return [];
+  }
+
+  const tier: VerificationTier = isOfficialDomain(res.url) ? "OFFICIAL_PORTAL" : "BUYER_ATTRIBUTED";
+  const trimmed = bodyText.trim();
+
+  // Support JSON responses (SPSE DataTables / SiRUP JSON / INAPROC API)
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed) as any;
+    const rows: any[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.data)
+        ? parsed.data
+        : Array.isArray(parsed?.aaData)
+          ? parsed.aaData
+          : Array.isArray(parsed?.items)
+            ? parsed.items
+            : [];
+
+    const out: RawHarvestedOpportunity[] = [];
+    for (const row of rows) {
+      if (Array.isArray(row)) {
+        const kode = row[0] ? String(row[0]).trim() : null;
+        const namaRaw = String(row[1] ?? "");
+        const title = stripHtml(namaRaw, 260);
+        if (!title) continue;
+        const hrefMatch = /href=["']([^"']+)["']/i.exec(namaRaw);
+        const link = (hrefMatch && toSafePublicHttpUrl(hrefMatch[1], res.url)) || res.url;
+        const buyerOrg = row[2] ? stripHtml(String(row[2]), 160) : null;
+        const budgetRawStr = row[3] ? stripHtml(String(row[3]), 120) : "";
+        const deadlineRaw = row[4] ? stripHtml(String(row[4]), 120) : null;
+        const budget = parseProcurementBudget(budgetRawStr, "ID");
+        out.push({
+          sourceName,
+          sourceType,
+          country: "ID",
+          recordKind,
+          externalNoticeId: kode,
+          title,
+          buyerOrg,
+          summary: stripHtml(`${title} — ${buyerOrg ?? ""} ${budgetRawStr}`, 480),
+          sourceUrl: link,
+          pdfUrls: extractPdfLinksFromHtml(namaRaw, res.url),
+          postedAt: null,
+          deadlineAt: parseProcurementDateToUtc(deadlineRaw, "ID"),
+          deadlineRaw,
+          budgetAmount: budget.amount,
+          budgetCurrency: budget.amount !== null ? "IDR" : null,
+          budgetRaw: budget.raw,
+          budgetVerified: budget.amount !== null && tier === "OFFICIAL_PORTAL",
+          verificationTier: tier,
+          portalStatus: "verified",
+          language: "id",
+          contactEmails: [],
+          naicsOrCategory: row[5] ? stripHtml(String(row[5]), 120) : null,
+          rawPayload: { row },
+          fetchedAt,
+        });
+      } else if (row && typeof row === "object") {
+        const title = stripHtml(
+          String(row.nama_paket ?? row.nama ?? row.title ?? row.pkt_nama ?? ""),
+          260,
+        );
+        if (!title) continue;
+        const kode = String(
+          row.kode_rup ?? row.kode_tender ?? row.lls_id ?? row.id ?? row.noticeId ?? "",
+        ).trim() || null;
+        const buyerOrg =
+          stripHtml(String(row.nama_klpd ?? row.klpd ?? row.instansi ?? row.satker ?? row.buyer ?? ""), 160) ||
+          null;
+        const rawBudgetVal =
+          row.pagu ?? row.hps ?? row.nilai_pagu ?? row.budget ?? row.total_pagu ?? null;
+        const budget =
+          typeof rawBudgetVal === "number"
+            ? { amount: rawBudgetVal, currency: "IDR" as const, raw: `Rp ${rawBudgetVal}` }
+            : parseProcurementBudget(String(rawBudgetVal ?? ""), "ID");
+        const deadlineRaw =
+          row.batas_akhir ?? row.akhir_pemasukan ?? row.deadline ?? row.tgl_akhir ?? null;
+        const postedRaw = row.tgl_pengumuman ?? row.tanggal_umumkan ?? row.postedAt ?? null;
+        const link =
+          toSafePublicHttpUrl(String(row.url ?? row.link ?? ""), res.url) || res.url;
+
+        out.push({
+          sourceName,
+          sourceType,
+          country: "ID",
+          recordKind,
+          externalNoticeId: kode,
+          title,
+          buyerOrg,
+          summary: stripHtml(String(row.deskripsi ?? row.uraian ?? title), 480),
+          sourceUrl: link,
+          pdfUrls: Array.isArray(row.pdfUrls)
+            ? row.pdfUrls
+                .map((u: unknown) => toSafePublicHttpUrl(String(u), res.url))
+                .filter((u: string | null): u is string => Boolean(u))
+            : [],
+          postedAt: parseProcurementDateToUtc(postedRaw ? String(postedRaw) : null, "ID"),
+          deadlineAt: parseProcurementDateToUtc(deadlineRaw ? String(deadlineRaw) : null, "ID"),
+          deadlineRaw: deadlineRaw ? String(deadlineRaw) : null,
+          budgetAmount: budget.amount,
+          budgetCurrency: budget.amount !== null ? "IDR" : null,
+          budgetRaw: budget.raw,
+          budgetVerified: budget.amount !== null && tier === "OFFICIAL_PORTAL",
+          verificationTier: tier,
+          portalStatus: "verified",
+          language: "id",
+          contactEmails: [],
+          naicsOrCategory: row.kbli ? String(row.kbli) : row.kategori ? String(row.kategori) : null,
+          rawPayload: row,
+          fetchedAt,
+        });
+      }
+    }
+    return out;
+  }
+
+  return extractHtmlOpportunityBlocks(bodyText, res.url).map((b) => {
+    const budget = parseProcurementBudget(`${b.title} ${b.budgetText}`, "ID");
+    return {
+      sourceName,
+      sourceType,
+      country: "ID",
+      recordKind,
+      externalNoticeId: b.noticeId,
+      title: b.title,
+      buyerOrg: b.buyerOrg,
+      summary: b.summary,
+      sourceUrl: b.link,
+      pdfUrls: b.pdfUrls,
+      postedAt: parseProcurementDateToUtc(b.postedRaw, "ID"),
+      deadlineAt: parseProcurementDateToUtc(b.deadlineRaw, "ID"),
+      deadlineRaw: b.deadlineRaw,
+      budgetAmount: budget.amount,
+      budgetCurrency: budget.amount !== null ? "IDR" : null,
+      budgetRaw: budget.raw,
+      budgetVerified: budget.amount !== null && tier === "OFFICIAL_PORTAL",
+      verificationTier: tier,
+      portalStatus: "verified",
+      language: "id",
+      contactEmails: b.contactEmails,
+      naicsOrCategory: null,
+      rawPayload: { pageUrl: res.url },
+      fetchedAt,
+    };
+  });
+}
+
+function inferCountryFromUrlOrText(url: string, text: string): RfpCountryCode {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host.endsWith(".id")) return "ID";
+    if (host.endsWith(".in")) return "IN";
+    if (host.endsWith(".gov") || host.endsWith(".mil") || host.endsWith(".us")) return "US";
+  } catch {}
+  if (/\b(?:wib|wita|wit|rup|lpse|inaproc|tkdn|kbli)\b|rp\.?\s*\d/i.test(text)) return "ID";
+  if (/\b(?:crore|lakh|gem\/\d{4}|cppp|etenders\.gov\.in|emd)\b|₹/i.test(text)) return "IN";
+  return "US";
+}
+
+/**
+ * Fetches and parses an operator-supplied manual tender webpage or direct PDF URL
+ * using full SSRF protections and PDF magic-byte validation.
+ */
+export async function harvestManualUrl(
+  rawUrl: string,
+  ssrfOpts?: SsrfFetchOptions & {
+    country?: RfpCountryCode;
+    recordKind?: RfpRecordKind;
+  },
+): Promise<ManualHarvestResult> {
+  const fetchedAt = new Date().toISOString();
+  const res = await ssrfSafeFetch(rawUrl, {
+    ...ssrfOpts,
+    headers: {
+      "User-Agent": DEFAULT_UA,
+      Accept: "application/pdf, text/html, application/json, */*",
+      ...(ssrfOpts?.headers ?? {}),
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Manual URL returned HTTP ${res.status} (${res.url})`);
+  }
+
+  const isPdfMagic = isValidPdfMagicBytes(res.body);
+  const claimsPdf =
+    res.contentType.toLowerCase().includes("application/pdf") || /\.pdf(?:[?#]|$)/i.test(res.url);
+
+  if (claimsPdf && !isPdfMagic && !/<html/i.test(res.body.subarray(0, 512).toString("utf8"))) {
+    throw new Error("Manual PDF URL failed %PDF- magic byte verification.");
+  }
+
+  if (isPdfMagic) {
+    const extractedPdf = await extractRfpPdfPages(res.body);
+    const signals = preExtractDeterministicSignals(extractedPdf.extractedPages);
+    const sampleText = extractedPdf.extractedPages.slice(0, 3).map((p) => p.text).join("\n");
+    const country = ssrfOpts?.country ?? inferCountryFromUrlOrText(res.url, sampleText);
+    const recordKind: RfpRecordKind =
+      ssrfOpts?.recordKind ?? (/sirup\.lkpp\.go\.id/i.test(res.url) ? "PLAN_RUP" : "ACTIVE_TENDER");
+
+    const firstLines = sampleText
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length >= 6);
+    const title = firstLines[0]?.slice(0, 220) || `Manual PDF (${new URL(res.url).hostname})`;
+    const budget = parseProcurementBudget(signals.currencies[0]?.quote || sampleText, country);
+    const deadlineRaw = signals.dates[0]?.value ?? null;
+
+    return {
+      sourceName: "Manual PDF URL",
+      sourceType: "manual_url",
+      country,
+      recordKind,
+      externalNoticeId: signals.noticeIds[0]?.value ?? null,
+      title,
+      buyerOrg: extractFieldByLabel(sampleText, ["Agency", "Buyer", "Organization", "Department", "Ministry", "Instansi"]),
+      summary: stripHtml(sampleText, 480),
+      sourceUrl: res.url,
+      pdfUrls: [res.url],
+      postedAt: null,
+      deadlineAt: parseProcurementDateToUtc(deadlineRaw, country),
+      deadlineRaw,
+      budgetAmount: budget.amount,
+      budgetCurrency: budget.currency,
+      budgetRaw: budget.raw,
+      budgetVerified: budget.amount !== null && isOfficialDomain(res.url),
+      verificationTier: isOfficialDomain(res.url) ? "OFFICIAL_PORTAL" : "MANUAL_UPLOAD",
+      portalStatus: "verified",
+      language: country === "ID" ? "id" : "en",
+      contactEmails: signals.emails.map((e) => e.value),
+      naicsOrCategory: null,
+      rawPayload: {
+        totalPages: extractedPdf.totalPages,
+        ocrNeeded: extractedPdf.ocrNeeded,
+        outboundLinksCount: extractedPdf.outboundLinks.length,
+      },
+      fetchedAt,
+      extractedPdf,
+      signals,
+    };
+  }
+
+  const html = res.body.toString("utf8");
+  const plain = stripHtml(html, 4_000);
+  const country = ssrfOpts?.country ?? inferCountryFromUrlOrText(res.url, plain);
+  const recordKind: RfpRecordKind =
+    ssrfOpts?.recordKind ?? (/sirup\.lkpp\.go\.id/i.test(res.url) ? "PLAN_RUP" : "ACTIVE_TENDER");
+
+  const titleMatch = /<h1[^>]*>([\s\S]*?)<\/h1>|<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title =
+    (titleMatch ? stripHtml(titleMatch[1] ?? titleMatch[2], 240) : "") ||
+    `Manual Tender (${new URL(res.url).hostname})`;
+  const buyerOrg = extractFieldByLabel(plain, [
+    "Agency",
+    "Buyer",
+    "Organization",
+    "Issued By",
+    "Department",
+    "Ministry",
+    "Instansi",
+    "Satker",
+  ]);
+  const deadlineRaw = extractFieldByLabel(plain, [
+    "Due Date",
+    "Deadline",
+    "Closing Date",
+    "Response Due",
+    "Batas Akhir",
+  ]);
+  const budget = parseProcurementBudget(plain, country);
+  const tier: VerificationTier = isOfficialDomain(res.url) ? "OFFICIAL_PORTAL" : "MANUAL_UPLOAD";
+
+  return {
+    sourceName: "Manual Web URL",
+    sourceType: "manual_url",
+    country,
+    recordKind,
+    externalNoticeId: extractNoticeIdFromText(plain),
+    title,
+    buyerOrg,
+    summary: stripHtml(plain, 480),
+    sourceUrl: res.url,
+    pdfUrls: extractPdfLinksFromHtml(html, res.url),
+    postedAt: null,
+    deadlineAt: parseProcurementDateToUtc(deadlineRaw, country),
+    deadlineRaw,
+    budgetAmount: budget.amount,
+    budgetCurrency: budget.currency,
+    budgetRaw: budget.raw,
+    budgetVerified: budget.amount !== null && tier === "OFFICIAL_PORTAL",
+    verificationTier: tier,
+    portalStatus: "verified",
+    language: country === "ID" ? "id" : "en",
+    contactEmails: extractEmailsFromText(plain),
+    naicsOrCategory: null,
+    rawPayload: { contentType: res.contentType },
+    fetchedAt,
+  };
+}
+
+type RfpSourceDbRow = {
+  id: string;
+  name: string;
+  country: RfpCountryCode;
+  source_type: RfpSourceType;
+  record_kind: RfpRecordKind;
+  url: string;
+};
+
+/**
+ * Runs all active seeded harvesters for a target country (`US` | `IN` | `ID`) and returns
+ * deduplicated `RawHarvestedOpportunity[]` candidates ready for DB persistence and LangGraph triage.
+ */
+export async function runCountryHarvest(
+  pool: Pool,
+  country: RfpCountryCode,
+  opts?: HarvesterNetworkOpts & { sourceIds?: string[]; skipSeed?: boolean },
+): Promise<RawHarvestedOpportunity[]> {
+  if (!opts?.skipSeed) {
+    await seedRfpSources(pool);
+  }
+
+  const res = await pool.query<RfpSourceDbRow>(
+    `SELECT id, name, country, source_type, record_kind, url
+       FROM rfp_sources_registry
+      WHERE country = $1
+        AND ($2::text[] IS NULL AND is_active = true OR $2::text[] IS NOT NULL AND id = ANY($2::text[]))
+      ORDER BY name ASC`,
+    [country, opts?.sourceIds?.length ? opts.sourceIds : null],
+  );
+
+  const collected: RawHarvestedOpportunity[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const src of res.rows) {
+    try {
+      let items: RawHarvestedOpportunity[] = [];
+      switch (src.source_type) {
+        case "sam_gov_api":
+          items = await harvestUsSamGov({
+            ...opts,
+            sourceUrl: src.url,
+            sourceName: src.name,
+          });
+          break;
+
+        case "us_sam_public":
+          items = await harvestUsSamPublic(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "us_nyc_cityrecord":
+          items = await harvestUsNycCityRecord(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "us_grants_gov":
+          items = await harvestUsGrantsGov(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "us_apex_html":
+        case "us_state_feed":
+          items = await harvestUsApexOrHtml(src.url, {
+            ...opts,
+            sourceName: src.name,
+            sourceType: src.source_type,
+          });
+          break;
+
+        case "in_sbi_procurement":
+          items = await harvestIndiaSbiTenders(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "in_rbi_tenders":
+          items = await harvestIndiaRbiTenders(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "in_aggregator":
+          items = await harvestIndiaAggregators(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "in_gem_cppp_probe": {
+          const probe = await probeIndiaGemCppp(src.url, opts);
+          if (probe.portalStatus === "verified" && (probe.externalNoticeId || probe.pdfUrls.length > 0)) {
+            items = [
+              {
+                sourceName: src.name,
+                sourceType: src.source_type,
+                country: "IN",
+                recordKind: src.record_kind,
+                externalNoticeId: probe.externalNoticeId,
+                title: probe.title || `Official Portal Notice (${probe.externalNoticeId ?? src.name})`,
+                buyerOrg: probe.buyerOrg,
+                summary: probe.reason,
+                sourceUrl: probe.url,
+                pdfUrls: probe.pdfUrls,
+                postedAt: null,
+                deadlineAt: probe.deadlineAt,
+                deadlineRaw: probe.deadlineRaw,
+                budgetAmount: probe.budgetAmount,
+                budgetCurrency: probe.budgetCurrency,
+                budgetRaw: null,
+                budgetVerified: probe.budgetVerified,
+                verificationTier: probe.verificationTier,
+                portalStatus: probe.portalStatus,
+                language: "en",
+                contactEmails: [],
+                naicsOrCategory: null,
+                rawPayload: { statusCode: probe.statusCode, probeReason: probe.reason },
+                fetchedAt: (opts?.now ?? new Date()).toISOString(),
+              },
+            ];
+          }
+          break;
+        }
+
+        case "id_pengadaan_info":
+          items = await harvestIndonesiaPengadaanInfo(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "id_inaproc":
+        case "id_lpse":
+        case "id_sirup_rup":
+          items = await harvestIndonesiaInaproc(src.url, {
+            ...opts,
+            sourceName: src.name,
+            sourceType: src.source_type,
+            recordKind: src.record_kind,
+          });
+          break;
+      }
+
+      for (const item of items) {
+        const key = `${item.recordKind}::${item.sourceUrl}::${(item.externalNoticeId ?? item.title).toLowerCase()}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          collected.push(item);
+        }
+      }
+
+      await pool
+        .query(
+          `UPDATE rfp_sources_registry
+              SET last_ok_at = NOW(), last_error = NULL, fail_count = 0, updated_at = NOW()
+            WHERE id = $1`,
+          [src.id],
+        )
+        .catch(() => {});
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await pool
+        .query(
+          `UPDATE rfp_sources_registry
+              SET last_error = $2, fail_count = COALESCE(fail_count, 0) + 1, updated_at = NOW()
+            WHERE id = $1`,
+          [src.id, msg.slice(0, 500)],
+        )
+        .catch(() => {});
+    }
+  }
+
+  return collected;
+}
