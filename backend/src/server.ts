@@ -128,9 +128,11 @@ async function enforceRbacAndQuota(
   if (
     (pathname.startsWith("/api/knowledge-brain") && pathname !== "/api/knowledge-brain/test-retrieval") ||
     pathname === "/api/linkedin-skills/memory" ||
-    pathname === "/api/linkedin-skills/knowledge-docs"
+    pathname === "/api/linkedin-skills/knowledge-docs" ||
+    pathname === "/api/cyber-incidents/config" ||
+    pathname.startsWith("/api/cyber-incidents/capabilities")
   ) {
-    assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can modify Shared Brand Brain settings and knowledge.");
+    assertRole(actor, ["admin", "approver"], "Only Admins or Approvers can modify Shared Brand Brain settings, capability registry, and GTM configuration.");
   }
 
   if (
@@ -294,6 +296,7 @@ async function initialize() {
     ["024_company_management", "../db/024_company_management.sql"],
     ["025_company_careers_v2", "../db/025_company_careers_v2.sql"],
     ["026_contact_inquiries", "../db/026_contact_inquiries.sql"],
+    ["027_cyber_incidents_sales_queue", "../db/027_cyber_incidents_sales_queue.sql"],
   ];
 
   for (const [name, relPath] of migrations) {
@@ -402,7 +405,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       return;
     }
     if (url.pathname === "/api/cyber-incidents" || url.pathname.startsWith("/api/cyber-incidents/")) {
-      await handleCyberIncidents(request, response, url, ownerOid, pool ?? null, { triggeredByName: actor.name });
+      await handleCyberIncidents(request, response, url, ownerOid, pool ?? null, { triggeredByName: actor.name, actor });
       maybeAuditAction(actor, reqMethod, url.pathname);
       return;
     }

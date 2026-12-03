@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { QueryResult, QueryResultRow } from "pg";
+import { isLoopbackDevOrigin } from "./newsletter";
 import type { CurrentUser } from "./types";
 
 export type QueryFn = <T extends QueryResultRow>(
@@ -124,11 +125,11 @@ export const DEFAULT_COMPANY_PROFILE: Omit<CompanyProfileRow, "id" | "updated_at
     "A world where every enterprise is prepared to recover from any disruption.",
   story_heading: "We helped build data protection. Now we're reimagining business recovery.",
   story_lead:
-    "After years of building enterprise data protection and cyber recovery technologies, our founders, Tejas Pandit and Ravi Chitloor, recognized a fundamental gap.",
+    "After decades of building enterprise data protection and cyber recovery technologies, our founders, Tejas Pandit and Ravi Chitloor, saw an opportunity to solve a challenge that extended far beyond individual technologies.",
   story_paragraphs: [
-    "Organizations had invested significantly in backup, disaster recovery, cybersecurity and business continuity. Yet these investments often operated across disconnected teams, technologies and processes.",
-    "Protecting data was no longer enough. Organizations needed to know whether their business could actually recover.",
-    "Founded in 2025, MeshDefend was born from this conviction. By combining decades of enterprise infrastructure expertise with the power of agentic AI, we are building a new approach to resilience operations, one that brings Business, IT and Security together.",
+    "Enterprises had invested in sophisticated tools, skilled teams and established processes. Yet the responsibility for resilience remained fragmented across organizational and technological boundaries.",
+    "Resilience is a shared business responsibility, but it has traditionally been managed in silos.",
+    "MeshDefend was founded in 2025 to change that. By combining deep enterprise technology expertise with agentic AI, we are building a unified operational layer that connects Business, IT and Security.",
   ],
   why_name_title: "Why the name MeshDefend?",
   why_name_body:
@@ -271,8 +272,8 @@ export const DEFAULT_SEED_MILESTONES: Array<{
   {
     chapter_label: "",
     date_label: "Before 2025",
-    title: "Building the foundations of enterprise data protection",
-    description: "Decades of experience across Data Domain, EMC and Dell Technologies.",
+    title: "Decades in enterprise technology",
+    description: "Building and scaling enterprise technologies across Data Domain, EMC and Dell Technologies.",
     is_highlight: false,
     is_published: true,
     sort_order: 10,
@@ -280,9 +281,8 @@ export const DEFAULT_SEED_MILESTONES: Array<{
   {
     chapter_label: "",
     date_label: "January 2025",
-    title: "MeshDefend is born",
-    description:
-      "Founded with a vision to transform enterprise infrastructure operations through agentic AI.",
+    title: "The beginning of MeshDefend",
+    description: "Turning a shared conviction into a company.",
     is_highlight: false,
     is_published: true,
     sort_order: 20,
@@ -299,8 +299,8 @@ export const DEFAULT_SEED_MILESTONES: Array<{
   {
     chapter_label: "",
     date_label: "2026",
-    title: "Introducing Agent Mesh™",
-    description: "Bringing agentic AI into enterprise resilience operations.",
+    title: "From vision to platform",
+    description: "Introducing Agent Mesh™ and bringing agentic AI into enterprise resilience operations.",
     is_highlight: false,
     is_published: true,
     sort_order: 40,
@@ -308,9 +308,8 @@ export const DEFAULT_SEED_MILESTONES: Array<{
   {
     chapter_label: "",
     date_label: "Today and beyond",
-    title: "Building ResOC™",
-    description:
-      "Advancing continuous business recovery readiness and end-to-end business recovery.",
+    title: "Building a new category",
+    description: "Establishing resilience operations as a distinct enterprise discipline.",
     is_highlight: true,
     is_published: true,
     sort_order: 50,
@@ -769,7 +768,9 @@ export function buildCompanyPublicCorsHeaders(
 
   const normalizedOrigin = (origin ?? "").trim().replace(/\/+$/, "");
   if (normalizedOrigin) {
-    const matched = allowed.some((c) => c.toLowerCase() === normalizedOrigin.toLowerCase());
+    const matched =
+      isLoopbackDevOrigin(normalizedOrigin) ||
+      allowed.some((c) => c.toLowerCase() === normalizedOrigin.toLowerCase());
     if (matched) {
       headers["Access-Control-Allow-Origin"] = origin!.trim();
     }

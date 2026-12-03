@@ -18,6 +18,13 @@ import {
   seedIncidentSources,
   startBackfill180dBackground,
 } from "../services/incident-pipeline.js";
+import type { ActorContext } from "../lib/team-rbac.js";
+import {
+  handleCyberIncidentsV2Route,
+  handleV2CsvExport,
+  hydrateSalesQueueRows,
+  loadSalesQueueKpis,
+} from "./cyber-incidents-v2.js";
 
 const VALID_TRIAGE_STATUSES = new Set([
   "new",
@@ -53,6 +60,7 @@ export type CyberIncidentRouteDeps = {
   getBackfillStatus?: typeof getBackfill180dStatus;
   startBackfill180d?: typeof startBackfill180dBackground;
   triggeredByName?: string;
+  actor?: ActorContext;
 };
 
 const syncState: {
@@ -147,6 +155,29 @@ export async function handleCyberIncidents(
         ci.source_count DESC,
         ci.last_seen_at DESC`;
     }
+    if (sort === "priority" || sort === "priority_queue") {
+      return `
+        CASE COALESCE(ci.recommended_next_action, 'INVESTIGATE')
+          WHEN 'OUTREACH_READY' THEN 6
+          WHEN 'INVESTIGATE' THEN 5
+          WHEN 'DEFER' THEN 4
+          WHEN 'MONITOR' THEN 3
+          WHEN 'UNCLASSIFIED' THEN 2
+          ELSE 1
+        END DESC,
+        CASE COALESCE(ci.commercial_priority, 'UNRATED')
+          WHEN 'P1' THEN 5 WHEN 'P2' THEN 4 WHEN 'P3' THEN 3 WHEN 'UNRATED' THEN 2 ELSE 1
+        END DESC,
+        ci.last_material_update_at DESC NULLS LAST,
+        ci.reported_date DESC,
+        ci.id DESC`;
+    }
+    if (sort === "company") {
+      return `LOWER(ci.victim) ASC, ci.last_material_update_at DESC NULLS LAST, ci.id DESC`;
+    }
+    if (sort === "material_update") {
+      return `ci.last_material_update_at DESC NULLS LAST, ci.reported_date DESC, ci.id DESC`;
+    }
     return `
       ci.reported_date DESC,
       CASE ci.deep_brief_status WHEN 'ready' THEN 1 ELSE 0 END DESC,
@@ -182,6 +213,16 @@ export async function handleCyberIncidents(
     const savedOnly = url.searchParams.get("saved")?.trim().toLowerCase() === "true";
     const savedScope = url.searchParams.get("savedScope")?.trim().toLowerCase() === "my" ? "my" : "team";
     const q = url.searchParams.get("q")?.trim() || "";
+    const viewParam = url.searchParams.get("view")?.trim().toLowerCase() || "";
+    const relevanceParam = url.searchParams.get("relevance")?.trim().toUpperCase() || "ALL";
+    const strategicRelevanceParam = url.searchParams.get("strategicRelevance")?.trim().toUpperCase() || "ALL";
+    const industryParam = url.searchParams.get("industry")?.trim() || "all";
+    const impactParam = url.searchParams.get("impact")?.trim().toUpperCase() || "ALL";
+    const recoveryParam = url.searchParams.get("recovery")?.trim().toUpperCase() || "ALL";
+    const priorityParam = url.searchParams.get("priority")?.trim().toUpperCase() || "ALL";
+    const actionParam = url.searchParams.get("action")?.trim().toUpperCase() || "ALL";
+    const ownerFilter = url.searchParams.get("owner")?.trim() || "ALL";
+    const dateField = url.searchParams.get("dateField")?.trim().toLowerCase() || "reported";
     const maxLimit = opts?.maxLimit ?? 500;
     const defaultLimit = opts?.defaultLimit ?? 120;
     const limitRaw = Number.parseInt(url.searchParams.get("limit") || String(defaultLimit), 10);
@@ -192,22 +233,27 @@ export async function handleCyberIncidents(
     const params: any[] = [];
     const conditions: string[] = [];
 
+    const dateExpr =
+      dateField === "material_update"
+        ? `COALESCE(ci.last_material_update_at::date, ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date)`
+        : dateField === "disclosure"
+          ? `COALESCE(ci.first_disclosure_at::date, ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date)`
+          : dateField === "event_date"
+            ? `COALESCE(ci.event_date_start, ci.incident_date, ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date)`
+            : `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date)`;
+
     if (dateFrom) {
       params.push(dateFrom);
-      conditions.push(
-        `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date) >= $${params.length}::date`,
-      );
+      conditions.push(`${dateExpr} >= $${params.length}::date`);
     }
     if (dateTo) {
       params.push(dateTo);
-      conditions.push(
-        `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date) <= $${params.length}::date`,
-      );
+      conditions.push(`${dateExpr} <= $${params.length}::date`);
     }
     if (!hasCustomRange && !isAllDays && days > 0) {
       params.push(days);
       conditions.push(
-        `COALESCE(ci.reported_date, (ci.first_seen_at AT TIME ZONE 'UTC')::date) >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $${params.length}))`,
+        `${dateExpr} >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $${params.length}))`,
       );
     }
 
@@ -268,14 +314,87 @@ export async function handleCyberIncidents(
     if (triage !== "all") {
       params.push(triage);
       conditions.push(`ci.triage_status = $${params.length}`);
-    } else if (!savedOnly) {
+    } else if (!savedOnly && viewParam !== "all" && viewParam !== "archived") {
       conditions.push(`ci.triage_status <> 'dismissed' AND ci.next_action <> 'DISMISS'`);
+    }
+    if (viewParam) {
+      conditions.push(`ci.merged_into_incident_id IS NULL`);
+      if (viewParam === "qualified") {
+        conditions.push(
+          `NOT COALESCE(ci.manual_archived, false) AND COALESCE(ci.commercial_priority, 'UNRATED') IN ('P1', 'P2') AND COALESCE(ci.current_relevance, 'UNKNOWN') IN ('HIGH', 'POTENTIAL')`,
+        );
+      } else if (viewParam === "outreach_ready") {
+        params.push(ownerOid);
+        conditions.push(
+          `NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'OUTREACH_READY' AND (ci.engagement_status = 'UNCLAIMED' OR EXISTS (SELECT 1 FROM cyber_incident_outreach_workflows wf WHERE wf.incident_id = ci.id AND wf.owner_oid = $${params.length}))`,
+        );
+      } else if (viewParam === "research") {
+        conditions.push(`NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'INVESTIGATE'`);
+      } else if (viewParam === "monitor_deferred") {
+        conditions.push(`NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action IN ('MONITOR', 'DEFER')`);
+      } else if (viewParam === "recent_updates") {
+        conditions.push(`NOT COALESCE(ci.manual_archived, false) AND COALESCE(ci.material_update_count, 0) > 0`);
+      } else if (viewParam === "archived") {
+        conditions.push(
+          `(COALESCE(ci.manual_archived, false) = true OR ci.recommended_next_action = 'ARCHIVE' OR ci.triage_status IN ('dismissed', 'archived'))`,
+        );
+      }
+    }
+    if (relevanceParam !== "ALL") {
+      params.push(relevanceParam);
+      conditions.push(`ci.current_relevance = $${params.length}`);
+    }
+    if (strategicRelevanceParam !== "ALL") {
+      params.push(strategicRelevanceParam);
+      conditions.push(`ci.strategic_relevance = $${params.length}`);
+    }
+    if (industryParam !== "all") {
+      params.push(industryParam);
+      conditions.push(
+        `(ci.sector ILIKE '%' || $${params.length} || '%' OR EXISTS (SELECT 1 FROM cyber_companies cc WHERE cc.id = ci.company_id AND cc.industry ILIKE '%' || $${params.length} || '%'))`,
+      );
+    }
+    if (impactParam !== "ALL") {
+      params.push(impactParam);
+      conditions.push(`ci.business_impact_status = $${params.length}`);
+    }
+    if (recoveryParam !== "ALL") {
+      params.push(recoveryParam);
+      conditions.push(`ci.recovery_status_enum = $${params.length}`);
+    }
+    if (priorityParam !== "ALL") {
+      params.push(priorityParam);
+      conditions.push(`ci.commercial_priority = $${params.length}`);
+    }
+    if (actionParam !== "ALL") {
+      params.push(actionParam);
+      conditions.push(`ci.recommended_next_action = $${params.length}`);
+    }
+    if (ownerFilter !== "ALL") {
+      if (ownerFilter === "UNCLAIMED") {
+        conditions.push(`COALESCE(ci.engagement_status, 'UNCLAIMED') = 'UNCLAIMED'`);
+      } else if (ownerFilter === "MINE") {
+        params.push(ownerOid);
+        conditions.push(
+          `EXISTS (SELECT 1 FROM cyber_incident_outreach_workflows wf WHERE wf.incident_id = ci.id AND wf.owner_oid = $${params.length})`,
+        );
+      } else if (ownerFilter === "CLAIMED_OTHER") {
+        params.push(ownerOid);
+        conditions.push(
+          `EXISTS (SELECT 1 FROM cyber_incident_outreach_workflows wf WHERE wf.incident_id = ci.id AND wf.owner_oid IS NOT NULL AND wf.owner_oid <> $${params.length})`,
+        );
+      } else {
+        params.push(ownerFilter);
+        conditions.push(
+          `EXISTS (SELECT 1 FROM cyber_incident_outreach_workflows wf WHERE wf.incident_id = ci.id AND wf.owner_oid = $${params.length})`,
+        );
+      }
     }
     if (q) {
       params.push(q);
       const pIdx = params.length;
       conditions.push(
-        `(ci.title ILIKE '%' || $${pIdx} || '%' OR ci.victim ILIKE '%' || $${pIdx} || '%' OR ci.summary ILIKE '%' || $${pIdx} || '%' OR ci.verified_attack_facts ILIKE '%' || $${pIdx} || '%' OR ci.sector ILIKE '%' || $${pIdx} || '%')`,
+        `(ci.title ILIKE '%' || $${pIdx} || '%' OR ci.victim ILIKE '%' || $${pIdx} || '%' OR ci.summary ILIKE '%' || $${pIdx} || '%' OR ci.verified_attack_facts ILIKE '%' || $${pIdx} || '%' OR ci.sector ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.affected_services::text, '') ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.factual_summary_short, '') ILIKE '%' || $${pIdx} || '%' OR EXISTS (SELECT 1 FROM cyber_companies cc WHERE cc.id = ci.company_id AND (cc.verified_domain ILIKE '%' || $${pIdx} || '%' OR cc.aliases::text ILIKE '%' || $${pIdx} || '%')))`,
       );
     }
 
@@ -286,11 +405,45 @@ export async function handleCyberIncidents(
     return { days, dateFrom, dateTo, hasCustomRange, savedScope, conditions, params, limit, offset };
   };
 
-  // 1a. GET /api/cyber-incidents/export.csv — Download exact 18-column MeshDefend Excel CSV sheet (or sources registry CSV when view=sources)
+  if (
+    pool &&
+    await handleCyberIncidentsV2Route({
+      request,
+      response,
+      path,
+      method,
+      url,
+      ownerOid,
+      actor: deps.actor,
+      db: pool,
+    })
+  ) {
+    return;
+  }
+
+  // 1a. GET /api/cyber-incidents/export.csv — Supports legacy 18-col sheet + v2 opportunities/updates/evidence CSVs
   if (method === "GET" && path === "/api/cyber-incidents/export.csv") {
     const db = requirePool(pool);
     await seedSources(db);
     const dateStamp = new Date().toISOString().slice(0, 10);
+    const exportTypeParam = (url.searchParams.get("type") || "legacy").trim().toLowerCase();
+    const exportScopeParam = (url.searchParams.get("scope") || "filtered").trim().toLowerCase();
+    const idsParam = (url.searchParams.get("ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
+
+    if (exportTypeParam === "opportunities" || exportTypeParam === "updates" || exportTypeParam === "evidence") {
+      const { conditions, params } = buildFilterQuery({ maxLimit: 5000, defaultLimit: 5000 });
+      await handleV2CsvExport({
+        db,
+        exportType: exportTypeParam,
+        scope: exportScopeParam === "selected" ? "selected" : exportScopeParam === "all" ? "all" : "filtered",
+        selectedIds: idsParam,
+        conditions,
+        params,
+        orderBy: resolveOrderByClause(),
+        response,
+      });
+      return;
+    }
 
     if (url.searchParams.get("view") === "sources") {
       const srcRowsRes = await db.query<{
@@ -567,8 +720,13 @@ export async function handleCyberIncidents(
       }
     }
 
+    const [hydratedIncidents, v2Kpis] = await Promise.all([
+      hydrateSalesQueueRows(db, incidents, ownerOid),
+      loadSalesQueueKpis(db, ownerOid),
+    ]);
+
     return sendJson(response, 200, {
-      incidents: incidents.map(({ _total_count, ...inc }) => {
+      incidents: hydratedIncidents.map(({ _total_count, ...inc }) => {
         const mine = mySavedMap.get(inc.id);
         const shared = teamSavedMap.get(inc.id);
         return {
@@ -593,6 +751,7 @@ export async function handleCyberIncidents(
         sourcesActive: Number(srcStats.sources_active ?? 0),
         sourcesHealthy: Number(srcStats.sources_healthy ?? 0),
         activeAlerts: Number(srcStats.active_alerts ?? 0),
+        ...v2Kpis,
       },
     });
   }
@@ -651,11 +810,13 @@ export async function handleCyberIncidents(
     const db = requirePool(pool);
     await seedSources(db);
     const res = await db.query(
-      `SELECT id, name, source_type, url, layer, tier, country_focus, lang,
-              is_active, requires_attribution, commercial_restricted, is_custom,
-              last_ok_at, last_item_at, fail_count, consecutive_zero_runs, last_error, updated_at
-         FROM incident_sources_registry
-        ORDER BY tier ASC, layer ASC, name ASC`,
+      `SELECT r.id, r.name, r.source_type, r.url, r.layer, r.tier, r.country_focus, r.lang,
+              r.is_active, r.requires_attribution, r.commercial_restricted, r.is_custom,
+              r.last_ok_at, r.last_item_at, r.fail_count, r.consecutive_zero_runs, r.last_error, r.updated_at,
+              c.last_attempted_at, c.last_succeeded_at, c.last_item_count, c.last_unique_count
+         FROM incident_sources_registry r
+         LEFT JOIN incident_source_checkpoints c ON c.source_id = r.id
+        ORDER BY r.tier ASC, r.layer ASC, r.name ASC`,
     );
     return sendJson(response, 200, { sources: res.rows });
   }

@@ -26,6 +26,17 @@ test("buildContactCorsHeaders allows MeshDefend origins cleanly", () => {
   const blocked = buildContactCorsHeaders("https://evil.example", "https://meshdefend.ai");
   assert.equal(blocked["Access-Control-Allow-Origin"], undefined);
 
+  for (const localOrig of [
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:5173",
+    "http://127.0.0.1:4321",
+    "http://[::1]:3005",
+  ]) {
+    const localCors = buildContactCorsHeaders(localOrig, "https://meshdefend.ai");
+    assert.equal(localCors["Access-Control-Allow-Origin"], localOrig);
+  }
+
   assert.equal(resolveContactRecipient(undefined), "tejas.pandit@meshdefend.ai");
   assert.equal(resolveContactSender(undefined), DEFAULT_CONTACT_FROM_EMAIL);
   assert.equal(

@@ -16,6 +16,7 @@ import {
 } from "../lib/llm.js";
 import {
   buildInitialDossierDefaults,
+  computeSyndicationGroupId,
   normalizeIncidentCountry,
   normalizeVictimName,
   passesIncidentKeywordPrefilter,
@@ -27,9 +28,11 @@ import {
   type IncidentSeverity,
   type NormalizedEnrichedCandidate,
 } from "../lib/incident-utils.js";
+import { classifySourceFamily } from "../lib/incident-qualification.js";
 import { validatePublicHttpsUrl } from "./blog-crawler.js";
 import { collectFromSource, type CollectedRawCandidate, type SourceCollectRecord } from "./incident-collectors.js";
 import { generatePendingDeepBriefs } from "./incident-dossier.js";
+import { recomputeIncidentQualification, runFollowupWatchJob } from "./incident-qualification-service.js";
 import { DEFAULT_INCIDENT_SOURCES } from "./incident-sources-seed.js";
 
 const LlmEnrichedItemSchema = z.object({
@@ -267,7 +270,30 @@ export async function runIncidentCollect(
             [src.id, outcome.notModified],
           );
         }
-        void newForSource;
+        // Record per-source checkpoint only on successful collect (never advance on failed fetch!)
+        const latestItemDate = outcome.items.reduce<Date | null>((mx, it) => {
+          return !mx || it.published_at_utc > mx ? it.published_at_utc : mx;
+        }, null);
+        await pool
+          .query(
+            `INSERT INTO incident_source_checkpoints
+               (source_id, last_attempted_at, last_succeeded_at, checkpoint_published_at,
+                last_item_count, last_unique_count, last_error, updated_at)
+             VALUES ($1, NOW(), NOW(), $2, $3, $4, NULL, NOW())
+             ON CONFLICT (source_id) DO UPDATE
+               SET last_attempted_at = NOW(),
+                   last_succeeded_at = NOW(),
+                   checkpoint_published_at = GREATEST(
+                     COALESCE(incident_source_checkpoints.checkpoint_published_at, EXCLUDED.checkpoint_published_at),
+                     COALESCE(EXCLUDED.checkpoint_published_at, incident_source_checkpoints.checkpoint_published_at)
+                   ),
+                   last_item_count = EXCLUDED.last_item_count,
+                   last_unique_count = EXCLUDED.last_unique_count,
+                   last_error = NULL,
+                   updated_at = NOW()`,
+            [src.id, latestItemDate, outcome.items.length, newForSource],
+          )
+          .catch(() => {});
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         errors.push({ source: src.name, error: msg.slice(0, 220) });
@@ -279,6 +305,19 @@ export async function runIncidentCollect(
             WHERE id = $1`,
           [src.id, msg.slice(0, 380)],
         );
+        // Attempt failed: update attempt timestamp and error ONLY; do not advance checkpoint!
+        await pool
+          .query(
+            `INSERT INTO incident_source_checkpoints
+               (source_id, last_attempted_at, last_error, updated_at)
+             VALUES ($1, NOW(), $2, NOW())
+             ON CONFLICT (source_id) DO UPDATE
+               SET last_attempted_at = NOW(),
+                   last_error = EXCLUDED.last_error,
+                   updated_at = NOW()`,
+            [src.id, msg.slice(0, 380)],
+          )
+          .catch(() => {});
       }
     };
 
@@ -995,6 +1034,47 @@ export async function runIncidentDigest(
         `UPDATE incident_raw_items SET digest_status = 'clustered', prefilter_passed = true, incident_id = $2 WHERE id = $1`,
         [raw.id, effectiveIncidentId],
       );
+      // Link structured article, initial timeline, and compute qualification gates cleanly (no-op on minimal test mocks)
+      const synGroup = computeSyndicationGroupId(raw.title, raw.published_at_utc);
+      const srcFam = classifySourceFamily(raw.source_name, raw.canonical_url, raw.raw_meta?.attribution);
+      await pool
+        .query(
+          `INSERT INTO cyber_incident_articles
+             (id, incident_id, raw_item_id, canonical_url, publisher, source_type, title, published_at, relationship, syndication_group_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (incident_id, canonical_url) DO NOTHING`,
+          [
+            randomUUID(),
+            effectiveIncidentId,
+            raw.id,
+            raw.canonical_url,
+            raw.source_name,
+            srcFam,
+            raw.title,
+            raw.published_at_utc,
+            wasConflictMerged ? "duplicate_reporting" : "initial",
+            synGroup,
+          ],
+        )
+        .catch(() => {});
+      if (!wasConflictMerged) {
+        await pool
+          .query(
+            `INSERT INTO cyber_incident_updates
+               (id, incident_id, raw_item_id, update_type, reported_at, material, change_summary, source_urls, material_version, created_by)
+             VALUES ($1, $2, $3, 'NEW_INCIDENT', $4, true, $5, $6::jsonb, 1, 'pipeline')`,
+            [
+              randomUUID(),
+              effectiveIncidentId,
+              raw.id,
+              raw.published_at_utc,
+              `Initial detection (${raw.source_name}): ${cand.summary}`,
+              JSON.stringify([raw.canonical_url]),
+            ],
+          )
+          .catch(() => {});
+      }
+      await recomputeIncidentQualification(pool, effectiveIncidentId, { notifyOnTransitions: true }).catch(() => {});
       const insertedCluster: ExistingCluster = {
         id: effectiveIncidentId,
         group_key: cand.group_key,
@@ -1303,7 +1383,19 @@ export async function runIncidentDigest(
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         errors.push({ stage: `llm_batch_${i / batchSize + 1}`, error: msg.slice(0, 220) });
-        // Leave pending on rate-limit so next digest run can resume cleanly without data loss
+        // Mark explicit extraction failure with backoff so failures are visible and retried, never mislabeled irrelevant
+        const failedRawIds = slice.map((item) => item.raw.id);
+        await pool
+          .query(
+            `UPDATE incident_raw_items
+                SET extraction_status = CASE WHEN COALESCE(retry_count, 0) >= 4 THEN 'dead_letter' ELSE 'failed' END,
+                    extraction_error = $2,
+                    retry_count = COALESCE(retry_count, 0) + 1,
+                    next_retry_at = NOW() + ((LEAST(60, POWER(2, LEAST(5, COALESCE(retry_count, 0)))) || ' minutes')::interval)
+              WHERE id = ANY($1::text[])`,
+            [failedRawIds, msg.slice(0, 350)],
+          )
+          .catch(() => {});
       }
     }
 

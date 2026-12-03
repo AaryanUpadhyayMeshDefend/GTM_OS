@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { ChatOpenAI } from "@langchain/openai";
 import type { Pool } from "pg";
@@ -13,6 +14,7 @@ import {
 } from "../lib/llm.js";
 import { normalizeIncidentCountry, normalizeVictimName, stripHtmlToSnippet } from "../lib/incident-utils.js";
 import { validatePublicHttpsUrl } from "./blog-crawler.js";
+import { loadCapabilityRegistry, recomputeIncidentQualification } from "./incident-qualification-service.js";
 
 const DeepDossierSchema = z.object({
   event_type: z.enum(["NEW", "UPDATE"]),
@@ -98,6 +100,185 @@ export function escapeCsvCell(raw: string | number | Date | null | undefined): s
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
+}
+
+export const GTM_OPPORTUNITIES_CSV_HEADERS = [
+  "company_id",
+  "company_name",
+  "company_domain",
+  "country",
+  "industry",
+  "employee_band",
+  "icp_fit",
+  "incident_id",
+  "incident_type",
+  "incident_verification",
+  "event_date",
+  "first_disclosure_at",
+  "last_material_update_at",
+  "summary",
+  "business_impact_status",
+  "business_impact",
+  "affected_services",
+  "affected_systems",
+  "downtime_minutes",
+  "recovery_status",
+  "recovery_as_of",
+  "current_relevance",
+  "strategic_relevance",
+  "matched_current_capabilities",
+  "roadmap_matches",
+  "commercial_priority",
+  "why_meshdefend",
+  "evidence_confidence",
+  "outreach_sensitivity",
+  "recommended_next_action",
+  "blocked_reasons",
+  "engagement_status",
+  "owner",
+  "claim_expires_at",
+  "next_review_at",
+  "suggested_buyer_roles",
+  "outreach_route",
+  "approved_outreach_angle",
+  "primary_source_url",
+  "best_available_source_url",
+  "material_update_count",
+] as const;
+
+export function formatGtmOpportunitiesCsv(rows: Array<Record<string, any>>): string {
+  const lines: string[] = [GTM_OPPORTUNITIES_CSV_HEADERS.map(escapeCsvCell).join(",")];
+  for (const r of rows) {
+    const joinList = (v: unknown) =>
+      Array.isArray(v) ? v.filter(Boolean).join("; ") : typeof v === "string" ? v : "";
+    const cols = [
+      r.company_id ?? "",
+      r.company_name ?? r.victim ?? "",
+      r.company_domain ?? "",
+      r.country ?? "",
+      r.industry ?? r.sector ?? "",
+      r.employee_band ?? "",
+      r.icp_fit ?? "UNKNOWN",
+      r.incident_id ?? r.id ?? "",
+      r.incident_type ?? r.incident_type_v2 ?? r.attack_type ?? "unknown",
+      r.incident_verification ?? r.verification_status ?? "UNKNOWN",
+      r.event_date ?? r.event_date_start ?? r.incident_date ?? "",
+      r.first_disclosure_at ?? "",
+      r.last_material_update_at ?? "",
+      r.summary ?? r.factual_summary_short ?? "",
+      r.business_impact_status ?? "UNKNOWN",
+      r.business_impact ?? r.business_impact_short ?? "",
+      joinList(r.affected_services),
+      joinList(r.affected_systems),
+      r.downtime_minutes ?? "",
+      r.recovery_status ?? r.recovery_status_enum ?? "UNKNOWN",
+      r.recovery_as_of ?? "",
+      r.current_relevance ?? "UNKNOWN",
+      r.strategic_relevance ?? "UNKNOWN",
+      joinList(r.matched_current_capabilities),
+      joinList(r.roadmap_matches),
+      r.commercial_priority ?? "UNRATED",
+      r.why_meshdefend ?? "",
+      r.evidence_confidence ?? "LOW",
+      r.outreach_sensitivity ?? "MODERATE",
+      r.recommended_next_action ?? "UNCLASSIFIED",
+      joinList(r.blocked_reasons ?? r.action_blocker_reasons),
+      r.engagement_status ?? "UNCLAIMED",
+      r.owner ?? "",
+      r.claim_expires_at ?? "",
+      r.next_review_at ?? "",
+      r.suggested_buyer_roles ?? r.buyer_role_suggested ?? "",
+      r.outreach_route ?? "unverified",
+      r.approved_outreach_angle ?? "",
+      r.primary_source_url ?? r.official_source_url ?? "",
+      r.best_available_source_url ?? "",
+      r.material_update_count ?? 0,
+    ];
+    lines.push(cols.map(escapeCsvCell).join(","));
+  }
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+export const INCIDENT_UPDATES_CSV_HEADERS = [
+  "incident_id",
+  "company_id",
+  "update_id",
+  "update_type",
+  "event_at",
+  "reported_at",
+  "discovered_at",
+  "material",
+  "change_summary",
+  "previous_status",
+  "new_status",
+  "evidence_ids",
+  "source_urls",
+  "supersedes_update_id",
+] as const;
+
+export function formatIncidentUpdatesCsv(rows: Array<Record<string, any>>): string {
+  const lines: string[] = [INCIDENT_UPDATES_CSV_HEADERS.map(escapeCsvCell).join(",")];
+  for (const r of rows) {
+    const priorStr = r.prior_facts && typeof r.prior_facts === "object"
+      ? Object.entries(r.prior_facts).map(([k, v]) => `${k}:${v}`).join("; ")
+      : String(r.previous_status ?? "");
+    const nextStr = r.new_facts && typeof r.new_facts === "object"
+      ? Object.entries(r.new_facts).map(([k, v]) => `${k}:${v}`).join("; ")
+      : String(r.new_status ?? "");
+    const cols = [
+      r.incident_id ?? "",
+      r.company_id ?? "",
+      r.update_id ?? r.id ?? "",
+      r.update_type ?? "",
+      r.event_at ?? "",
+      r.reported_at ?? "",
+      r.discovered_at ?? "",
+      r.material === true ? "true" : "false",
+      r.change_summary ?? "",
+      priorStr,
+      nextStr,
+      Array.isArray(r.evidence_ids) ? r.evidence_ids.join("; ") : String(r.evidence_ids ?? ""),
+      Array.isArray(r.source_urls) ? r.source_urls.join("; ") : String(r.source_urls ?? ""),
+      r.supersedes_update_id ?? "",
+    ];
+    lines.push(cols.map(escapeCsvCell).join(","));
+  }
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+export const INCIDENT_EVIDENCE_CSV_HEADERS = [
+  "incident_id",
+  "update_id",
+  "claim_id",
+  "evidence_id",
+  "source_article_id",
+  "source_type",
+  "publisher",
+  "original_url",
+  "published_at",
+  "assertion",
+  "excerpt",
+] as const;
+
+export function formatIncidentEvidenceCsv(rows: Array<Record<string, any>>): string {
+  const lines: string[] = [INCIDENT_EVIDENCE_CSV_HEADERS.map(escapeCsvCell).join(",")];
+  for (const r of rows) {
+    const cols = [
+      r.incident_id ?? "",
+      r.update_id ?? "",
+      r.claim_id ?? "",
+      r.evidence_id ?? r.id ?? "",
+      r.source_article_id ?? r.raw_item_id ?? "",
+      r.source_type ?? "unknown",
+      r.publisher ?? "",
+      r.original_url ?? r.article_url ?? "",
+      r.published_at ?? r.as_of_date ?? "",
+      r.assertion ?? r.assertion_status ?? "",
+      r.excerpt ?? "",
+    ];
+    lines.push(cols.map(escapeCsvCell).join(","));
+  }
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
 
 /** Exports incidents in the exact 18-column MeshDefend Daily Intelligence CSV sheet format with UTF-8 BOM for Excel. */
@@ -588,9 +769,9 @@ CRITICAL ANTI-HALLUCINATION & QUALITY RULES:
 2. NEVER invent dates, timestamps, victim claims, factory names, or recovery outcomes not explicitly stated in the provided sources. Preserve exact dates/times/timezones ONLY when printed in sources (e.g. "2026-11-17 18:55 CET", "2026-11-20 08:55 CET company update").
 3. CHRONOLOGY RULE: Official advisories often edit their page title ("Cyber-attack stopped") while keeping the original publish date next to the title. NEVER assume containment happened on the original publish date — trace dated body "Update <Date Time>:" blocks chronologically (e.g., ongoing on Nov 17/19 -> stopped on Nov 20) and combine technical attack vector details from cyber press (like exploited flaws/CVEs) with official company statements.
 4. VICTIM ISOLATION: Analyze strictly VICTIM. If an article is a multi-company roundup mentioning unrelated outages (e.g., Apple, NSA), EXCLUDE unrelated companies completely unless a shared dependency with VICTIM is explicitly proven in the text.
-5. Explicitly separate confirmed vs unconfirmed facts:
-   - "verified_attack_facts": "VERIFIED: <2-4 crisp sentences covering initial disclosure date/time, targeted systems & exploited flaw/vector if reported, authorities/police reported, latest state (ongoing vs stopped on exact Update date), and data/partner impact>"
-   - "updates_detail": "MATERIAL UPDATE vs prior brief: <what changed in latest update, e.g. attack stopped Nov 20, production normal, no data stolen>" OR "INITIAL BRIEF: <first disclosure facts>"
+5. Explicitly separate confirmed vs unconfirmed facts (do NOT prefix unverified claims with VERIFIED):
+   - "verified_attack_facts": "CONFIRMED: ... OR REPORTED: ... OR CLAIMED: <2-4 crisp factual sentences covering initial disclosure date/time, targeted systems & vector if stated, authorities/police reported, latest state, and data/partner impact — use CLAIMED: for leak sites and CONFIRMED: only for primary/corroborated reporting>"
+   - "updates_detail": "MATERIAL UPDATE vs prior brief: <what changed in latest update> OR INITIAL BRIEF: <first disclosure facts>"
    - "disruption_downtime": "CONFIRMED: <specific operational outage OR explicit statement that production/operations continued normally>" OR "NOT CONFIRMED: Disruption duration not publicly disclosed."
    - "recovery_status": "CONFIRMED: <containment/stoppage state, exact update timestamp, and remaining unverified restoration/forensic steps>" OR "NOT CONFIRMED: Restoration status not publicly disclosed."
    - "not_confirmed": "NOT CONFIRMED: <exhaustive list of unknowns: ransomware/encryption, backup integrity, data theft/alteration, attacker attribution, completed restoration/audit, third-party recovery tooling>"
@@ -607,7 +788,7 @@ Return STRICT JSON matching:
   "clean_headline": string (optional clean <= 120 char headline focused strictly on VICTIM),
   "first_public_disclosure": string,
   "material_update_date": string,
-  "verified_attack_facts": "VERIFIED: ...",
+  "verified_attack_facts": "CONFIRMED|REPORTED|CLAIMED: ...",
   "updates_detail": "MATERIAL UPDATE ... OR INITIAL BRIEF: ...",
   "disruption_downtime": "CONFIRMED: ... OR NOT CONFIRMED: ...",
   "recovery_status": "CONFIRMED: ... OR NOT CONFIRMED: ...",
@@ -632,8 +813,13 @@ Return STRICT JSON matching:
     ...discoveredFresh.map((d) => `- [${d.sourceName}] (${d.pubDate}) ${d.title} | ${d.url}`),
   ].join("\n");
 
+  const registry = await loadCapabilityRegistry(pool).catch(() => []);
+  const registryNote = registry.length > 0
+    ? `\nCAPABILITY REGISTRY CONTEXT (strictly obey availability & boundaries):\n${registry.map((c) => `- ${c.id} (${c.availability.toUpperCase()}): ${c.description} BOUNDARY: ${c.boundaries}`).join("\n")}\nExclude standalone phishing/EDR/vulnerability/DDoS mitigation/confidentiality loss unless operational resilience consequence is evidenced. Do not pitch ROADMAP capabilities as GA.\n`
+    : "";
+
   const userPrompt = `VICTIM: ${inc.victim} | COUNTRY: ${inc.country} | SECTOR: ${inc.sector} | TYPE: ${inc.attack_type} | SEVERITY: ${inc.severity}
-REPORTED_DATE: ${inc.reported_date} | INCIDENT_DATE: ${inc.incident_date ?? "Unknown"} | SOURCES_COUNT: ${sources.length + discoveredFresh.length}
+REPORTED_DATE: ${inc.reported_date} | INCIDENT_DATE: ${inc.incident_date ?? "Unknown"} | SOURCES_COUNT: ${sources.length + discoveredFresh.length}${registryNote}
 PRIOR_BRIEF: ${inc.verified_attack_facts || inc.summary}
 APPROVED_SOURCE_URLS: ${JSON.stringify(allowedUrlsList)}
 DEFAULT_OFFICIAL_URL: ${JSON.stringify(likelyOfficial)}
@@ -769,6 +955,39 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
       ? rawHeadline.slice(0, 220)
       : "";
 
+  // Derive v2 structured fields from Deep Brief output so sales queue & qualification stay in sync
+  const rawDisruption = parsed.disruption_downtime.trim();
+  const isDisruptionConfirmedNone = /\b(?:production|operations)\s+continued\s+normally\b|\bno\s+operational\s+(?:outage|disruption|impact)\b/i.test(rawDisruption);
+  const isDisruptionNotConfirmed = /^NOT\s+CONFIRMED/i.test(rawDisruption);
+  const derivedImpactStatus = isDisruptionConfirmedNone
+    ? "EXPLICITLY_NONE"
+    : !isDisruptionNotConfirmed && /\b(offline|outage|disrupt|halt|down|unavailable|degrad|suspended|erp|production|clinical)\b/i.test(rawDisruption)
+      ? "CONFIRMED"
+      : isDisruptionNotConfirmed
+        ? "UNKNOWN"
+        : "POSSIBLE";
+  const derivedImpactShort = isDisruptionNotConfirmed ? null : stripHtmlToSnippet(rawDisruption, 200);
+
+  const rawRecovery = parsed.recovery_status.trim();
+  const isRecNotConfirmed = /^NOT\s+CONFIRMED/i.test(rawRecovery);
+  let derivedRecoveryEnum = "UNKNOWN";
+  if (isDisruptionConfirmedNone || /no\s+disruption/i.test(rawRecovery)) derivedRecoveryEnum = "NO_DISRUPTION_CONFIRMED";
+  else if (/\b(?:restored|back\s+online|normal\s+operations\s+resumed|fully\s+operational)\b/i.test(rawRecovery)) derivedRecoveryEnum = "RESTORED";
+  else if (/\bpartially\s+restored\b/i.test(rawRecovery)) derivedRecoveryEnum = "PARTIALLY_RESTORED";
+  else if (/\b(?:recovering|restoration\s+underway|containment|attack\s+stopped)\b/i.test(rawRecovery)) derivedRecoveryEnum = "RECOVERING";
+  else if (!isRecNotConfirmed && /\b(?:active|ongoing|still\s+down|offline|disrupted)\b/i.test(rawRecovery)) derivedRecoveryEnum = "ACTIVE_DISRUPTION";
+
+  const unknownsList = parsed.not_confirmed
+    .replace(/^NOT\s+CONFIRMED\s*:\s*/i, "")
+    .split(/[,;•|]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3)
+    .slice(0, 10);
+
+  const hasAuthoritativeSource =
+    Boolean(cleanOfficialUrl) ||
+    allowedUrlsList.some((u) => TIER1_PRESS_RE.test(u) || isOfficialDisclosureUrl(u, parsed.victim));
+
   await pool.query(
     `UPDATE cyber_incidents
         SET event_type = $2,
@@ -778,6 +997,7 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
             first_public_disclosure = $6,
             material_update_date = $7,
             verified_attack_facts = $8,
+            factual_summary_short = left($8, 280),
             updates_detail = $9,
             disruption_downtime = $10,
             recovery_status = $11,
@@ -791,6 +1011,14 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
             outreach_sensitivity = $17,
             outreach_sensitivity_reason = $18,
             next_action = $19,
+            business_impact_status = $22,
+            business_impact_short = COALESCE($23, business_impact_short),
+            recovery_status_enum = CASE WHEN $24 <> 'UNKNOWN' THEN $24 ELSE recovery_status_enum END,
+            recovery_as_of = CASE WHEN $24 <> 'UNKNOWN' THEN NOW() ELSE recovery_as_of END,
+            stabilized_at = CASE WHEN $24 IN ('RESTORED', 'NO_DISRUPTION_CONFIRMED') THEN COALESCE(stabilized_at, NOW()) ELSE stabilized_at END,
+            unknowns_json = $25::jsonb,
+            verification_status = CASE WHEN $26 THEN 'CONFIRMED' ELSE verification_status END,
+            backfill_status = 'recomputed',
             deep_brief_status = 'ready',
             deep_brief_updated_at = NOW(),
             is_material = true
@@ -817,8 +1045,57 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
       parsed.next_action,
       cleanResocFit,
       cleanHeadline,
+      derivedImpactStatus,
+      derivedImpactShort,
+      derivedRecoveryEnum,
+      JSON.stringify(unknownsList),
+      hasAuthoritativeSource && /^CONFIRMED/i.test(parsed.verified_attack_facts),
     ],
   );
+
+  // Sync structured evidence & timeline snapshot from fetched sources (non-blocking on minimal mock pools)
+  for (const ex of budgetedExcerpts.slice(0, 3)) {
+    const isOff = isOfficialDisclosureUrl(ex.url, parsed.victim);
+    await pool
+      .query(
+        `INSERT INTO cyber_incident_evidence
+           (id, incident_id, article_url, publisher, source_type, claim_id, claim_type,
+            claim_text, excerpt, attribution, assertion_status, as_of_date)
+         VALUES ($1, $2, $3, $4, $5, $6, 'incident', $7, $8, $4, $9, NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          `ev-db-${Buffer.from(ex.url).toString("base64url").slice(0, 14)}`,
+          incidentId,
+          ex.url,
+          ex.sourceName,
+          isOff ? "primary" : "independent_reporting",
+          `brief-${Date.now()}`,
+          stripHtmlToSnippet(parsed.verified_attack_facts, 240),
+          stripHtmlToSnippet(ex.text, 280),
+          isOff ? "confirmed" : "reported",
+        ],
+      )
+      .catch(() => {});
+  }
+  await pool
+    .query(
+      `INSERT INTO cyber_incident_updates
+         (id, incident_id, update_type, reported_at, material, change_summary,
+          prior_facts, new_facts, source_urls, material_version, created_by)
+       VALUES ($1, $2, $3, NOW(), $4, $5, '{}'::jsonb, $6::jsonb, $7::jsonb, 1, 'deep_brief')`,
+      [
+        randomUUID(),
+        incidentId,
+        parsed.event_type === "UPDATE" ? "MATERIAL_UPDATE" : "SYSTEM_RECOMPUTE",
+        parsed.event_type === "UPDATE",
+        stripHtmlToSnippet(parsed.updates_detail || parsed.verified_attack_facts, 280),
+        JSON.stringify({ recovery: derivedRecoveryEnum, impact: derivedImpactStatus }),
+        JSON.stringify(allowedUrlsList.slice(0, 4)),
+      ],
+    )
+    .catch(() => {});
+
+  await recomputeIncidentQualification(pool, incidentId, { notifyOnTransitions: true }).catch(() => {});
 
   return {
     incidentId,

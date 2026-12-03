@@ -69,6 +69,17 @@ test("buildNewsletterCorsHeaders allows configured origins, wildcard, and omits 
 
   const blocked = buildNewsletterCorsHeaders("https://evil.example", "https://meshdefend.ai");
   assert.equal(blocked["Access-Control-Allow-Origin"], undefined);
+
+  for (const localOrig of [
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:5173",
+    "http://127.0.0.1:4321",
+    "http://[::1]:3005",
+  ]) {
+    const localCors = buildNewsletterCorsHeaders(localOrig, "https://meshdefend.ai");
+    assert.equal(localCors["Access-Control-Allow-Origin"], localOrig);
+  }
 });
 
 test("processNewsletterSubscribe handles honeypot, validation, new insert (201), and re-subscribe (200)", async () => {

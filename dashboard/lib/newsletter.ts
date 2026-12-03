@@ -8,8 +8,27 @@ export const DEFAULT_NEWSLETTER_ALLOWED_ORIGINS = [
   "https://meshdefend.com",
   "https://www.meshdefend.com",
   "http://localhost:3000",
+  "http://localhost:3001",
+  "http://127.0.0.1:3001",
   "http://127.0.0.1:3011",
 ] as const;
+
+export function isLoopbackDevOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      (host === "localhost" ||
+        host.endsWith(".localhost") ||
+        host === "127.0.0.1" ||
+        host === "[::1]" ||
+        host === "::1")
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const newsletterSubscribeSchema = z.object({
   email: z
@@ -109,9 +128,11 @@ export function buildNewsletterCorsHeaders(
 
   const normalizedOrigin = (origin ?? "").trim().replace(/\/+$/, "");
   if (normalizedOrigin) {
-    const matched = allowed.some(
-      (candidate) => candidate.toLowerCase() === normalizedOrigin.toLowerCase(),
-    );
+    const matched =
+      isLoopbackDevOrigin(normalizedOrigin) ||
+      allowed.some(
+        (candidate) => candidate.toLowerCase() === normalizedOrigin.toLowerCase(),
+      );
     if (matched) {
       headers["Access-Control-Allow-Origin"] = origin!.trim();
     }

@@ -81,6 +81,17 @@ test("buildCompanyPublicCorsHeaders supports wildcard default and configured ori
 
   const blocked = buildCompanyPublicCorsHeaders("https://evil.example", "https://meshdefend.ai");
   assert.equal(blocked["Access-Control-Allow-Origin"], undefined);
+
+  for (const localOrig of [
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:5173",
+    "http://127.0.0.1:4321",
+    "http://[::1]:3005",
+  ]) {
+    const allowedLocal = buildCompanyPublicCorsHeaders(localOrig, "https://meshdefend.ai");
+    assert.equal(allowedLocal["Access-Control-Allow-Origin"], localOrig);
+  }
 });
 
 test("DEFAULT_SEED_JOBS stay clean without invented fluff", () => {

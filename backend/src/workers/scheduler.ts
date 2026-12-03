@@ -13,6 +13,7 @@ import {
   runIncidentCollect,
   seedIncidentSources,
 } from "../services/incident-pipeline.js";
+import { runFollowupWatchJob } from "../services/incident-qualification-service.js";
 import { seedRfpSources } from "../services/rfp-sources-seed.js";
 import { runCountryHarvest } from "../services/rfp-harvesters.js";
 import { analyzeAndPersistRfp, type RfpAnalyzeInput } from "../services/rfp-graph.js";
@@ -285,7 +286,23 @@ export async function registerBackgroundSchedulers(input: {
       retryLimit: 1,
       retryDelay: 60,
     });
-    console.log(`Cyber Incidents 24h auto-collect (0 */2 * * *), 15m drain (*/15 * * * *), and daily 24h digest + briefs (0 8 * * * ${tz}) scheduled.`);
+    const incidentFollowupQueue = "cyber-incident-followup-monitor";
+    await boss.createQueue(incidentFollowupQueue, {
+      expireInSeconds: 1800,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    await boss.work(incidentFollowupQueue, { batchSize: 1, localConcurrency: 1 }, async () => {
+      await runFollowupWatchJob(pool, { limit: 6 });
+    });
+    await boss.schedule(incidentFollowupQueue, "20 */2 * * *", {}, {
+      tz,
+      missed: "once",
+      expireInSeconds: 1800,
+      heartbeatSeconds: 60,
+      retryLimit: 1,
+    });
+    console.log(`Cyber Incidents 24h auto-collect (0 */2 * * *), 15m drain (*/15 * * * *), followup monitor (20 */2 * * *), and daily 24h digest + briefs (0 8 * * * ${tz}) scheduled.`);
     void resumeBackfill180dIfPending(pool);
   } catch (err) {
     console.warn("[Cyber Incidents] Could not schedule collect/digest jobs:", err);

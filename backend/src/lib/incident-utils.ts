@@ -108,6 +108,18 @@ export function hashIncidentUrl(canonicalUrl: string): string {
   return createHash("sha256").update(canonicalUrl).digest("hex");
 }
 
+/** Groups syndicated/near-identical stories across publishers while preserving individual source links. */
+export function computeSyndicationGroupId(title: string, publishedAtUtc: Date | string): string {
+  const norm = normalizeTitleForDedupe(title)
+    .split(/\s+/)
+    .filter((w) => w.length >= 3)
+    .slice(0, 10)
+    .join("-");
+  const day = toIsoDateOnly(publishedAtUtc) ?? "undated";
+  const seed = `${day}:${norm || "untitled"}`;
+  return createHash("sha256").update(seed).digest("hex").slice(0, 24);
+}
+
 function decodeHtmlEntities(input: string): string {
   return input
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
