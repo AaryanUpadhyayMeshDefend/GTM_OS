@@ -3,8 +3,11 @@ import { test } from "node:test";
 import type { QueryResult, QueryResultRow } from "pg";
 import {
   buildContactCorsHeaders,
+  DEFAULT_CONTACT_FROM_EMAIL,
   DEFAULT_CONTACT_TO_EMAIL,
   processContactSubmit,
+  resolveContactRecipient,
+  resolveContactSender,
   type InquiryMailerFn,
 } from "./contact.js";
 import type { QueryFn } from "./newsletter.js";
@@ -22,9 +25,26 @@ test("buildContactCorsHeaders allows MeshDefend origins cleanly", () => {
 
   const blocked = buildContactCorsHeaders("https://evil.example", "https://meshdefend.ai");
   assert.equal(blocked["Access-Control-Allow-Origin"], undefined);
+
+  assert.equal(resolveContactRecipient(undefined), "tejas.pandit@meshdefend.ai");
+  assert.equal(resolveContactSender(undefined), DEFAULT_CONTACT_FROM_EMAIL);
+  assert.equal(
+    resolveContactSender('"MeshDefend <contact@meshdefend.ai>"'),
+    "MeshDefend <contact@meshdefend.ai>",
+  );
+  // Guarantee no email is ever sent FROM tejas.pandit@meshdefend.ai / tesh.pandit@meshdefend.ai
+  assert.equal(
+    resolveContactSender('"MeshDefend <tejas.pandit@meshdefend.ai>"'),
+    DEFAULT_CONTACT_FROM_EMAIL,
+  );
+  assert.equal(resolveContactSender("tesh.pandit@meshdefend.ai"), DEFAULT_CONTACT_FROM_EMAIL);
+  assert.ok(!resolveContactSender(undefined).toLowerCase().includes("tejas.pandit@"));
+  assert.ok(!resolveContactSender(undefined).toLowerCase().includes("tesh.pandit@"));
+  assert.ok(!resolveContactSender(undefined).includes("noreply"));
+  assert.ok(!resolveContactSender(undefined).includes("hello@"));
 });
 
-test("processContactSubmit sends email to hello@meshdefend.ai with reply-to and stores DB row", async () => {
+test("processContactSubmit sends email to tejas.pandit@meshdefend.ai with reply-to and stores DB row", async () => {
   const sentEmails: Array<{ to: string; replyTo: string; subject: string }> = [];
   let ddlExecuted = false;
   let newsletterOptedIn = false;
@@ -82,7 +102,7 @@ test("processContactSubmit sends email to hello@meshdefend.ai with reply-to and 
     to: DEFAULT_CONTACT_TO_EMAIL,
   });
   assert.equal(sentEmails.length, 1);
-  assert.equal(sentEmails[0].to, "hello@meshdefend.ai");
+  assert.equal(sentEmails[0].to, "tejas.pandit@meshdefend.ai");
   assert.equal(sentEmails[0].replyTo, "jane@acme.com");
   assert.equal(ddlExecuted, true);
   assert.equal(newsletterOptedIn, true);

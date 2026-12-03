@@ -8,7 +8,18 @@ import {
   type ServiceResponse,
 } from "./newsletter";
 
-export const DEFAULT_CONTACT_TO_EMAIL = "hello@meshdefend.ai";
+export const DEFAULT_CONTACT_TO_EMAIL = "tejas.pandit@meshdefend.ai";
+export const DEFAULT_CONTACT_FROM_EMAIL = "MeshDefend <contact@meshdefend.ai>";
+
+const DISALLOWED_CONTACT_FROM_ADDRESSES = new Set([
+  "tejas.pandit@meshdefend.ai",
+  "tesh.pandit@meshdefend.ai",
+]);
+
+function extractBareEmailAddress(address: string): string {
+  const match = address.match(/<([^>]+)>/);
+  return (match ? match[1] : address).trim().toLowerCase();
+}
 
 export const contactInquirySchema = z.object({
   fullName: z
@@ -128,6 +139,18 @@ export function resolveContactRecipient(
   return DEFAULT_CONTACT_TO_EMAIL;
 }
 
+export function resolveContactSender(
+  rawFrom: string | undefined = process.env.CONTACT_FROM_EMAIL,
+): string {
+  const candidate = (rawFrom ?? "").trim().replace(/^["']|["']$/g, "");
+  if (!candidate) return DEFAULT_CONTACT_FROM_EMAIL;
+  const bare = extractBareEmailAddress(candidate);
+  if (DISALLOWED_CONTACT_FROM_ADDRESSES.has(bare)) {
+    return DEFAULT_CONTACT_FROM_EMAIL;
+  }
+  return candidate;
+}
+
 export async function defaultInquiryMailer(input: {
   to: string;
   replyTo: string;
@@ -136,13 +159,7 @@ export async function defaultInquiryMailer(input: {
   html: string;
 }): Promise<EmailDispatchResult> {
   const resendKey = process.env.RESEND_API_KEY?.trim();
-  const rawFrom =
-    process.env.CONTACT_FROM_EMAIL?.trim() ||
-    process.env.MAIL_FROM?.trim() ||
-    process.env.RESEND_FROM?.trim() ||
-    process.env.SMTP_USER?.trim() ||
-    "MeshDefend Website <noreply@meshdefend.ai>";
-  const fromAddress = rawFrom.replace(/^["']|["']$/g, "");
+  const fromAddress = resolveContactSender();
 
   if (resendKey) {
     try {

@@ -32,7 +32,7 @@ export async function POST(request: Request) {
   } catch (err) {
     console.error("[contact/submit] POST failed:", err instanceof Error ? err.message : err);
     return NextResponse.json(
-      { error: "Unable to process your inquiry right now. Please email hello@meshdefend.ai." },
+      { error: "Unable to process your inquiry right now. Please try again shortly." },
       { status: 500, headers },
     );
   }
