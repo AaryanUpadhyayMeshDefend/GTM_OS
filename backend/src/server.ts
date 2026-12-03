@@ -297,6 +297,8 @@ async function initialize() {
     ["025_company_careers_v2", "../db/025_company_careers_v2.sql"],
     ["026_contact_inquiries", "../db/026_contact_inquiries.sql"],
     ["027_cyber_incidents_sales_queue", "../db/027_cyber_incidents_sales_queue.sql"],
+    ["028_cyber_incidents_extra_info", "../db/028_cyber_incidents_extra_info.sql"],
+    ["029_rfp_deep_proposal_analysis", "../db/029_rfp_deep_proposal_analysis.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

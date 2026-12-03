@@ -243,6 +243,33 @@ test("runMeshDefendFitAnalyst routes high-fit partner/compliance bids to MSP_PAR
   assert.ok(inFit.eligibility_flags.includes("CERTIFICATION_REQUIRED"));
   assert.ok(inFit.eligibility_flags.includes("LATE_DISCOVERY"));
   assert.ok(inFit.knowledge_sources_used.includes("approved_claims:MeshDefend ResOC Capability Overview"));
+  assert.match(inFit.meshdefend_fit_analysis, /Unified Observability|Recovery Readiness/);
+
+  const frontmatterFree = await runMeshDefendFitAnalyst({
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "IT system security authorizations and assessments",
+    requirementsVerified: "Provide security assessment support for Department information technology systems.",
+    statedTechIncumbent: "",
+    techTags: [],
+    incumbentName: "",
+    estateSummary: "",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://sam.gov/opp/ato-1",
+    aggregatorUrl: "",
+    rawText: "IT system security authorizations and assessments.",
+    workspaceDocs: [
+      {
+        title: "MeshDefend | External-Facing Marketing Knowledge Base",
+        category: "company_product",
+        content: "---\ntitle: MeshDefend | External-Facing Marketing Knowledge Base\nversion: 1.0\npurpose: Source context\n---\nReal capability copy.",
+      },
+    ],
+  });
+  assert.equal(frontmatterFree.meshdefend_fit_analysis.includes("External-Facing Marketing Knowledge Base"), false);
+  assert.equal(frontmatterFree.meshdefend_fit_analysis.includes("version: 1.0"), false);
+  assert.match(frontmatterFree.meshdefend_fit_analysis, /Critical Service Mapping|Application Dependency Mapping/);
 
   const outOfScope = await runMeshDefendFitAnalyst({
     country: "US",

@@ -724,11 +724,31 @@ export function deriveEvidenceConfidence(input: {
 const OUT_OF_SCOPE_SIGNAL_PATTERNS: Array<{ code: string; regex: RegExp }> = [
   { code: "standalone_phishing", regex: /\b(phishing|smishing|vishing|spear-?phishing|email security)\b/i },
   { code: "credential_theft", regex: /\b(credential\s+(?:theft|harvesting|stuffing|leak)|stolen\s+passwords?)\b/i },
+  { code: "fraud_fund_diversion", regex: /\b(unauthorized\s+(?:payout|transfer|transaction|wire|payment)|divert(?:ed|ing)\s+(?:funds|money|about|roughly|rs|inr|usd|myr|\$)|lax\s+access\s+controls?|test\s+environment\s+linked\s+to\s+production|fraud\s+loss(?:es)?|cyber\s+fraud|merchant\s+account\s+compromise|account\s+takeover)\b/i },
   { code: "endpoint_detection", regex: /\b(edr|xdr|antivirus|endpoint\s+(?:detection|quarantine|containment))\b/i },
   { code: "vuln_patching", regex: /\b(cve-\d{4}-\d+|patch management|vulnerability\s+scanning)\b/i },
   { code: "ddos_traffic_filter", regex: /\b(ddos\s+(?:mitigat|filter|scrubb|absor|traffic\s+blocked)|volumetric\s+flood\s+mitigated)\b/i },
   { code: "forensics_breach_notify", regex: /\b(forensic\s+investigation|breach\s+notification|ransom\s+negotiat|legal\s+settlement|class[- ]action)\b/i },
 ];
+
+/** Strips negated or explicitly unconfirmed operational claims so words like "production" inside "no production outage" never trigger capability fit. */
+export function stripNegatedOperationalClauses(text: string): string {
+  return String(text || "")
+    .replace(/NOT\s+CONFIRMED\s*:[^.!?\n]*(?:[.!?]|$)/gi, " ")
+    .replace(
+      /\b(?:no\s+(?:explicit|confirmed)\s+statement\s+(?:that|of)[^.;!?\n]*|no\s+(?:operational|confirmed|service|production|reported)?\s*(?:outage|disruption|downtime|service\s+impact|production\s+(?:impact|disruption))[^.;!?\n]*|without\s+(?:any\s+)?(?:operational\s+)?(?:outage|disruption|downtime)[^.;!?\n]*|financial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage[^.;!?\n]*|rather\s+than\s+(?:a\s+)?(?:service\s+)?outage[^.;!?\n]*|(?:services?|systems?|tablets?|operations?|production)\s+(?:continued|remained|can\s+continue\s+to\s+be)\s+(?:used\s+)?(?:normally|unaffected)[^.;!?\n]*)/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function hasExplicitNoOperationalDisruption(text: string): boolean {
+  const withoutNotConfirmed = String(text || "").replace(/NOT\s+CONFIRMED\s*:[^.!?\n]*(?:[.!?]|$)/gi, " ");
+  return /\b(financial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage|rather\s+than\s+(?:a\s+)?(?:service\s+)?outage|continue\s+to\s+be\s+used\s+normally|(?:operations?|production|services?)\s+continued\s+normally|remained?\s+(?:fully\s+)?(?:operational|unaffected)|no\s+disruption\s+to\s+(?:core\s+)?operations\s+occurred|confirmed\s+no\s+(?:operational\s+)?(?:outage|disruption))\b/i.test(
+    `${withoutNotConfirmed} ${/\bfinancial\s+loss\s+rather\s+than\b/i.test(text || "") ? text : ""}`,
+  );
+}
 
 export interface RelevanceEvaluationInput {
   incident_type: IncidentTypeV2;
@@ -803,36 +823,59 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
   const evidenceIdsFromClaims = [...new Set(input.claims.flatMap((c) => c.evidence_ids))].slice(0, 8);
 
   const hasConfirmedImpact = input.business_impact_status === "CONFIRMED";
-  const hasExplicitNoImpact = input.business_impact_status === "EXPLICITLY_NONE" || input.recovery_status === "NO_DISRUPTION_CONFIRMED";
+  const positiveSignalText = stripNegatedOperationalClauses(combinedText);
+  const positiveSummaryOnly = stripNegatedOperationalClauses(input.factual_summary);
+  const confirmedConsequence =
+    hasConfirmedImpact &&
+    input.business_impact_summary &&
+    !/^NOT\s+CONFIRMED/i.test(input.business_impact_summary.trim())
+      ? input.business_impact_summary.trim()
+      : "";
+
+  const hasExplicitNoImpact =
+    input.business_impact_status === "EXPLICITLY_NONE" ||
+    input.recovery_status === "NO_DISRUPTION_CONFIRMED" ||
+    (!hasConfirmedImpact && hasExplicitNoOperationalDisruption(combinedText));
+
   const hasMultiServiceOrDependencySignal =
     input.affected_services.length + input.affected_systems.length >= 2 ||
-    /\b(erp|sap|production|manufacturing|clinical|ehr|patient care|payment|core banking|supply chain|upstream|downstream|dependenc|blast radius|shared infrastructure|multiple systems|enterprise-wide|application outage|business service)\b/i.test(
-      combinedText,
+    /\b(erp|sap|manufacturing|clinical|ehr|patient care|core banking|supply chain|upstream|downstream|dependenc|blast radius|shared infrastructure|multiple systems|enterprise-wide|application outage|business service|production\s+(?:outage|halted|down|offline|disrupt|encrypt|systems?\s+offline)|payment\s+(?:system|gateway|platform|processing)\s+(?:down|offline|outage|disrupt|halt))\b/i.test(
+      positiveSignalText,
     );
-  const positiveSignalText = combinedText.replace(/\b(?:no|without|zero)\s+(?:outage|disruption|impact|downtime)\b/gi, " ");
   const hasObservabilityOrTroubleshootingSignal =
-    /\b(multi-vendor|fragmented|visibility|telemetry|outage|failed update|migration|configuration|diagnos|troubleshoot|recurring|correlat|backup|snapshot|dr|disaster recovery|restore|failover)\b/i.test(
+    /\b(multi-vendor|fragmented|visibility|telemetry|outage|failed update|migration|diagnos|troubleshoot|recurring|correlat|backup|snapshot|dr\b|disaster recovery|restore|failover)\b/i.test(
       positiveSignalText,
     );
   const hasExplicitBackupOrDrSignal =
     input.incident_type === "backup_dr_failure" ||
     /\b(backup|disaster recovery|dr\b|restore\s+(?:fail|delay|difficult|issue)|recovery\s+(?:gap|readiness|plan|test)|protection\s+posture)\b/i.test(
-      combinedText,
+      positiveSignalText,
     );
   const hasProlongedOrComplexRecovery =
     input.recovery_status === "ACTIVE_DISRUPTION" ||
     input.recovery_status === "RECOVERING" ||
     input.recovery_status === "PARTIALLY_RESTORED" ||
     (input.downtime_minutes !== null && input.downtime_minutes >= 240) ||
-    /\b(days|weeks|prolonged|phased restoration|staggered recovery|manual workaround|pen and paper)\b/i.test(combinedText);
+    /\b(prolonged\s+(?:outage|recovery|disruption)|phased restoration|staggered recovery|manual workaround|pen and paper)\b/i.test(
+      positiveSignalText,
+    );
   const hasRoadmapOrchestrationSignal =
     /\b(clean-?room|automated restoration|orchestrated recovery|automated failover sequencing|end-to-end recovery automation)\b/i.test(
-      combinedText,
+      positiveSignalText,
     );
 
-  // Historic litigation/settlement/confidentiality-only detection
+  // Historic litigation/settlement/confidentiality/fraud/IAM-only detection
   const isHistoricSettlementOrLegal =
     /\b(settlement|class action|lawsuit|fined|fine of|regulator fine|old breach|previously disclosed in 20\d{2})\b/i.test(combinedText) &&
+    !input.post_incident_initiative_evidenced;
+
+  const isFraudOrAccessControlOnly =
+    /\b(unauthorized\s+(?:payout|transfer|transaction|wire|payment)|divert(?:ed|ing)\s+(?:funds|money|about|roughly|rs|inr|usd|myr|\$)|lax\s+access\s+controls?|test\s+environment\s+linked\s+to\s+production|fraud\s+loss(?:es)?|cyber\s+fraud|merchant\s+account\s+compromise|account\s+takeover)\b/i.test(
+      combinedText,
+    ) &&
+    !hasConfirmedImpact &&
+    !hasExplicitBackupOrDrSignal &&
+    !hasProlongedOrComplexRecovery &&
     !input.post_incident_initiative_evidenced;
 
   const isDataTheftOnly =
@@ -840,12 +883,13 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
     !hasConfirmedImpact &&
     !hasMultiServiceOrDependencySignal &&
     !hasExplicitBackupOrDrSignal &&
+    !hasProlongedOrComplexRecovery &&
     !input.post_incident_initiative_evidenced;
 
   const isDdosMitigatedCleanly =
     input.incident_type === "ddos" &&
     /\b(mitigat|filter|scrubb|blocked traffic)\b/i.test(combinedText) &&
-    !/\b(secondary failure|application failure|downstream|database|dependency|prolonged|erp|backup)\b/i.test(combinedText) &&
+    !/\b(secondary failure|application failure|downstream|database|dependency|prolonged|erp|backup)\b/i.test(positiveSignalText) &&
     !hasExplicitBackupOrDrSignal;
 
   const isStandaloneOutOfScopeText =
@@ -853,6 +897,7 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
     !hasConfirmedImpact &&
     !hasMultiServiceOrDependencySignal &&
     !hasExplicitBackupOrDrSignal &&
+    !hasProlongedOrComplexRecovery &&
     !input.post_incident_initiative_evidenced;
 
   // Roadmap capabilities always go ONLY to strategic_relevance / roadmap_matches
@@ -860,14 +905,18 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
   const orchestrationCap = byId.get("business_recovery_orchestration");
   if (
     orchestrationCap &&
-    (hasRoadmapOrchestrationSignal || hasProlongedOrComplexRecovery || hasExplicitBackupOrDrSignal)
+    (hasRoadmapOrchestrationSignal || hasProlongedOrComplexRecovery || hasExplicitBackupOrDrSignal) &&
+    !isFraudOrAccessControlOnly &&
+    !isDataTheftOnly
   ) {
     roadmapMatches.push({
       capability_id: orchestrationCap.id,
       label: orchestrationCap.label,
       availability: "roadmap",
       observed_consequence:
-        input.recovery_summary || input.business_impact_summary || "Complex recovery sequencing or clean-room restoration theme noted.",
+        confirmedConsequence ||
+        (input.recovery_summary && !/^NOT\s+CONFIRMED/i.test(input.recovery_summary) ? input.recovery_summary : "") ||
+        "Complex recovery sequencing or clean-room restoration theme noted.",
       evidence_ids: evidenceIdsFromClaims,
       assessment_use_case: "Market/product roadmap signal for future orchestrated recovery workflows; strategic learning only.",
       prerequisites_limitations: orchestrationCap.boundaries,
@@ -878,6 +927,7 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
   // Strictly block out-of-scope standalone events from receiving current relevance
   if (
     isHistoricSettlementOrLegal ||
+    isFraudOrAccessControlOnly ||
     isDdosMitigatedCleanly ||
     isDataTheftOnly ||
     (isStandaloneOutOfScopeText && !hasConfirmedImpact) ||
@@ -890,11 +940,13 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       roadmap_matches: roadmapMatches,
       why_meshdefend: isHistoricSettlementOrLegal
         ? "Historical disclosure/settlement without fresh operational resilience or readiness initiative."
-        : isDdosMitigatedCleanly
-          ? "DDoS mitigated at traffic layer without documented secondary dependency or recovery failure."
-          : isDataTheftOnly || hasExplicitNoImpact
-            ? "Confidentiality exposure or unaffected operations only; no current MeshDefend operational use case evidenced."
-            : "Out-of-scope threat/prevention event with no supported operational resilience consequence.",
+        : isFraudOrAccessControlOnly
+          ? "Financial fraud, unauthorized transfer, or access-control incident with no confirmed operational outage or recovery readiness need."
+          : isDdosMitigatedCleanly
+            ? "DDoS mitigated at traffic layer without documented secondary dependency or recovery failure."
+            : isDataTheftOnly || hasExplicitNoImpact
+              ? "Confidentiality exposure or unaffected operations only; no current MeshDefend operational use case evidenced."
+              : "Out-of-scope threat/prevention event with no supported operational resilience consequence.",
       missing_evidence_questions: [],
       is_standalone_out_of_scope: true,
     };
@@ -902,6 +954,9 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
 
   // Match supported CURRENT & SCOPED capabilities
   const matches: CapabilityMatch[] = [];
+  const safeConsequenceOrFallback = (fallback: string) =>
+    confirmedConsequence ||
+    (positiveSummaryOnly.length >= 24 ? truncateToWordLimit(positiveSummaryOnly, 24) : fallback);
 
   const depMap = byId.get("application_dependency_mapping");
   if (depMap && depMap.availability !== "roadmap" && (hasMultiServiceOrDependencySignal || (hasConfirmedImpact && (input.affected_services.length > 0 || input.affected_systems.length > 0)))) {
@@ -909,9 +964,9 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       capability_id: depMap.id,
       label: depMap.label,
       availability: depMap.availability,
-      observed_consequence:
-        input.business_impact_summary ||
+      observed_consequence: safeConsequenceOrFallback(
         `Reported impact across ${[...input.affected_services, ...input.affected_systems].slice(0, 4).join(", ") || "enterprise applications"}.`,
+      ),
       evidence_ids: evidenceIdsFromClaims,
       assessment_use_case: "Use Application View to map upstream/downstream infrastructure-to-business-service blast radius.",
       prerequisites_limitations: depMap.boundaries,
@@ -921,11 +976,11 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
 
   const hasExplicitCriticalServiceSignal =
     /\b(crown jewel|minimum viable company|mvc\b|critical service|prioritiz|business-led response|business-critical)\b/i.test(
-      combinedText,
+      positiveSignalText,
     );
   const hasExplicitResilienceAssessmentSignal =
     /\b(resilience\s+(?:gap|posture|assessment|review|project)|protection posture|recovery preparedness|dr\s+readiness)\b/i.test(
-      combinedText,
+      positiveSignalText,
     );
 
   const critMap = byId.get("critical_service_mapping");
@@ -938,8 +993,9 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       capability_id: critMap.id,
       label: critMap.label,
       availability: critMap.availability,
-      observed_consequence:
-        input.business_impact_summary || "Critical business operations require service prioritization clarity during recovery.",
+      observed_consequence: safeConsequenceOrFallback(
+        "Critical business operations require service prioritization clarity during recovery.",
+      ),
       evidence_ids: evidenceIdsFromClaims,
       assessment_use_case: "Define Minimum Viable Company (MVC) and Crown Jewels prioritization with client stakeholders.",
       prerequisites_limitations: critMap.boundaries,
@@ -953,8 +1009,9 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       capability_id: obsCap.id,
       label: obsCap.label,
       availability: obsCap.availability,
-      observed_consequence:
-        input.recovery_summary || input.business_impact_summary || "Multi-system infrastructure/protection visibility signal.",
+      observed_consequence: safeConsequenceOrFallback(
+        "Multi-system infrastructure and protection visibility signal.",
+      ),
       evidence_ids: evidenceIdsFromClaims,
       assessment_use_case: "Consolidate fragmented infrastructure and protection telemetry for supported systems.",
       prerequisites_limitations: obsCap.boundaries,
@@ -969,13 +1026,15 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
     (input.incident_type === "infrastructure_outage" ||
       input.incident_type === "application_outage" ||
       input.incident_type === "backup_dr_failure" ||
-      /\b(diagnos|troubleshoot|recurring|misconfig|failed update|migration|correlation|backup failure|restore error)\b/i.test(combinedText))
+      /\b(diagnos|troubleshoot|recurring|failed update|migration|correlation|backup failure|restore error|infrastructure misconfig)\b/i.test(
+        positiveSignalText,
+      ))
   ) {
     matches.push({
       capability_id: troubleCap.id,
       label: troubleCap.label,
       availability: troubleCap.availability,
-      observed_consequence: input.business_impact_summary || "Operational failure requiring correlated IT/protection diagnosis.",
+      observed_consequence: safeConsequenceOrFallback("Operational failure requiring correlated IT/protection diagnosis."),
       evidence_ids: evidenceIdsFromClaims,
       assessment_use_case: "Correlate multi-vendor telemetry across supported operational and protection domains.",
       prerequisites_limitations: troubleCap.boundaries,
@@ -984,7 +1043,7 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
   }
 
   const remCap = byId.get("agentic_remediation");
-  if (remCap && remCap.availability !== "roadmap" && /\b(remediat|workflow|runbook|configuration drift|backup job fix)\b/i.test(combinedText) && !hasRoadmapOrchestrationSignal) {
+  if (remCap && remCap.availability !== "roadmap" && /\b(remediat|runbook|configuration drift|backup job fix)\b/i.test(positiveSignalText) && !hasRoadmapOrchestrationSignal) {
     matches.push({
       capability_id: remCap.id,
       label: remCap.label,
@@ -1007,8 +1066,7 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       capability_id: readinessCap.id,
       label: readinessCap.label,
       availability: readinessCap.availability,
-      observed_consequence:
-        input.recovery_summary || input.business_impact_summary || "Recovery preparedness or resilience posture review indicator.",
+      observed_consequence: safeConsequenceOrFallback("Recovery preparedness or resilience posture review indicator."),
       evidence_ids: evidenceIdsFromClaims,
       assessment_use_case: "Assess resilience gaps, critical dependencies, and protection posture within supported integrations.",
       prerequisites_limitations: readinessCap.boundaries,
@@ -1034,12 +1092,12 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       };
     }
     return {
-      current_relevance: "UNKNOWN",
-      strategic_relevance: roadmapMatches.length > 0 ? "POTENTIAL" : "UNKNOWN",
+      current_relevance: "NONE",
+      strategic_relevance: roadmapMatches.length > 0 ? "POTENTIAL" : "NONE",
       capability_matches: [],
       roadmap_matches: roadmapMatches,
-      why_meshdefend: "Insufficient verified evidence to establish operational relevance.",
-      missing_evidence_questions: ["Obtain independent corroboration of event and affected business operations."],
+      why_meshdefend: "Insufficient operational disruption evidence to establish MeshDefend product fit.",
+      missing_evidence_questions: ["Verify only if independent reporting later confirms operational disruption or recovery impact."],
       is_standalone_out_of_scope: false,
     };
   }

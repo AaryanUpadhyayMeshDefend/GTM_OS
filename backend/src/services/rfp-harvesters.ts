@@ -777,7 +777,38 @@ const IT_CYBER_INCLUDE_RE =
   /\b(cyber(?:security)?|ransomware|backup|disaster\s+recovery|immutab\w+|cleanroom|resilien\w+|soc|siem|edr|xdr|ngfw|firewall|intrusion|vapt|vulnerability|varonis|veeam|rubrik|cohesity|commvault|software|information\s+technology|information\s+system|system\s+security|network\s+traffic|network|cloud|server|storage|it[\s-]+(?:support|services|infrastructure|security|system|network|partner|quality|tech)|pemulihan|keamanan\s+siber|keamanan\s+informasi|jaringan|komputer|sistem\s+informasi|alat\s+pengolah\s+data|aplikasi|perangkat\s+lunak|ti|tik)\b/i;
 
 const PHYSICAL_NOISE_EXCLUDE_RE =
-  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|gabah|jalan\/gang|korsik|pju\s+kwh|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso)\b/i;
+  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|gabah|jalan\/gang|korsik|pju\s+kwh|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso|water\s+supply|debris\s+management|bulk\s+fuel|(?:fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?|storage\s+tanks?|standoff\s+defeat|explosive\s+hazards?|munitions|ordnance|ammunition|facility\s+maintenance|dredging|demolition|roof\s+replacement|bridge\s+repair|gem\s*\|\s*all\s+bids|all\s+bids\s+on\s+gem)\b/i;
+
+function stripAmbiguousPhysicalTerms(text: string): string {
+  return text
+    .replace(/\b(?:auxiliary\s+)?water\s+supply\s*\(?\s*aws\s*\)?/gi, " ")
+    .replace(/\bbackup\s+(?:debris|generator|power|battery|water|valve|pump|intake|structure|facility|diesel|engine|tank|supply)s?\b/gi, " ")
+    .replace(/\b(?:bulk\s+fuel|fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?\b/gi, " ");
+}
+
+function formatSamBuyerOrg(item: Record<string, any>, det?: Record<string, any>): string {
+  const hierSources = [det?.data2?.organizationHierarchy, det?.organizationHierarchy, item.organizationHierarchy];
+  for (const h of hierSources) {
+    if (Array.isArray(h) && h.length > 0) {
+      const names = h.map((o: any) => String(o?.name ?? "").trim()).filter(Boolean);
+      if (names.length > 0) {
+        const cleanNames = names.slice(0, 2).join(" — ");
+        if (cleanNames && !/^(?:unknown|n\/a|none)$/i.test(cleanNames)) return cleanNames;
+      }
+    }
+  }
+  const parentPath = String(det?.fullParentPathName ?? det?.data2?.fullParentPathName ?? item.fullParentPathName ?? "").trim();
+  if (parentPath) {
+    const segs = parentPath
+      .split(".")
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2 && !/^\d+[A-Z0-9]*$/i.test(s));
+    if (segs.length > 0) return segs.slice(0, 2).join(" — ");
+  }
+  const orgName = String(det?.organizationName ?? item.organizationName ?? "").trim();
+  if (orgName) return orgName;
+  return "US Federal Agency (SAM.gov)";
+}
 
 function computePayloadHashHex(input: string): string {
   let h1 = 0x811c9dc5;
@@ -850,8 +881,9 @@ export async function harvestUsSamPublic(
       const combined = `${title} ${rawDesc} ${JSON.stringify(item.naics ?? [])} ${JSON.stringify(item.psc ?? [])}`;
       if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined)) continue;
       const naicsPscJson = JSON.stringify(item.naics ?? []) + JSON.stringify(item.psc ?? []);
+      const disambiguatedTitle = stripAmbiguousPhysicalTerms(title);
       const isIt =
-        IT_CYBER_INCLUDE_RE.test(title) ||
+        IT_CYBER_INCLUDE_RE.test(disambiguatedTitle) ||
         /\b(541512|541513|541519|518210|D310|D318|7030)\b/i.test(naicsPscJson);
       if (!isIt) continue;
 
@@ -859,6 +891,7 @@ export async function harvestUsSamPublic(
       let contactEmails: string[] = [];
       let detailDesc = rawDesc;
       const pdfUrls: string[] = [];
+      let samDetailObj: Record<string, any> | undefined;
 
       // Enrich top matches with official SAM.gov opportunity detail JSON (POC email & description)
       if (collected.length < 8) {
@@ -878,6 +911,7 @@ export async function harvestUsSamPublic(
           );
           if (detRes.ok) {
             const det = JSON.parse(detRes.body.toString("utf8"));
+            samDetailObj = det;
             const pocs = Array.isArray(det?.data2?.pointOfContact)
               ? det.data2.pointOfContact
               : Array.isArray(det?.pointOfContact)
@@ -888,7 +922,7 @@ export async function harvestUsSamPublic(
               .filter((e: string) => e.includes("@"));
             const richBody = stripHtml(
               String(det?.description?.[0]?.body ?? det?.data2?.description ?? ""),
-              900,
+              6_000,
             );
             if (richBody) detailDesc = richBody;
             const links = Array.isArray(det?.data2?.resourceLinks) ? det.data2.resourceLinks : [];
@@ -902,10 +936,8 @@ export async function harvestUsSamPublic(
         }
       }
 
-      const orgNames = Array.isArray(item.organizationHierarchy)
-        ? item.organizationHierarchy.map((o: any) => String(o?.name ?? "").trim()).filter(Boolean)
-        : [];
-      const buyerOrg = orgNames[orgNames.length - 1] || orgNames[0] || "US Federal Agency (SAM.gov)";
+      if (PHYSICAL_NOISE_EXCLUDE_RE.test(`${title} ${detailDesc}`)) continue;
+      const buyerOrg = formatSamBuyerOrg(item, samDetailObj);
       const solNum = String(item.solicitationNumber ?? oppId).trim();
       const deadlineRaw = item.responseDate ? String(item.responseDate) : null;
       const officialViewUrl = `https://sam.gov/opp/${encodeURIComponent(oppId)}/view`;
@@ -1403,7 +1435,12 @@ export async function harvestIndonesiaPengadaanInfo(
       if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
 
       const budget = parseProcurementBudget(hpsRaw, "ID");
-      const buyerOrg = [orgRaw.replace(/\s*-\s*$/, ""), satker && satker !== "-" ? satker : ""].filter(Boolean).join(" — ") || "LPSE Indonesia";
+      const satkerClean = satker && !/^[-–—.\s]+$/.test(satker) ? satker.replace(/\s*[—\-–:]+\s*$/, "").trim() : "";
+      const buyerOrg = [orgRaw.replace(/\s*[—\-–:]+\s*$/, "").trim(), satkerClean]
+        .filter(Boolean)
+        .join(" — ")
+        .replace(/\s*[—\-–:]+\s*$/, "")
+        .trim() || "LPSE Indonesia";
       const combined = `${title} ${buyerOrg}`;
       const isNoise = PHYSICAL_NOISE_EXCLUDE_RE.test(combined) || /\b(?:pembangunan jalan|renovasi|pemeliharaan gedung|jasa keamanan|katering)\b/i.test(title);
       const isIt = IT_CYBER_INCLUDE_RE.test(combined) || /\b(?:server|jaringan|komputer|laptop|pc|scanner|printer|internet|elektronik)\b/i.test(title);
@@ -2378,7 +2415,15 @@ export async function runCountryHarvest(
 
         case "in_gem_cppp_probe": {
           const probe = await probeIndiaGemCppp(src.url, opts);
-          if (probe.portalStatus === "verified" && (probe.externalNoticeId || probe.pdfUrls.length > 0)) {
+          const isPortalIndex =
+            /\/all-bids(?:$|[?#])/i.test(probe.url) ||
+            /^(?:GeM\s*\|\s*All Bids|All Bids on GeM|Government e Marketplace)/i.test(probe.title ?? "");
+          if (
+            probe.portalStatus === "verified" &&
+            !isPortalIndex &&
+            probe.buyerOrg &&
+            (probe.externalNoticeId || probe.pdfUrls.length > 0)
+          ) {
             items = [
               {
                 sourceName: src.name,

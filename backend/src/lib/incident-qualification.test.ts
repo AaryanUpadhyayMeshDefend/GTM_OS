@@ -10,11 +10,13 @@ import {
   evaluateCompanyIcpFit,
   evaluateMeshDefendRelevance,
   evaluateQualificationGates,
+  hasExplicitNoOperationalDisruption,
   isNonEntityOrGenericVictim,
   mapExtractionImpactStatus,
   mapExtractionRecoveryStatus,
   mergeRecoveryNonRegressive,
   sanitizeUntrustedArticleText,
+  stripNegatedOperationalClauses,
   suggestBuyerRolesForUseCase,
   validateAndSanitizeExtraction,
   type QualificationGateInput,
@@ -543,4 +545,90 @@ test("Blocks non-entity banner titles (ULTIMATUM NOTICE), ties Gate 9 to HIGH fi
     recoveryStatus: "RESTORED",
   });
   assert.match(restoredDraft.body, /now behind you/i);
+});
+
+test("Negation blindness and non-operational fraud / breach / IAM incidents cleanly classify as NONE (ARCHIVE)", () => {
+  const cleaned = stripNegatedOperationalClauses(
+    "NOT CONFIRMED: No explicit statement that production services were disrupted; incidents involved financial loss rather than service outage.",
+  );
+  assert.equal(/\bproduction\b/i.test(cleaned), false);
+  assert.equal(
+    hasExplicitNoOperationalDisruption(
+      "No explicit statement that production services were disrupted; incidents involved financial loss rather than service outage.",
+    ),
+    true,
+  );
+
+  // Razorpay-style fraud / test-env IAM misconfiguration with unauthorized payout diversion & no outage
+  const razorpayRel = evaluateMeshDefendRelevance({
+    incident_type: "data_breach",
+    routing_category: "incident",
+    verification_status: "REPORTED",
+    business_impact_status: "UNKNOWN",
+    business_impact_summary:
+      "NOT CONFIRMED: No explicit statement that production services were disrupted; incidents involved financial loss rather than service outage.",
+    factual_summary:
+      "Razorpay disclosed two cybersecurity incidents. A misconfiguration and lax access controls in a test environment linked to production enabled unauthorized payout transactions causing a loss of Rs 26 cr. In Malaysia, unauthorized access diverted Rs 50.9 cr.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "UNKNOWN",
+    recovery_summary: "NOT CONFIRMED: Recovery of diverted funds and insurance coverage remain uncertain.",
+    downtime_minutes: null,
+    post_incident_initiative_evidenced: false,
+    claims: [
+      {
+        id: "c1",
+        claim_type: "incident",
+        text: "Razorpay reports Rs 76 cr losses from unauthorized payouts",
+        assertion: "reported",
+        evidence_ids: ["e1"],
+      },
+    ],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(razorpayRel.current_relevance, "NONE");
+  assert.equal(razorpayRel.capability_matches.length, 0);
+
+  // Kyoto Bank / Allay Primary Care style SUSPECTED data breach with "No operational outage or production impact"
+  const kyotoRel = evaluateMeshDefendRelevance({
+    incident_type: "data_breach",
+    routing_category: "incident",
+    verification_status: "SUSPECTED",
+    business_impact_status: "UNKNOWN",
+    business_impact_summary: "NOT CONFIRMED: No operational outage or production impact was disclosed.",
+    factual_summary: "NTT Data breach exposed records of 10,638 loan applicants at Kyoto Bank.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "UNKNOWN",
+    recovery_summary: "NOT CONFIRMED: No information on containment or remediation provided.",
+    downtime_minutes: null,
+    post_incident_initiative_evidenced: false,
+    claims: [{ id: "c1", claim_type: "incident", text: "NTT Data breach of 10,638 loan applicants", assertion: "suspected", evidence_ids: ["e1"] }],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(kyotoRel.current_relevance, "NONE");
+  assert.equal(kyotoRel.capability_matches.length, 0);
+
+  // Ransomware leak claim where operational outage is simply undisclosed stays POTENTIAL (not false EXPLICITLY_NONE!)
+  assert.equal(
+    hasExplicitNoOperationalDisruption("NOT CONFIRMED: No operational outage or disruption has been publicly disclosed."),
+    false,
+  );
+  const saiaRel = evaluateMeshDefendRelevance({
+    incident_type: "ransomware",
+    routing_category: "incident",
+    verification_status: "CLAIMED",
+    business_impact_status: "UNKNOWN",
+    business_impact_summary: "NOT CONFIRMED: No operational outage or disruption has been publicly disclosed.",
+    factual_summary: "Emperador ransomware group posted a leak claim targeting Saia Transportation.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "UNKNOWN",
+    recovery_summary: "NOT CONFIRMED: No information on containment or restoration has been released.",
+    downtime_minutes: null,
+    post_incident_initiative_evidenced: false,
+    claims: [{ id: "c1", claim_type: "incident", text: "Emperador leak claim", assertion: "claimed", evidence_ids: ["e1"] }],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(saiaRel.current_relevance, "POTENTIAL");
 });

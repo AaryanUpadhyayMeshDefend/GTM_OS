@@ -12,12 +12,14 @@ import {
   evaluateMeshDefendRelevance,
   evaluateQualificationGates,
   EXTRACTION_PROMPT_VERSION,
+  hasExplicitNoOperationalDisruption,
   INCIDENT_SYNTHESIS_SYSTEM_PROMPT,
   isNonEntityOrGenericVictim,
   mapExtractionImpactStatus,
   mapExtractionRecoveryStatus,
   mergeRecoveryNonRegressive,
   sanitizeUntrustedArticleText,
+  stripNegatedOperationalClauses,
   suggestBuyerRolesForUseCase,
   SYNTHESIS_PROMPT_VERSION,
   SynthesisAssessmentSchema,
@@ -567,8 +569,15 @@ export async function recomputeIncidentQualification(
         ? "pending"
         : "completed";
 
-  const businessImpactStatus = (inc.business_impact_status || "UNKNOWN") as BusinessImpactStatus;
-  const recoveryStatus = (inc.recovery_status_enum || "UNKNOWN") as RecoveryStatusEnum;
+  let businessImpactStatus = (inc.business_impact_status || "UNKNOWN") as BusinessImpactStatus;
+  let recoveryStatus = (inc.recovery_status_enum || "UNKNOWN") as RecoveryStatusEnum;
+  const combinedStatusText = `${inc.disruption_downtime || ""} ${inc.factual_summary_short || inc.verified_attack_facts || inc.summary || ""} ${inc.recovery_status || ""}`;
+  if (businessImpactStatus === "UNKNOWN" && hasExplicitNoOperationalDisruption(combinedStatusText)) {
+    businessImpactStatus = "EXPLICITLY_NONE";
+    if (recoveryStatus === "UNKNOWN") {
+      recoveryStatus = "NO_DISRUPTION_CONFIRMED";
+    }
+  }
 
   const postIncidentInitiative =
     Boolean(opts?.postIncidentInitiative) ||
@@ -626,13 +635,12 @@ export async function recomputeIncidentQualification(
   );
   const activeCrisisStates: RecoveryStatusEnum[] = ["ACTIVE_DISRUPTION", "RECOVERING", "PARTIALLY_RESTORED"];
   let sensitivity: OutreachSensitivityLevel = "MODERATE";
-  if (activeCrisisStates.includes(recoveryStatus) || isSafetySensitive || inc.outreach_sensitivity === "HIGH") {
+  if (activeCrisisStates.includes(recoveryStatus) || isSafetySensitive) {
     sensitivity = "HIGH";
   } else if (
     (recoveryStatus === "RESTORED" || recoveryStatus === "NO_DISRUPTION_CONFIRMED") &&
     verificationStatus === "CONFIRMED" &&
-    !hasUnresolvedConflict &&
-    inc.outreach_sensitivity !== "HIGH"
+    !hasUnresolvedConflict
   ) {
     sensitivity = "LOW";
   }
@@ -642,14 +650,50 @@ export async function recomputeIncidentQualification(
     workflow?.outreach_route ||
     (effectiveCompany?.warm_intro_route ? "warm_intro" : effectiveCompany?.partner_route ? "partner" : verifiedContactsCount > 0 ? "direct_verified" : "unverified");
 
-  const hasLegacyRoleLabel = Boolean(inc.buyer_role_suggested && /Incident Response Manager/i.test(inc.buyer_role_suggested));
+  const hasLegacyRoleLabel = Boolean(
+    inc.buyer_role_suggested &&
+      /Incident Response|Head of Fraud Prevention|SUGGESTED JOB TITLES/i.test(inc.buyer_role_suggested),
+  );
   const buyerRoles =
-    inc.buyer_role_suggested && inc.buyer_role_suggested.trim() && !hasLegacyRoleLabel
-      ? inc.buyer_role_suggested.trim()
-      : suggestBuyerRolesForUseCase({
-          capability_matches: relevanceResult.capability_matches,
-          sector: effectiveCompany?.industry || inc.sector || "Enterprise",
-        });
+    finalCurrentRelevance === "NONE"
+      ? ""
+      : inc.buyer_role_suggested && inc.buyer_role_suggested.trim() && !hasLegacyRoleLabel
+        ? inc.buyer_role_suggested.trim()
+        : suggestBuyerRolesForUseCase({
+            capability_matches: relevanceResult.capability_matches,
+            sector: effectiveCompany?.industry || inc.sector || "Enterprise",
+          });
+
+  const rawPeopleToContact = (inc.people_to_contact || "").trim();
+  const hasStalePeopleLabel =
+    /Head of Incident Response|Incident Response Manager|Head of Fraud Prevention|SUGGESTED JOB TITLES/i.test(
+      rawPeopleToContact,
+    );
+  const cleanedPeopleToContact =
+    finalCurrentRelevance === "NONE" || hasStalePeopleLabel ? "" : rawPeopleToContact;
+
+  const rawResocFit = (inc.resoc_operational_fit || "").trim();
+  const hasLegacyOrOffScopeFitCopy =
+    /IAM policies|test environment|clean[-‑]room|fund recovery|Fraud Prevention|learning signal rather than/i.test(
+      rawResocFit,
+    );
+  const cleanedResocFit =
+    finalCurrentRelevance === "NONE" || hasLegacyOrOffScopeFitCopy ? "" : rawResocFit;
+
+  const isRansomwareOrOutageRecovery =
+    inc.attack_type === "ransomware" ||
+    businessImpactStatus === "CONFIRMED" ||
+    /\b(ransomware|encrypt(?:ed|ion)|wiper|lockbit|qilin|akira|emperador|backup|disaster recovery)\b/i.test(
+      `${inc.factual_summary_short || inc.verified_attack_facts || inc.summary || ""}`,
+    );
+  const rawUnknowns = Array.isArray(inc.unknowns_json) ? inc.unknowns_json : [];
+  const cleanedUnknowns = isRansomwareOrOutageRecovery
+    ? rawUnknowns
+    : rawUnknowns.filter(
+        (u: unknown) =>
+          typeof u === "string" &&
+          !/^(?:ransomware\/encryption|backup integrity|third[-‑ ]party recovery tooling)\.?$/i.test(u.trim()),
+      );
 
   const canSuggestAngle =
     entityResolutionStatus === "resolved" &&
@@ -767,6 +811,12 @@ export async function recomputeIncidentQualification(
             END,
             entity_resolution_status = $19,
             company_id = CASE WHEN $19 = 'unresolved' THEN NULL ELSE company_id END,
+            business_impact_status = $20,
+            business_impact_short = CASE WHEN $20 = 'CONFIRMED' THEN business_impact_short ELSE NULL END,
+            recovery_status_enum = $21,
+            resoc_operational_fit = $22,
+            people_to_contact = $23,
+            unknowns_json = $24::jsonb,
             last_checked_at = NOW(),
             version = COALESCE(version, 1) + 1
       WHERE id = $1`,
@@ -790,6 +840,11 @@ export async function recomputeIncidentQualification(
       articleCount,
       Boolean(opts?.overrideRationale),
       entityResolutionStatus,
+      businessImpactStatus,
+      recoveryStatus,
+      cleanedResocFit,
+      cleanedPeopleToContact,
+      JSON.stringify(cleanedUnknowns),
     ],
   );
 
@@ -2228,25 +2283,30 @@ export async function runSafeBackfillAndShadowBatch(
     });
 
     const factText = `${row.verified_attack_facts || ""} ${row.disruption_downtime || ""} ${row.recovery_status || ""} ${row.summary || ""}`;
+    const positiveFactText = stripNegatedOperationalClauses(factText);
+    const explicitNone = hasExplicitNoOperationalDisruption(factText);
     const hasExplicitConsequence =
-      Boolean(row.disruption_downtime && !/not confirmed|not disclosed|unknown/i.test(row.disruption_downtime)) &&
-      /\b(offline|disrupt|halt|outage|erp|production|clinical|payment|system|application|backup|restore)\b/i.test(factText);
+      !explicitNone &&
+      Boolean(row.disruption_downtime && !/^NOT\s+CONFIRMED|not\s+disclosed|unknown/i.test(row.disruption_downtime.trim())) &&
+      /\b(offline|disrupt|halt|outage|erp|clinical|backup|restore|production\s+(?:down|offline|halt|disrupt)|payment\s+(?:system|platform)\s+(?:down|offline|outage))\b/i.test(
+        positiveFactText,
+      );
 
     const mappedImpact: BusinessImpactStatus = hasExplicitConsequence
       ? "CONFIRMED"
-      : isBreachPrivacyFeed && !hasExplicitConsequence
-        ? "UNKNOWN"
-        : row.disruption_downtime && /no disruption|unaffected|no operational impact/i.test(row.disruption_downtime)
-          ? "EXPLICITLY_NONE"
+      : explicitNone
+        ? "EXPLICITLY_NONE"
+        : isBreachPrivacyFeed
+          ? "UNKNOWN"
           : "UNKNOWN";
 
     let mappedRecovery: RecoveryStatusEnum = "UNKNOWN";
     const recLow = (row.recovery_status || "").toLowerCase();
-    if (/restored|normal operations|back online/i.test(recLow)) mappedRecovery = "RESTORED";
-    else if (/partially restored/i.test(recLow)) mappedRecovery = "PARTIALLY_RESTORED";
-    else if (/recovering|restoration underway/i.test(recLow)) mappedRecovery = "RECOVERING";
-    else if (/ongoing|active|offline|down|disrupted/i.test(recLow)) mappedRecovery = "ACTIVE_DISRUPTION";
-    else if (/no disruption/i.test(recLow)) mappedRecovery = "NO_DISRUPTION_CONFIRMED";
+    if (explicitNone || /no\s+(?:service\s+)?disruption/i.test(recLow)) mappedRecovery = "NO_DISRUPTION_CONFIRMED";
+    else if (!/^not\s+confirmed/i.test(recLow) && /restored|normal operations|back online/i.test(recLow)) mappedRecovery = "RESTORED";
+    else if (!/^not\s+confirmed/i.test(recLow) && /partially restored/i.test(recLow)) mappedRecovery = "PARTIALLY_RESTORED";
+    else if (!/^not\s+confirmed/i.test(recLow) && /recovering|restoration underway/i.test(recLow)) mappedRecovery = "RECOVERING";
+    else if (!/^not\s+confirmed/i.test(recLow) && /ongoing|active|offline|down|disrupted/i.test(recLow)) mappedRecovery = "ACTIVE_DISRUPTION";
 
     // Rule §12 #2: Never treat legacy AI brief text with zero source evidence or unverified deep_brief_status != 'ready' as verified!
     const hasVerifiedDeepBrief = row.deep_brief_status === "ready" && (sources.length > 0 || row.official_source_url);

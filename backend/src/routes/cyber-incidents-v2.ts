@@ -71,7 +71,7 @@ export async function hydrateSalesQueueRows(
           `SELECT id, company_id, entity_resolution_status, incident_type_v2, routing_category,
                   verification_status, to_char(event_date_start, 'YYYY-MM-DD') AS event_date_start,
                   first_disclosure_at, last_material_update_at, last_checked_at, stabilized_at,
-                  factual_summary_short, unknowns_json, review_reasons_json,
+                  factual_summary_short, extra_info, unknowns_json, review_reasons_json,
                   business_impact_status, business_impact_short, affected_services, affected_systems,
                   downtime_minutes, downtime_text, recovery_status_enum, recovery_as_of,
                   evidence_confidence, current_relevance, strategic_relevance,
@@ -226,37 +226,52 @@ export async function hydrateSalesQueueRows(
   });
 }
 
-/** Canonical KPI summary counts for header shortcuts (Spec §9.1). */
-export async function loadSalesQueueKpis(db: Pool, ownerOid: string): Promise<Record<string, number>> {
+/** Filter-aware canonical KPI summary counts for header shortcuts (Spec §9.1). */
+export async function loadSalesQueueKpis(
+  db: Pool,
+  ownerOid: string,
+  filter?: { whereSql?: string; params?: any[]; hasDateFilter?: boolean },
+): Promise<Record<string, number>> {
   try {
+    const whereClause = filter?.whereSql?.trim() ? filter.whereSql : "TRUE";
+    const params = filter?.params ?? [];
+    const matWindowCondition = filter?.hasDateFilter
+      ? "COALESCE(ci.material_update_count, 0) > 0"
+      : "ci.last_material_update_at >= NOW() - INTERVAL '24 hours' AND COALESCE(ci.material_update_count, 0) > 0";
+
     const res = await db.query<any>(
       `SELECT
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND recommended_next_action = 'OUTREACH_READY')::int AS outreach_ready_incidents,
-         count(DISTINCT COALESCE(company_id, NULLIF(victim_normalized, ''))) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND recommended_next_action = 'OUTREACH_READY')::int AS outreach_ready_accounts,
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND recommended_next_action = 'INVESTIGATE')::int AS research_needed_count,
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND recommended_next_action = 'MONITOR')::int AS monitoring_count,
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND recommended_next_action = 'DEFER')::int AS deferred_count,
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND recommended_next_action = 'UNCLASSIFIED')::int AS unclassified_count,
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND last_material_update_at >= NOW() - INTERVAL '24 hours' AND COALESCE(material_update_count, 0) > 0)::int AS material_updates_24h,
-         count(*) FILTER (WHERE kind = 'incident' AND merged_into_incident_id IS NULL AND NOT COALESCE(manual_archived, false) AND commercial_priority IN ('P1', 'P2'))::int AS qualified_count
-       FROM cyber_incidents`,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'OUTREACH_READY')::int AS outreach_ready_incidents,
+         count(DISTINCT COALESCE(ci.company_id, NULLIF(ci.victim_normalized, ''))) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'OUTREACH_READY')::int AS outreach_ready_accounts,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'INVESTIGATE')::int AS research_needed_count,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'MONITOR')::int AS monitoring_count,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'DEFER')::int AS deferred_count,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.recommended_next_action = 'UNCLASSIFIED')::int AS unclassified_count,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ${matWindowCondition})::int AS material_updates_24h,
+         count(*) FILTER (WHERE ci.kind = 'incident' AND ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.commercial_priority IN ('P1', 'P2'))::int AS qualified_count,
+         count(*) FILTER (WHERE ci.merged_into_incident_id IS NULL AND NOT COALESCE(ci.manual_archived, false) AND ci.triage_status <> 'dismissed' AND ci.next_action <> 'DISMISS')::int AS total_filtered_active
+       FROM cyber_incidents AS ci
+      WHERE ${whereClause}`,
+      params,
     );
+    const ownerParamIdx = params.length + 1;
     const unreadRes = await db
       .query<{ unread_cnt: number }>(
         `SELECT count(*)::int AS unread_cnt
-           FROM cyber_incidents ci
-           LEFT JOIN cyber_user_read_states rs ON rs.incident_id = ci.id AND rs.user_oid = $1
-          WHERE ci.kind = 'incident'
+           FROM cyber_incidents AS ci
+           LEFT JOIN cyber_user_read_states rs ON rs.incident_id = ci.id AND rs.user_oid = $${ownerParamIdx}
+          WHERE (${whereClause})
+            AND ci.kind = 'incident'
             AND ci.merged_into_incident_id IS NULL
             AND NOT COALESCE(ci.manual_archived, false)
             AND COALESCE(ci.material_update_count, 0) > 0
             AND ci.material_update_version > COALESCE(rs.last_seen_material_version, 0)`,
-        [ownerOid],
+        [...params, ownerOid],
       )
       .catch(() => ({ rows: [{ unread_cnt: 0 }] }));
 
     const r = res.rows[0] ?? {};
-    return {
+    const out: Record<string, number> = {
       outreachReadyDistinctAccounts: Number(r.outreach_ready_accounts ?? 0),
       outreachReadyIncidents: Number(r.outreach_ready_incidents ?? 0),
       researchNeededCount: Number(r.research_needed_count ?? 0),
@@ -267,6 +282,10 @@ export async function loadSalesQueueKpis(db: Pool, ownerOid: string): Promise<Re
       qualifiedCount: Number(r.qualified_count ?? 0),
       unreadMaterialUpdatesTotal: Number(unreadRes.rows[0]?.unread_cnt ?? 0),
     };
+    if (r.total_filtered_active !== undefined && r.total_filtered_active !== null) {
+      out.totalFilteredActive = Number(r.total_filtered_active);
+    }
+    return out;
   } catch {
     return {
       outreachReadyDistinctAccounts: 0,
@@ -314,6 +333,7 @@ export async function handleV2CsvExport(input: {
             to_char(COALESCE(ci.event_date_start, ci.incident_date), 'YYYY-MM-DD') AS event_date,
             ci.first_disclosure_at, ci.last_material_update_at,
             COALESCE(NULLIF(ci.factual_summary_short, ''), ci.summary) AS summary,
+            COALESCE(NULLIF(ci.extra_info, ''), '') AS extra_info,
             ci.business_impact_status, ci.business_impact_short AS business_impact,
             ci.affected_services, ci.affected_systems, ci.downtime_minutes,
             ci.recovery_status_enum, ci.recovery_as_of,

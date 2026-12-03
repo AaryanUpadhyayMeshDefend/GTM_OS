@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
   Archive,
   Bookmark,
   CheckCircle2,
@@ -129,7 +128,7 @@ export function CyberIncidentsClient() {
   const [ownerFilter, setOwnerFilter] = useState("ALL");
   const [eventFilter, setEventFilter] = useState("ALL");
   const [dateField, setDateField] = useState("material_update");
-  const [timeMode, setTimeMode] = useState<"all" | "24h" | "7d" | "30d" | "custom">("all");
+  const [timeMode, setTimeMode] = useState<"all" | "24h" | "7d" | "30d" | "30-90" | "90-180" | "180+" | "custom">("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [sortOrder, setSortOrder] = useState("priority");
@@ -161,15 +160,6 @@ export function CyberIncidentsClient() {
   });
   const [sources, setSources] = useState<RegistrySource[]>([]);
   const [runs, setRuns] = useState<PipelineRun[]>([]);
-  const [syncMeta, setSyncMeta] = useState<{
-    lastAutoSyncAt: string | null;
-    autoSchedule: string;
-    lastError: string | null;
-  }>({
-    lastAutoSyncAt: null,
-    autoSchedule: "Every 2h & Daily 08:00 IST",
-    lastError: null,
-  });
 
   // Loading & Action state
   const [loading, setLoading] = useState(true);
@@ -178,6 +168,8 @@ export function CyberIncidentsClient() {
   const [syncing24h, setSyncing24h] = useState(false);
   const [bookmarkingId, setBookmarkingId] = useState<string | null>(null);
   const [enrichingId, setEnrichingId] = useState<string | null>(null);
+  const [autoRefreshBrief, setAutoRefreshBrief] = useState(true);
+  const [autoBriefReady, setAutoBriefReady] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "success" | "error"; text: string } | null>(null);
 
@@ -222,8 +214,8 @@ export function CyberIncidentsClient() {
     if (sp.get("action")) setActionFilter(sp.get("action")!);
     if (sp.get("owner")) setOwnerFilter(sp.get("owner")!);
     if (sp.get("sort")) setSortOrder(sp.get("sort")!);
-    const tm = sp.get("time") as "all" | "24h" | "7d" | "30d" | "custom" | null;
-    if (tm && ["all", "24h", "7d", "30d", "custom"].includes(tm)) setTimeMode(tm);
+    const tm = sp.get("time") as "all" | "24h" | "7d" | "30d" | "30-90" | "90-180" | "180+" | "custom" | null;
+    if (tm && ["all", "24h", "7d", "30d", "30-90", "90-180", "180+", "custom"].includes(tm)) setTimeMode(tm);
     if (sp.get("from")) setFromDate(sp.get("from")!);
     if (sp.get("to")) setToDate(sp.get("to")!);
     if (sp.get("dateField")) setDateField(sp.get("dateField")!);
@@ -233,6 +225,21 @@ export function CyberIncidentsClient() {
       setCurrentPage(p);
       setPageJumpInput(String(p));
     }
+    try {
+      const savedAutoBrief = window.localStorage.getItem("cyber_incidents_auto_refresh_brief");
+      if (savedAutoBrief === "false") setAutoRefreshBrief(false);
+    } catch {}
+    setAutoBriefReady(true);
+  }, []);
+
+  const toggleAutoRefreshBrief = useCallback(() => {
+    setAutoRefreshBrief((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("cyber_incidents_auto_refresh_brief", String(next));
+      } catch {}
+      return next;
+    });
   }, []);
 
   // Debounce search input
@@ -342,6 +349,21 @@ export function CyberIncidentsClient() {
     qs.set("offset", String((currentPage - 1) * PAGE_SIZE));
     qs.set("sort", sortOrder);
 
+    const timeModeToDaysParam = (mode: typeof timeMode) =>
+      mode === "24h"
+        ? "1"
+        : mode === "7d"
+          ? "7"
+          : mode === "30d"
+            ? "30"
+            : mode === "30-90"
+              ? "30-90"
+              : mode === "90-180"
+                ? "90-180"
+                : mode === "180+"
+                  ? "180+"
+                  : "all";
+
     if (subTab === "saved") {
       qs.set("saved", "true");
       qs.set("savedScope", savedScope);
@@ -352,7 +374,7 @@ export function CyberIncidentsClient() {
         if (fromDate) qs.set("from", fromDate);
         if (toDate) qs.set("to", toDate);
       } else {
-        qs.set("days", timeMode === "24h" ? "1" : timeMode === "7d" ? "7" : timeMode === "30d" ? "30" : "all");
+        qs.set("days", timeModeToDaysParam(timeMode));
       }
     } else if (subTab === "reports") {
       qs.set("kind", "threat_report");
@@ -360,7 +382,7 @@ export function CyberIncidentsClient() {
         if (fromDate) qs.set("from", fromDate);
         if (toDate) qs.set("to", toDate);
       } else {
-        qs.set("days", timeMode === "24h" ? "1" : timeMode === "7d" ? "7" : timeMode === "30d" ? "30" : "all");
+        qs.set("days", timeModeToDaysParam(timeMode));
       }
     } else {
       qs.set("kind", "incident");
@@ -373,10 +395,7 @@ export function CyberIncidentsClient() {
         if (toDate) qs.set("to", toDate);
         qs.set("dateField", dateField);
       } else {
-        qs.set(
-          "days",
-          timeMode === "24h" ? "1" : timeMode === "7d" ? "7" : timeMode === "30d" ? "30" : "all",
-        );
+        qs.set("days", timeModeToDaysParam(timeMode));
         qs.set("dateField", dateField);
       }
     }
@@ -414,8 +433,14 @@ export function CyberIncidentsClient() {
     debouncedSearch,
   ]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const hasLoadedOnceRef = useRef(false);
+  const [filtering, setFiltering] = useState(false);
+
+  const loadData = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) {
+      if (!hasLoadedOnceRef.current) setLoading(true);
+      else setFiltering(true);
+    }
     setLoadError("");
     try {
       if (subTab === "sources") {
@@ -425,36 +450,27 @@ export function CyberIncidentsClient() {
         ]);
         setSources(srcRes.sources ?? []);
         setRuns(runsRes.runs ?? []);
+        hasLoadedOnceRef.current = true;
         return;
       }
 
       const qs = buildFeedParams();
-      const [feedRes, syncRes] = await Promise.all([
-        apiFetch<{
-          incidents: CyberIncident[];
-          totalCount: number;
-          telemetry: IncidentTelemetry;
-        }>(`/api/cyber-incidents?${qs.toString()}`),
-        apiFetch<{
-          lastAutoSyncAt: string | null;
-          autoSchedule: string;
-          lastError: string | null;
-        }>("/api/cyber-incidents/sync/status").catch(() => null),
-      ]);
+      const feedRes = await apiFetch<{
+        incidents: CyberIncident[];
+        totalCount: number;
+        telemetry: IncidentTelemetry;
+      }>(`/api/cyber-incidents?${qs.toString()}`);
       setIncidents(feedRes.incidents ?? []);
       setTotalCount(feedRes.totalCount ?? 0);
       setTelemetry(feedRes.telemetry);
-      if (syncRes) {
-        setSyncMeta({
-          lastAutoSyncAt: syncRes.lastAutoSyncAt,
-          autoSchedule: syncRes.autoSchedule || "Every 2h & Daily 08:00 IST",
-          lastError: syncRes.lastError,
-        });
-      }
+      hasLoadedOnceRef.current = true;
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to load Cyber Incidents.");
+      if (!opts?.silent) {
+        setLoadError(err instanceof Error ? err.message : "Failed to load Cyber Incidents.");
+      }
     } finally {
       setLoading(false);
+      setFiltering(false);
     }
   }, [subTab, buildFeedParams]);
 
@@ -472,7 +488,7 @@ export function CyberIncidentsClient() {
   };
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-  const safePage = Math.min(currentPage, totalPages);
+  const safePage = Math.max(1, Math.min(totalPages, currentPage));
   const pageStart = totalCount === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const pageEnd = Math.min(totalCount, safePage * PAGE_SIZE);
 
@@ -482,38 +498,70 @@ export function CyberIncidentsClient() {
     setPageJumpInput(String(target));
   };
 
-  const selectedIncident = useMemo(
-    () => (selectedId ? incidents.find((i) => i.id === selectedId) ?? incidents[0] ?? null : null),
+  const [pinnedDrawerIncident, setPinnedDrawerIncident] = useState<CyberIncident | null>(null);
+  const [deepLinkedIncident, setDeepLinkedIncident] = useState<CyberIncident | null>(null);
+
+  const selectedListIncident = useMemo(
+    () => (selectedId ? incidents.find((i) => i.id === selectedId) ?? null : null),
     [incidents, selectedId],
   );
 
-  // When selectedId isn't on current page (e.g. direct deep link `?id=...`), fetch it minimally
-  const [deepLinkedIncident, setDeepLinkedIncident] = useState<CyberIncident | null>(null);
+  // Keep pinnedDrawerIncident synchronized with fresh list rows so background refreshes never close/remount the drawer
+  useEffect(() => {
+    if (!selectedId) {
+      setPinnedDrawerIncident(null);
+      return;
+    }
+    if (selectedListIncident) {
+      setPinnedDrawerIncident(selectedListIncident);
+    }
+  }, [selectedId, selectedListIncident]);
+
+  // Only fetch /dossier for direct deep links (?id=...) when neither the table nor pinned state already holds the row
   useEffect(() => {
     if (!selectedId) {
       setDeepLinkedIncident(null);
       return;
     }
-    if (incidents.some((i) => i.id === selectedId)) {
-      setDeepLinkedIncident(null);
+    if (selectedListIncident || pinnedDrawerIncident?.id === selectedId) {
       return;
     }
+    let cancelled = false;
     void apiFetch<{ incident: CyberIncident }>(`/api/cyber-incidents/${encodeURIComponent(selectedId)}/dossier`)
-      .then((res) => setDeepLinkedIncident(res.incident))
+      .then((res) => {
+        if (!cancelled) {
+          setDeepLinkedIncident(res.incident);
+          setPinnedDrawerIncident(res.incident);
+        }
+      })
       .catch(() => {});
-  }, [selectedId, incidents]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, selectedListIncident, pinnedDrawerIncident]);
 
-  const activeDrawerIncident =
-    selectedId && (incidents.find((i) => i.id === selectedId) || deepLinkedIncident) || null;
+  const activeDrawerIncident = useMemo(() => {
+    if (!selectedId) return null;
+    if (selectedListIncident) return selectedListIncident;
+    if (pinnedDrawerIncident?.id === selectedId) return pinnedDrawerIncident;
+    if (deepLinkedIncident?.id === selectedId) return deepLinkedIncident;
+    return null;
+  }, [selectedId, selectedListIncident, pinnedDrawerIncident, deepLinkedIncident]);
 
   const openIncident = (id: string) => {
     lastFocusedIdRef.current = id;
+    const match = incidents.find((i) => i.id === id);
+    if (match) {
+      setPinnedDrawerIncident(match);
+    }
     setSelectedId(id);
   };
 
   const closeIncident = useCallback(() => {
     const restoreId = lastFocusedIdRef.current;
     setSelectedId(null);
+    setPinnedDrawerIncident(null);
+    setDeepLinkedIncident(null);
     if (restoreId) {
       requestAnimationFrame(() => {
         rowRefs.current.get(restoreId)?.focus();
@@ -524,7 +572,7 @@ export function CyberIncidentsClient() {
   const handleRefreshFeed = async () => {
     setRefreshingFeed(true);
     try {
-      await loadData();
+      await loadData({ silent: true });
     } finally {
       setRefreshingFeed(false);
     }
@@ -536,7 +584,7 @@ export function CyberIncidentsClient() {
     try {
       await apiFetch("/api/cyber-incidents/sync-24h", { method: "POST" });
       setNotice({ kind: "success", text: "24h sync running in background; refresh shortly for latest disclosures." });
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Sync failed." });
     } finally {
@@ -565,7 +613,10 @@ export function CyberIncidentsClient() {
           body: JSON.stringify({ visibility, followUpAt }),
         });
       }
-      await loadData();
+      setPinnedDrawerIncident((prev) =>
+        prev && prev.id === inc.id ? { ...prev, is_saved: nextSaved } : prev,
+      );
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Bookmark failed." });
     } finally {
@@ -576,11 +627,22 @@ export function CyberIncidentsClient() {
   const handleRunDeepBrief = async (inc: CyberIncident) => {
     setEnrichingId(inc.id);
     try {
-      await apiFetch(`/api/cyber-incidents/${encodeURIComponent(inc.id)}/deep-brief`, { method: "POST" });
-      setNotice({ kind: "success", text: `Updated structured dossier & qualification for ${inc.victim}.` });
-      await loadData();
+      const res = await apiFetch<{ incident?: CyberIncident }>(
+        `/api/cyber-incidents/${encodeURIComponent(inc.id)}/deep-brief`,
+        { method: "POST" },
+      );
+      if (res?.incident) {
+        setPinnedDrawerIncident((prev) =>
+          prev && prev.id === inc.id ? { ...prev, ...res.incident } : res.incident ?? prev,
+        );
+        setIncidents((prev) =>
+          prev.map((row) => (row.id === inc.id ? { ...row, ...res.incident } : row)),
+        );
+      }
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Source analysis failed." });
+      throw err;
     } finally {
       setEnrichingId(null);
     }
@@ -634,7 +696,7 @@ export function CyberIncidentsClient() {
       });
       setNotice({ kind: "success", text: `Completed bulk ${action} on ${ids.length} incident(s).` });
       setCheckedIds(new Set());
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Bulk action failed." });
     } finally {
@@ -669,7 +731,7 @@ export function CyberIncidentsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ is_active: !s.is_active }),
       });
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not update source." });
     }
@@ -692,7 +754,7 @@ export function CyberIncidentsClient() {
       setNewSrcName("");
       setNewSrcUrl("");
       setShowAddSource(false);
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not add feed." });
     } finally {
@@ -703,7 +765,7 @@ export function CyberIncidentsClient() {
   const handleDeleteSource = async (s: RegistrySource) => {
     try {
       await apiFetch(`/api/cyber-incidents/sources/${encodeURIComponent(s.id)}`, { method: "DELETE" });
-      await loadData();
+      await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not delete custom source." });
     }
@@ -712,33 +774,41 @@ export function CyberIncidentsClient() {
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
-        {/* EXECUTIVE HEADER (Preserves Cyber Incidents name, sync telemetry, Export, Refresh & Config) */}
+        {/* EXECUTIVE HEADER (Preserves Cyber Incidents name, Export, Refresh & Config) */}
         <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">Cyber Incidents</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span>Evidence-backed cyber disruption &amp; resilience GTM work queue.</span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                {syncMeta.autoSchedule}
-                {syncMeta.lastAutoSyncAt
-                  ? ` · Last successful sync ${formatRelativeTime(syncMeta.lastAutoSyncAt)}`
-                  : ""}
-              </span>
-              {telemetry.activeAlerts > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSubTab("sources")}
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
-                >
-                  <AlertTriangle size={11} />
-                  Partial sync warning: {telemetry.activeAlerts} failing feed{telemetry.activeAlerts === 1 ? "" : "s"}
-                </button>
-              )}
-            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Evidence-backed cyber disruption &amp; resilience GTM work queue.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoRefreshBrief}
+              onClick={toggleAutoRefreshBrief}
+              title="Automatically analyze sources and refresh brief whenever an incident is opened"
+              className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                autoRefreshBrief
+                  ? "border-indigo-200 bg-indigo-50/80 text-indigo-900 hover:bg-indigo-100/80"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <span>Auto Refresh Brief</span>
+              <span
+                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                  autoRefreshBrief ? "bg-indigo-600" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block size-3 rounded-full bg-white shadow transition-transform ${
+                    autoRefreshBrief ? "translate-x-3.5" : "translate-x-0.5"
+                  }`}
+                />
+              </span>
+            </button>
             <Button
               variant="outline"
               size="sm"
@@ -894,7 +964,23 @@ export function CyberIncidentsClient() {
               subTab === "incidents" && queueView === "recent_updates" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Material updates (24h)</div>
+            <div className="text-[11px] font-medium text-slate-500">
+              Material updates (
+              {timeMode === "all" || timeMode === "24h"
+                ? "24h"
+                : timeMode === "7d"
+                  ? "7d"
+                  : timeMode === "30d"
+                    ? "30d"
+                    : timeMode === "30-90"
+                      ? "30–90d"
+                      : timeMode === "90-180"
+                        ? "90–180d"
+                        : timeMode === "180+"
+                          ? "180+d"
+                          : "range"}
+              )
+            </div>
             <div className="mt-1 flex items-baseline justify-between">
               <span className="text-xl font-semibold text-indigo-900">
                 {(telemetry.materialUpdates24h ?? 0).toLocaleString()}
@@ -934,22 +1020,12 @@ export function CyberIncidentsClient() {
               </button>
             ))}
           </nav>
-          <div className="pb-2 text-[11px] text-slate-500">
-            Indexed corpus: {(telemetry.totalWindow ?? 0).toLocaleString()} active · Unclassified:{" "}
-            {(telemetry.unclassifiedCount ?? 0).toLocaleString()}
-          </div>
         </div>
 
-        {notice && (
+        {notice?.kind === "error" && (
           <div
             role="status"
-            className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-xs ${
-              notice.kind === "error"
-                ? "border-rose-200 bg-rose-50 text-rose-800"
-                : notice.kind === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-slate-200 bg-white text-slate-700"
-            }`}
+            className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
           >
             <span>{notice.text}</span>
             <button type="button" onClick={() => setNotice(null)} className="ml-3 font-semibold">
@@ -1041,6 +1117,9 @@ export function CyberIncidentsClient() {
                   <option value="24h">Last 24 Hours</option>
                   <option value="7d">Last 7 Days</option>
                   <option value="30d">Last 30 Days</option>
+                  <option value="30-90">30–90 Days</option>
+                  <option value="90-180">90–180 Days</option>
+                  <option value="180+">180+ Days</option>
                   <option value="custom">Custom Date Range...</option>
                 </select>
 
@@ -1299,7 +1378,7 @@ export function CyberIncidentsClient() {
             )}
 
             {/* WORK QUEUE TABLE (Bounded responsive container; opens Slide-Over Drawer so 7 columns never crush at 1366x768) */}
-            {loading ? (
+            {loading && incidents.length === 0 ? (
               <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
                 {Array.from({ length: 6 }).map((_, idx) => (
                   <div key={idx} className="h-12 animate-pulse rounded-lg bg-slate-100" />
@@ -1389,11 +1468,11 @@ export function CyberIncidentsClient() {
                 </div>
 
                 {/* Bounded Horizontal Scroll Table */}
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[960px] border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
+                  <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50/95 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
-                        <th className="w-16 px-3 py-2.5">
+                        <th className="w-[54px] px-2.5 py-2.5 text-center">
                           <input
                             type="checkbox"
                             aria-label="Select all incidents on page"
@@ -1402,15 +1481,16 @@ export function CyberIncidentsClient() {
                               if (e.target.checked) setCheckedIds(new Set(incidents.map((i) => i.id)));
                               else setCheckedIds(new Set());
                             }}
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                           />
                         </th>
-                        <th className="min-w-[210px] px-3 py-2.5">Company</th>
-                        <th className="min-w-[200px] px-3 py-2.5">Business impact</th>
-                        <th className="min-w-[160px] px-3 py-2.5">Product fit</th>
-                        <th className="min-w-[120px] px-3 py-2.5">Recovery</th>
-                        <th className="min-w-[180px] px-3 py-2.5">Next action</th>
-                        <th className="min-w-[115px] px-3 py-2.5">Last update</th>
-                        <th className="min-w-[120px] px-3 py-2.5">Owner</th>
+                        <th className="w-[220px] xl:w-[248px] px-3 py-2.5">Company</th>
+                        <th className="w-auto px-3 py-2.5">Business impact</th>
+                        <th className="w-[132px] px-2.5 py-2.5">Product fit</th>
+                        <th className="w-[96px] px-2.5 py-2.5">Recovery</th>
+                        <th className="w-[146px] px-2.5 py-2.5">Next action</th>
+                        <th className="w-[74px] px-2.5 py-2.5 text-right">Updated</th>
+                        <th className="w-[88px] px-2.5 py-2.5 pr-4">Owner</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1426,15 +1506,27 @@ export function CyberIncidentsClient() {
                         const topCapabilityHint = inc.capability_matches?.[0]
                           ? `${inc.capability_matches[0].label}`
                           : inc.strategic_relevance && inc.strategic_relevance !== "NONE" && inc.strategic_relevance !== "UNKNOWN"
-                            ? "Strategic only (roadmap)"
+                            ? "Strategic (roadmap)"
                             : "No active match";
 
-                        const impactText =
+                        const rawImpact =
                           inc.business_impact_status === "CONFIRMED" || inc.business_impact_status === "POSSIBLE"
-                            ? inc.business_impact_short || inc.disruption_downtime || "Operational disruption reported"
+                            ? inc.business_impact_short || inc.disruption_downtime || "Operational disruption reported."
                             : inc.business_impact_status === "EXPLICITLY_NONE"
-                              ? "No disruption confirmed"
-                              : "Not confirmed";
+                              ? inc.disruption_downtime || "Operations reported continuing normally with no outage."
+                              : "Operational impact not yet confirmed in public disclosures.";
+                        const cleanImpactText = rawImpact
+                          .replace(/^(?:CONFIRMED|REPORTED|CLAIMED|VERIFIED|NOT\s+CONFIRMED)\s*:\s*/i, "")
+                          .trim();
+
+                        const impactTone =
+                          inc.business_impact_status === "CONFIRMED"
+                            ? { dot: "bg-emerald-500", label: "Confirmed", textCls: "text-emerald-700" }
+                            : inc.business_impact_status === "POSSIBLE"
+                              ? { dot: "bg-amber-500", label: "Reported", textCls: "text-amber-700" }
+                              : inc.business_impact_status === "EXPLICITLY_NONE"
+                                ? { dot: "bg-slate-400", label: "No outage", textCls: "text-slate-600" }
+                                : { dot: "bg-slate-300", label: "Unconfirmed", textCls: "text-slate-500" };
 
                         const isNew24h = Date.now() - Date.parse(inc.first_seen_at) <= 24 * 3600_000;
                         const hasMaterialUpdate = (inc.material_update_count ?? 0) > 0;
@@ -1442,12 +1534,19 @@ export function CyberIncidentsClient() {
                         return (
                           <tr
                             key={inc.id}
-                            className={`transition-colors hover:bg-slate-50 ${
-                              isSelected ? "bg-indigo-50/50" : "bg-white"
+                            onClick={(e) => {
+                              const target = e.target as HTMLElement | null;
+                              if (target?.closest("input,button,a,select")) return;
+                              openIncident(inc.id);
+                            }}
+                            className={`cursor-pointer transition-colors duration-150 ${
+                              isSelected
+                                ? "bg-indigo-50/55 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                : "bg-white hover:bg-slate-50/85"
                             }`}
                           >
-                            <td className="px-3 py-2.5 align-top">
-                              <div className="flex items-center gap-2">
+                            <td className="px-2.5 py-3 align-top">
+                              <div className="flex items-center justify-center gap-1.5 pt-0.5">
                                 <input
                                   type="checkbox"
                                   aria-label={`Select ${inc.victim}`}
@@ -1458,23 +1557,24 @@ export function CyberIncidentsClient() {
                                     else next.delete(inc.id);
                                     setCheckedIds(next);
                                   }}
+                                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => void handleToggleSaveIncident(inc)}
                                   disabled={bookmarkingId === inc.id}
                                   aria-label={inc.is_saved ? `Unsave ${inc.victim}` : `Save ${inc.victim}`}
-                                  className="text-slate-400 hover:text-amber-600"
+                                  className="text-slate-400 transition-colors hover:text-amber-500"
                                 >
                                   <Bookmark
-                                    size={14}
+                                    size={13}
                                     className={inc.is_saved ? "fill-amber-500 text-amber-500" : ""}
                                   />
                                 </button>
                               </div>
                             </td>
 
-                            <td className="px-3 py-2.5 align-top">
+                            <td className="px-3 py-3 align-top">
                               <button
                                 ref={(el) => {
                                   rowRefs.current.set(inc.id, el);
@@ -1490,28 +1590,28 @@ export function CyberIncidentsClient() {
                                     rowRefs.current.get(incidents[idx - 1].id)?.focus();
                                   }
                                 }}
-                                className="group block w-full text-left focus:outline-none focus:ring-2 focus:ring-slate-900 rounded"
+                                className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
                               >
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-semibold text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+                                  <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-indigo-700 group-hover:underline">
                                     {inc.victim}
                                   </span>
                                   {inc.commercial_priority && inc.commercial_priority !== "UNRATED" && inc.commercial_priority !== "EXCLUDED" && (
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-800">
+                                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
                                       {inc.commercial_priority}
                                     </span>
                                   )}
                                   {hasMaterialUpdate ? (
-                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                    <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
                                       UPDATED
                                     </span>
                                   ) : isNew24h ? (
-                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                    <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
                                       NEW
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className="mt-0.5 text-[11px] text-slate-500">
+                                <div className="mt-1 truncate text-[11px] text-slate-500" title={`${inc.country} · ${inc.company?.industry || inc.sector} · ${(inc.incident_type_v2 || inc.attack_type).replace(/_/g, " ")}`}>
                                   {inc.country} · {inc.company?.industry || inc.sector} ·{" "}
                                   <span className="capitalize">
                                     {(inc.incident_type_v2 || inc.attack_type).replace(/_/g, " ")}
@@ -1520,43 +1620,56 @@ export function CyberIncidentsClient() {
                               </button>
                             </td>
 
-                            <td className="max-w-[260px] px-3 py-2.5 align-top text-slate-700">
-                              <p className="line-clamp-2 leading-snug">{impactText}</p>
+                            <td className="px-3 py-3 align-top">
+                              <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                                <span className={`inline-flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wide ${impactTone.textCls}`}>
+                                  <span className={`h-1.5 w-1.5 rounded-full ${impactTone.dot}`} />
+                                  {impactTone.label}
+                                </span>
+                                {inc.downtime_text && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    {inc.downtime_text}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="line-clamp-3 text-[12.5px] leading-[1.45] text-slate-700">
+                                {cleanImpactText}
+                              </p>
                             </td>
 
-                            <td className="px-3 py-2.5 align-top">
-                              <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${relMeta.style}`}>
+                            <td className="px-2.5 py-3 align-top">
+                              <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${relMeta.style}`}>
                                 {relMeta.label}
                               </span>
-                              <div className="mt-1 truncate max-w-[160px] text-[11px] text-slate-500" title={topCapabilityHint}>
+                              <div className="mt-1 truncate text-[11px] text-slate-500" title={topCapabilityHint}>
                                 {topCapabilityHint}
                               </div>
                             </td>
 
-                            <td className="px-3 py-2.5 align-top">
-                              <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${recMeta.style}`}>
+                            <td className="px-2.5 py-3 align-top">
+                              <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${recMeta.style}`}>
                                 {recMeta.label}
                               </span>
                             </td>
 
-                            <td className="max-w-[230px] px-3 py-2.5 align-top">
-                              <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${actionMeta.style}`}>
+                            <td className="px-2.5 py-3 align-top">
+                              <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${actionMeta.style}`}>
                                 {actionMeta.label}
                               </span>
-                              <div className="mt-1 line-clamp-1 text-[11px] text-slate-600" title={inc.action_blocker_reasons?.[0] || ""}>
+                              <div className="mt-1 truncate text-[11px] text-slate-500" title={inc.action_blocker_reasons?.[0] || ""}>
                                 {inc.action_blocker_reasons?.[0] || (inc.recommended_next_action === "OUTREACH_READY" ? "9 gates passed" : "View detail")}
                               </div>
                             </td>
 
                             <td
-                              className="px-3 py-2.5 align-top whitespace-nowrap text-slate-600"
+                              className="px-2.5 py-3 align-top text-right whitespace-nowrap text-[11px] tabular-nums text-slate-500"
                               title={formatTimestampLocal(inc.last_material_update_at || inc.reported_date)}
                             >
-                              <div className="flex items-center gap-1.5">
+                              <div className="inline-flex items-center justify-end gap-1">
                                 <span>{formatRelativeTime(inc.last_material_update_at || inc.reported_date)}</span>
                                 {(inc.unread_updates_count ?? 0) > 0 && (
                                   <span
-                                    className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                                    className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white"
                                     title="Unread material update"
                                   >
                                     {inc.unread_updates_count}
@@ -1565,13 +1678,16 @@ export function CyberIncidentsClient() {
                               </div>
                             </td>
 
-                            <td className="px-3 py-2.5 align-top text-slate-600">
+                            <td className="px-2.5 py-3 pr-4 align-top text-[11px] text-slate-600">
                               {inc.active_claim?.active ? (
-                                <span className="inline-flex items-center gap-1 font-medium text-slate-800">
-                                  <UserCheck size={12} /> {inc.active_claim.claimed_by_name}
+                                <span className="inline-flex max-w-full items-center gap-1 truncate font-medium text-slate-800" title={inc.active_claim.claimed_by_name}>
+                                  <UserCheck size={11} className="shrink-0" />
+                                  <span className="truncate">{inc.active_claim.claimed_by_name}</span>
                                 </span>
                               ) : inc.outreach_workflow?.owner_name ? (
-                                <span>{inc.outreach_workflow.owner_name}</span>
+                                <span className="block truncate" title={inc.outreach_workflow.owner_name}>
+                                  {inc.outreach_workflow.owner_name}
+                                </span>
                               ) : (
                                 <span className="text-slate-400">Unclaimed</span>
                               )}
@@ -1756,9 +1872,12 @@ export function CyberIncidentsClient() {
           incident={activeDrawerIncident}
           onClose={closeIncident}
           onSelectIncident={(id) => openIncident(id)}
-          onRefreshQueue={() => void loadData()}
+          onRefreshQueue={() => void loadData({ silent: true })}
           onToggleSave={handleToggleSaveIncident}
           onRunDeepBrief={handleRunDeepBrief}
+          autoRefreshBrief={autoRefreshBrief}
+          autoRefreshReady={autoBriefReady}
+          onToggleAutoRefreshBrief={toggleAutoRefreshBrief}
           bookmarkingId={bookmarkingId}
           enrichingId={enrichingId}
         />

@@ -75,6 +75,15 @@ export type RfpFieldCitation = {
   captured_at?: string;
 };
 
+export type ClauseFitStatus =
+  | "direct_fit"
+  | "partial_cosell"
+  | "adjacent_discovery"
+  | "out_of_scope"
+  | "unassessed";
+
+export type ClauseConfidence = "high" | "medium" | "low";
+
 export type RfpRequirementClause = {
   clause_id: string;
   category: string;
@@ -82,6 +91,62 @@ export type RfpRequirementClause = {
   mandatory: boolean;
   raw_language: string;
   citations: RfpCitationSpan[];
+  section_ref?: string;
+  doc_name?: string;
+  page_number?: number | null;
+  fit_status?: ClauseFitStatus;
+  matched_capabilities?: string[];
+  how_meshdefend_fits?: string;
+  gap_or_boundary?: string;
+  confidence?: ClauseConfidence;
+  quote_verified?: boolean;
+};
+
+export type RfpDeepAnalysisStatus =
+  | "not_started"
+  | "queued"
+  | "running"
+  | "completed"
+  | "ocr_needed"
+  | "blocked"
+  | "failed";
+
+export type RfpDeepAnalysisSummary = {
+  docs_read?: number;
+  docs_total?: number;
+  pages_read?: number;
+  sections_parsed?: number;
+  total_clauses?: number;
+  direct_fit_count?: number;
+  partial_cosell_count?: number;
+  adjacent_count?: number;
+  out_of_scope_count?: number;
+  blockers_count?: number;
+  ocr_needed_docs?: number;
+  blocked_docs?: number;
+  capabilities_version?: string;
+  doc_sha256_bundle?: string;
+  corrigendum_diff_notes?: string[];
+  score_breakdown?: Record<string, unknown>;
+  error?: string;
+  analyzed_at?: string;
+};
+
+export type RfpDocumentRecord = {
+  id: string;
+  opportunity_id: string;
+  source_url: string;
+  filename: string;
+  doc_role: "notice" | "sow_pws" | "corrigendum" | "boq" | "uploaded" | "solicitation";
+  mime_type: string;
+  doc_sha256: string;
+  page_count: number;
+  ocr_needed: boolean;
+  fetch_status: "fetched" | "pending" | "skipped_auth" | "blocked_captcha" | "ocr_needed" | "unsupported" | "failed";
+  fetch_error: string;
+  analyzed_at: string | null;
+  created_at?: string;
+  updated_at?: string;
 };
 
 export type RfpDeadlineHistoryEntry = {
@@ -165,6 +230,10 @@ export type RfpOpportunity = {
   version: number;
   notes: string;
   raw_import_row?: Record<string, unknown> | null;
+  deep_analysis_status?: RfpDeepAnalysisStatus;
+  deep_analysis_summary_json?: RfpDeepAnalysisSummary | null;
+  deep_analysis_at?: string | null;
+  attachment_urls?: string[];
   created_at?: string;
   updated_at?: string;
 };
@@ -278,6 +347,17 @@ export type RfpDetailResponse = {
   sources: RfpSource[];
   runs: RfpPipelineRun[];
   briefs: RfpOutreachBrief[];
+  documents?: RfpDocumentRecord[];
+};
+
+export type RfpAnalyzeProposalResponse = {
+  ok: boolean;
+  reusedCache: boolean;
+  status: RfpDeepAnalysisStatus;
+  summary: RfpDeepAnalysisSummary;
+  opportunity: RfpOpportunity;
+  documents: RfpDocumentRecord[];
+  warnings?: string[];
 };
 
 export type RfpTrackUrlResponse = {

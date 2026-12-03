@@ -118,7 +118,7 @@ export async function handleCyberIncidents(
     ci.source_count, ci.triage_status, ci.notes,
     ci.event_type, ci.first_public_disclosure, ci.material_update_date,
     ci.verified_attack_facts, ci.updates_detail, ci.disruption_downtime,
-    ci.recovery_status, ci.not_confirmed, ci.official_source_url,
+    ci.recovery_status, ci.not_confirmed, ci.extra_info, ci.official_source_url,
     ci.additional_source_urls, ci.resoc_operational_fit,
     ci.buyer_role_suggested, ci.people_to_contact,
     ci.outreach_sensitivity, ci.outreach_sensitivity_reason,
@@ -186,7 +186,7 @@ export async function handleCyberIncidents(
       ci.last_seen_at DESC`;
   };
 
-  const buildFilterQuery = (opts?: { maxLimit?: number; defaultLimit?: number }) => {
+  const buildFilterQuery = (opts?: { maxLimit?: number; defaultLimit?: number; ignoreView?: boolean }) => {
     const rawFrom = parseIsoDateParam("from");
     const rawTo = parseIsoDateParam("to");
     let dateFrom = rawFrom;
@@ -197,9 +197,19 @@ export async function handleCyberIncidents(
     const hasCustomRange = Boolean(dateFrom || dateTo);
 
     const daysRawStr = (url.searchParams.get("days") || "7").trim().toLowerCase();
+    const isRange30To90 = !hasCustomRange && daysRawStr === "30-90";
+    const isRange90To180 = !hasCustomRange && daysRawStr === "90-180";
+    const isRange180Plus = !hasCustomRange && (daysRawStr === "180+" || daysRawStr === "180_plus");
     const isAllDays = hasCustomRange || daysRawStr === "all" || daysRawStr === "0";
     const daysRaw = Number.parseInt(daysRawStr, 10);
-    const days = isAllDays ? 0 : Number.isFinite(daysRaw) ? Math.min(Math.max(daysRaw, 1), 3650) : 7;
+    const days =
+      isAllDays || isRange30To90 || isRange90To180 || isRange180Plus
+        ? 0
+        : Number.isFinite(daysRaw)
+          ? Math.min(Math.max(daysRaw, 1), 3650)
+          : 7;
+    const hasDateFilter =
+      hasCustomRange || isRange30To90 || isRange90To180 || isRange180Plus || (!isAllDays && days > 0);
     const kind = url.searchParams.get("kind")?.trim() || "all";
     const type = url.searchParams.get("type")?.trim() || "all";
     const country = url.searchParams.get("country")?.trim().toUpperCase() || "ALL";
@@ -250,7 +260,19 @@ export async function handleCyberIncidents(
       params.push(dateTo);
       conditions.push(`${dateExpr} <= $${params.length}::date`);
     }
-    if (!hasCustomRange && !isAllDays && days > 0) {
+    if (isRange30To90) {
+      conditions.push(
+        `${dateExpr} >= ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '90 days') AND ${dateExpr} < ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '30 days')`,
+      );
+    } else if (isRange90To180) {
+      conditions.push(
+        `${dateExpr} >= ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '180 days') AND ${dateExpr} < ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '90 days')`,
+      );
+    } else if (isRange180Plus) {
+      conditions.push(
+        `${dateExpr} < ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '180 days')`,
+      );
+    } else if (!hasCustomRange && !isAllDays && days > 0) {
       params.push(days);
       conditions.push(
         `${dateExpr} >= ((NOW() AT TIME ZONE 'UTC')::date - make_interval(days => $${params.length}))`,
@@ -314,10 +336,10 @@ export async function handleCyberIncidents(
     if (triage !== "all") {
       params.push(triage);
       conditions.push(`ci.triage_status = $${params.length}`);
-    } else if (!savedOnly && viewParam !== "all" && viewParam !== "archived") {
+    } else if (!savedOnly && !opts?.ignoreView && viewParam !== "all" && viewParam !== "archived") {
       conditions.push(`ci.triage_status <> 'dismissed' AND ci.next_action <> 'DISMISS'`);
     }
-    if (viewParam) {
+    if (viewParam && !opts?.ignoreView) {
       conditions.push(`ci.merged_into_incident_id IS NULL`);
       if (viewParam === "qualified") {
         conditions.push(
@@ -339,6 +361,8 @@ export async function handleCyberIncidents(
           `(COALESCE(ci.manual_archived, false) = true OR ci.recommended_next_action = 'ARCHIVE' OR ci.triage_status IN ('dismissed', 'archived'))`,
         );
       }
+    } else if (opts?.ignoreView) {
+      conditions.push(`ci.merged_into_incident_id IS NULL`);
     }
     if (relevanceParam !== "ALL") {
       params.push(relevanceParam);
@@ -394,7 +418,7 @@ export async function handleCyberIncidents(
       params.push(q);
       const pIdx = params.length;
       conditions.push(
-        `(ci.title ILIKE '%' || $${pIdx} || '%' OR ci.victim ILIKE '%' || $${pIdx} || '%' OR ci.summary ILIKE '%' || $${pIdx} || '%' OR ci.verified_attack_facts ILIKE '%' || $${pIdx} || '%' OR ci.sector ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.affected_services::text, '') ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.factual_summary_short, '') ILIKE '%' || $${pIdx} || '%' OR EXISTS (SELECT 1 FROM cyber_companies cc WHERE cc.id = ci.company_id AND (cc.verified_domain ILIKE '%' || $${pIdx} || '%' OR cc.aliases::text ILIKE '%' || $${pIdx} || '%')))`,
+        `(ci.title ILIKE '%' || $${pIdx} || '%' OR ci.victim ILIKE '%' || $${pIdx} || '%' OR ci.summary ILIKE '%' || $${pIdx} || '%' OR ci.verified_attack_facts ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.extra_info, '') ILIKE '%' || $${pIdx} || '%' OR ci.sector ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.affected_services::text, '') ILIKE '%' || $${pIdx} || '%' OR COALESCE(ci.factual_summary_short, '') ILIKE '%' || $${pIdx} || '%' OR EXISTS (SELECT 1 FROM cyber_companies cc WHERE cc.id = ci.company_id AND (cc.verified_domain ILIKE '%' || $${pIdx} || '%' OR cc.aliases::text ILIKE '%' || $${pIdx} || '%')))`,
       );
     }
 
@@ -402,7 +426,7 @@ export async function handleCyberIncidents(
       conditions.push("TRUE");
     }
 
-    return { days, dateFrom, dateTo, hasCustomRange, savedScope, conditions, params, limit, offset };
+    return { days, dateFrom, dateTo, hasCustomRange, hasDateFilter, savedScope, conditions, params, limit, offset };
   };
 
   if (
@@ -720,9 +744,14 @@ export async function handleCyberIncidents(
       }
     }
 
+    const kpiFilter = buildFilterQuery({ ignoreView: true });
     const [hydratedIncidents, v2Kpis] = await Promise.all([
       hydrateSalesQueueRows(db, incidents, ownerOid),
-      loadSalesQueueKpis(db, ownerOid),
+      loadSalesQueueKpis(db, ownerOid, {
+        whereSql: kpiFilter.conditions.join(" AND "),
+        params: kpiFilter.params,
+        hasDateFilter: kpiFilter.hasDateFilter,
+      }),
     ]);
 
     return sendJson(response, 200, {
@@ -742,7 +771,7 @@ export async function handleCyberIncidents(
       totalCount,
       telemetry: {
         total24h: Number(kpis.total_24h ?? 0),
-        totalWindow: Number(kpis.total_window ?? 0),
+        totalWindow: Number(v2Kpis.totalFilteredActive ?? kpis.total_window ?? 0),
         criticalHigh: Number(kpis.critical_high ?? 0),
         indiaCount: Number(kpis.india_count ?? 0),
         usaCount: Number(kpis.usa_count ?? 0),

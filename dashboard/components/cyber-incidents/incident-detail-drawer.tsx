@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Archive,
   Bookmark,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -51,6 +52,224 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+function resolveExtraInfoItems(input: {
+  inc: CyberIncident;
+  articles: any[];
+  evidence: any[];
+}): string[] {
+  const { inc, articles, evidence } = input;
+  const primaryDesc = inc.verified_attack_facts || inc.factual_summary_short || inc.summary || "";
+  const coveredSources = [
+    primaryDesc,
+    inc.updates_detail || "",
+    inc.business_impact_short || inc.disruption_downtime || "",
+    inc.recovery_status || "",
+  ];
+
+  const tokenize = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/^(?:verified|confirmed|reported|claimed)\s*:\s*/i, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+
+  const coveredJoined = coveredSources.join(" ").toLowerCase();
+  const coveredTokenSets = coveredSources.map((s) => new Set(tokenize(s))).filter((s) => s.size >= 4);
+
+  const isDuplicateText = (candidate: string): boolean => {
+    const norm = candidate.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!norm || norm.length < 8) return true;
+    if (/^(?:none|n\/a|no additional|not applicable|nothing else)\b/i.test(norm)) return true;
+    if (coveredJoined.includes(norm)) return true;
+    const tokens = tokenize(norm);
+    if (tokens.length < 4) return false;
+    return coveredTokenSets.some((set) => {
+      const overlap = tokens.filter((w) => set.has(w)).length;
+      return overlap / tokens.length >= 0.78;
+    });
+  };
+
+  const storedExtra = (inc.extra_info || "").trim();
+  if (storedExtra) {
+    const units = storedExtra
+      .split(/\n+/)
+      .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+      .filter((line) => !isDuplicateText(line));
+    if (units.length > 0) return units.slice(0, 8);
+  }
+
+  // Deterministic non-duplicate fallback when extra_info has not been extracted yet
+  const fallback: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (raw: string | null | undefined) => {
+    const clean = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!clean || isDuplicateText(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    fallback.push(clean);
+  };
+
+  if (inc.notes) pushUnique(`Analyst notes: ${inc.notes}`);
+  if (inc.summary && (inc.verified_attack_facts || inc.factual_summary_short)) {
+    pushUnique(inc.summary);
+  }
+  if (inc.title && inc.title.length >= 24) {
+    pushUnique(inc.title);
+  }
+  for (const ev of evidence.slice(0, 4)) {
+    pushUnique(ev?.excerpt || ev?.claim_text);
+  }
+  for (const art of articles.slice(0, 4)) {
+    pushUnique(art?.summary_snippet || art?.snippet || art?.title);
+  }
+  return fallback.slice(0, 4);
+}
+
+function formatIncidentMarkdown(input: {
+  inc: CyberIncident;
+  gates: GateCheckResult[];
+  timeline: any[];
+  articles: any[];
+  evidence: any[];
+  currentCapMatches: any[];
+  roadmapMatches: any[];
+}): string {
+  const { inc, gates, timeline, articles, evidence, currentCapMatches, roadmapMatches } = input;
+  const lines: string[] = [];
+  const incidentType = (inc.incident_type_v2 || inc.attack_type || "unknown").replace(/_/g, " ");
+  const sector = inc.company?.industry || inc.sector || "Unknown";
+  const domain = inc.company?.verified_domain || (inc.entity_resolution_status === "resolved" ? "Domain unverified" : "Unresolved entity");
+
+  lines.push(`# Cyber Incident Dossier: ${inc.victim}`);
+  lines.push("");
+  lines.push(`- **Incident ID**: \`${inc.id}\``);
+  lines.push(`- **Verification & Confidence**: ${inc.verification_status || "UNKNOWN"} (Confidence: ${inc.evidence_confidence || "LOW"})`);
+  lines.push(`- **Current Relevance / Priority**: ${inc.current_relevance || "UNKNOWN"} · ${inc.commercial_priority || "UNRATED"}`);
+  lines.push(`- **Recommended Next Step**: ${inc.recommended_next_action || inc.next_action || "INVESTIGATE"}`);
+  lines.push(`- **Incident Type**: ${incidentType}`);
+  lines.push(`- **Country / Sector / Domain**: ${inc.country || "Unknown"} · ${sector}${inc.company?.employee_band ? ` (${inc.company.employee_band} emp)` : ""} · ${domain}`);
+  lines.push(
+    `- **Dates**: Event: ${inc.event_date_start || inc.incident_date || "Unknown"} · First Disclosed: ${inc.first_public_disclosure || inc.reported_date || "Unknown"} · Last Updated: ${inc.last_material_update_at || inc.reported_date || "Unknown"}`,
+  );
+  lines.push(`- **Sources / Articles**: ${inc.independent_source_count ?? 1} independent source(s) / ${articles.length || inc.article_count || inc.source_count || 1} article(s)`);
+  if (inc.official_source_url) lines.push(`- **Primary Source**: ${inc.official_source_url}`);
+  lines.push("");
+
+  if (inc.why_meshdefend) {
+    lines.push("## Why MeshDefend?");
+    lines.push(inc.why_meshdefend);
+    lines.push("");
+  }
+
+  lines.push("## Factual Incident Summary");
+  lines.push(inc.verified_attack_facts || inc.factual_summary_short || inc.summary || "Summary not available.");
+  if (inc.updates_detail) {
+    lines.push("");
+    lines.push(`> **Updates**: ${inc.updates_detail}`);
+  }
+  lines.push("");
+
+  const extraInfoItems = resolveExtraInfoItems({ inc, articles, evidence });
+  lines.push("## Extra Info");
+  if (extraInfoItems.length > 0) {
+    for (const item of extraInfoItems) lines.push(`- ${item}`);
+  } else {
+    lines.push("No additional unmentioned incident details disclosed beyond the primary summary.");
+  }
+  lines.push("");
+
+  lines.push("## Business Impact & Recovery Status");
+  lines.push(
+    `- **Business Impact (${inc.business_impact_status || "UNKNOWN"})**: ${
+      inc.business_impact_status === "CONFIRMED"
+        ? inc.business_impact_short || inc.disruption_downtime
+        : inc.disruption_downtime || "Not confirmed in public disclosures."
+    }`,
+  );
+  lines.push(
+    `- **Recovery Status (${inc.recovery_status_enum || "UNKNOWN"})**: ${inc.recovery_status || "Not confirmed in public disclosures."}`,
+  );
+  if (inc.recovery_as_of) lines.push(`- **Recovery As Of**: ${inc.recovery_as_of}`);
+  lines.push("");
+
+  lines.push("## Unknowns & Unconfirmed Facts (Do Not Infer)");
+  if (Array.isArray(inc.unknowns_json) && inc.unknowns_json.length > 0) {
+    for (const u of inc.unknowns_json) lines.push(`- ${u}`);
+  } else {
+    lines.push(`- ${inc.not_confirmed || "Impact, backup posture, and full restoration timeline unverified."}`);
+  }
+  lines.push("");
+
+  lines.push("## MeshDefend Capability Fit");
+  if (inc.resoc_operational_fit && inc.current_relevance !== "NONE") {
+    lines.push(`**Operational Fit Hypothesis**: ${inc.resoc_operational_fit}`);
+    lines.push("");
+  }
+  if (inc.buyer_role_suggested && inc.current_relevance !== "NONE") {
+    lines.push(`- **Suggested Buyer Functions**: ${inc.buyer_role_suggested}`);
+  }
+  if (currentCapMatches.length === 0) {
+    lines.push("- No current MeshDefend product fit established from available evidence.");
+  } else {
+    for (const m of currentCapMatches) {
+      lines.push(`- **${m.label}** (\`${m.availability}\`, \`${m.support_status}\`)`);
+      if (m.observed_consequence) lines.push(`  - Observed signal: ${m.observed_consequence}`);
+      if (m.assessment_use_case) lines.push(`  - Discovery fit: ${m.assessment_use_case}`);
+    }
+  }
+  if (roadmapMatches.length > 0) {
+    lines.push("- **Strategic / Roadmap Only**:");
+    for (const r of roadmapMatches) lines.push(`  - ${r.label}: ${r.assessment_use_case || r.observed_consequence}`);
+  }
+  lines.push("");
+
+  if (timeline.length > 0) {
+    lines.push(`## Chronological Timeline (${timeline.length})`);
+    for (const u of timeline) {
+      const dt = String(u.reported_at || u.event_at || "").slice(0, 19).replace("T", " ");
+      const srcs = Array.isArray(u.source_urls) && u.source_urls.length > 0 ? ` (${u.source_urls.join(" | ")})` : "";
+      lines.push(`- **${dt || "Undated"}** [\`${u.update_type}\`]: ${u.change_summary}${srcs}`);
+    }
+    lines.push("");
+  }
+
+  if (evidence.length > 0) {
+    lines.push(`## Traceable Evidence Claims (${evidence.length})`);
+    for (const ev of evidence) {
+      const link = ev.article_url ? ` ([link](${ev.article_url}))` : "";
+      lines.push(`- **${ev.publisher}** (\`${ev.source_type}\` · \`${ev.assertion_status}\`): ${ev.excerpt || ev.claim_text || ""}${link}`);
+    }
+    lines.push("");
+  }
+
+  const allSources =
+    articles.length > 0
+      ? articles.map((a) => ({ title: a.title || a.publisher, publisher: a.publisher, url: a.canonical_url, dt: a.published_at }))
+      : (inc.sources ?? []).map((s) => ({ title: s.title || s.source_name, publisher: s.source_name, url: s.canonical_url, dt: s.published_at_utc }));
+  if (allSources.length > 0) {
+    lines.push(`## Linked Articles & Sources (${allSources.length})`);
+    for (const s of allSources) {
+      const dt = s.dt ? ` (${String(s.dt).slice(0, 10)})` : "";
+      lines.push(`- **${s.publisher}**${dt}: [${s.title || s.url}](${s.url})`);
+    }
+    lines.push("");
+  }
+
+  if (gates.length > 0) {
+    const passed = gates.filter((g) => g.passed).length;
+    lines.push(`## Outreach Readiness Gates (${passed}/${gates.length} Passed)`);
+    for (const g of gates) {
+      lines.push(`- [${g.passed ? "x" : " "}] **${g.label}**: ${g.reason}`);
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n").trim();
+}
+
 export function IncidentDetailDrawer({
   incident,
   onClose,
@@ -58,6 +277,9 @@ export function IncidentDetailDrawer({
   onRefreshQueue,
   onToggleSave,
   onRunDeepBrief,
+  autoRefreshBrief,
+  autoRefreshReady = true,
+  onToggleAutoRefreshBrief,
   bookmarkingId,
   enrichingId,
 }: {
@@ -67,6 +289,9 @@ export function IncidentDetailDrawer({
   onRefreshQueue: () => void;
   onToggleSave: (inc: CyberIncident, visibility: "team" | "private", followUpDays: string) => Promise<void>;
   onRunDeepBrief: (inc: CyberIncident) => Promise<void>;
+  autoRefreshBrief: boolean;
+  autoRefreshReady?: boolean;
+  onToggleAutoRefreshBrief: () => void;
   bookmarkingId: string | null;
   enrichingId: string | null;
 }) {
@@ -83,6 +308,7 @@ export function IncidentDetailDrawer({
   const [showAllCoverage, setShowAllCoverage] = useState(false);
   const [showAllArticles, setShowAllArticles] = useState(false);
   const [showAllGates, setShowAllGates] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
 
   // Outreach / Company / Override forms
   const [actionMsg, setActionMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -105,11 +331,31 @@ export function IncidentDetailDrawer({
   const [overrideRelevance, setOverrideRelevance] = useState("");
   const [mergeTargetId, setMergeTargetId] = useState("");
 
-  const loadDossier = useCallback(async () => {
-    setDossierLoading(true);
+  const isMountedRef = useRef(true);
+  const currentIncidentIdRef = useRef(incident.id);
+  const prevIncidentIdRef = useRef(incident.id);
+  const loadedDossierIdRef = useRef<string | null>(null);
+  const initialDossierPromiseRef = useRef<Promise<CyberIncident | null> | null>(null);
+  const lastAutoBriefIdRef = useRef<string | null>(null);
+  const latestIncidentPropRef = useRef(incident);
+  latestIncidentPropRef.current = incident;
+  const onRunDeepBriefRef = useRef(onRunDeepBrief);
+  onRunDeepBriefRef.current = onRunDeepBrief;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const loadDossier = useCallback(async (opts?: { silent?: boolean }): Promise<CyberIncident | null> => {
+    const targetId = incident.id;
+    if (!opts?.silent) setDossierLoading(true);
     setDossierError("");
     try {
-      const data = await apiFetch<any>(`/api/cyber-incidents/${encodeURIComponent(incident.id)}/dossier`);
+      const data = await apiFetch<any>(`/api/cyber-incidents/${encodeURIComponent(targetId)}/dossier`);
+      if (!isMountedRef.current || currentIncidentIdRef.current !== targetId) return null;
       setDossier(data);
       const inc = data.incident;
       const wf = inc?.outreach_workflow;
@@ -141,24 +387,68 @@ export function IncidentDetailDrawer({
         setWarmIntroInput(inc.company.warm_intro_route || "");
         setPartnerRouteInput(inc.company.partner_route || "");
       }
-      setShowUnknowns(true);
+      if (!opts?.silent) {
+        setShowUnknowns(true);
+      }
 
       // Mark unread updates read automatically once user views detail
       if ((inc.unread_updates_count ?? 0) > 0) {
-        void apiFetch(`/api/cyber-incidents/${encodeURIComponent(incident.id)}/read`, { method: "POST" }).catch(() => {});
+        void apiFetch(`/api/cyber-incidents/${encodeURIComponent(targetId)}/read`, { method: "POST" }).catch(() => {});
       }
+      return inc ?? null;
     } catch (err) {
-      setDossierError(err instanceof Error ? err.message : "Could not load incident details.");
+      if (!opts?.silent && isMountedRef.current && currentIncidentIdRef.current === targetId) {
+        setDossierError(err instanceof Error ? err.message : "Could not load incident details.");
+      }
+      return null;
     } finally {
-      setDossierLoading(false);
+      if (!opts?.silent && isMountedRef.current && currentIncidentIdRef.current === targetId) {
+        setDossierLoading(false);
+      }
     }
   }, [incident.id]);
 
+  const loadDossierRef = useRef(loadDossier);
+  loadDossierRef.current = loadDossier;
+
   useEffect(() => {
-    setActiveTab("overview");
-    setActionMsg(null);
-    void loadDossier();
-  }, [loadDossier]);
+    const targetId = incident.id;
+    currentIncidentIdRef.current = targetId;
+    if (prevIncidentIdRef.current !== targetId) {
+      prevIncidentIdRef.current = targetId;
+      setDossier(null);
+      setActiveTab("overview");
+      setActionMsg(null);
+    }
+
+    // Load initial /dossier once per opened incident (regardless of auto-refresh setting)
+    if (loadedDossierIdRef.current !== targetId) {
+      loadedDossierIdRef.current = targetId;
+      initialDossierPromiseRef.current = loadDossierRef.current();
+    }
+
+    // Auto-run Refresh Brief once per opened incident only when toggle is ON
+    if (!autoRefreshReady || !autoRefreshBrief || lastAutoBriefIdRef.current === targetId) {
+      return;
+    }
+    lastAutoBriefIdRef.current = targetId;
+
+    void (async () => {
+      const loadedInc = await (initialDossierPromiseRef.current ?? Promise.resolve(null));
+      if (!isMountedRef.current || currentIncidentIdRef.current !== targetId) return;
+
+      try {
+        await onRunDeepBriefRef.current(loadedInc ?? latestIncidentPropRef.current);
+        if (!isMountedRef.current || currentIncidentIdRef.current !== targetId) return;
+        await loadDossierRef.current({ silent: true });
+        if (!isMountedRef.current || currentIncidentIdRef.current !== targetId) return;
+        setActionMsg({ kind: "ok", text: "Analyzed sources & refreshed structured brief." });
+      } catch (err) {
+        if (!isMountedRef.current || currentIncidentIdRef.current !== targetId) return;
+        setActionMsg({ kind: "err", text: err instanceof Error ? err.message : "Auto brief refresh failed." });
+      }
+    })();
+  }, [incident.id, autoRefreshBrief, autoRefreshReady]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -201,7 +491,7 @@ export function IncidentDetailDrawer({
         body: JSON.stringify(body),
       });
       setActionMsg({ kind: "ok", text: successText });
-      await loadDossier();
+      await loadDossier({ silent: true });
       onRefreshQueue();
     } catch (err) {
       setActionMsg({ kind: "err", text: err instanceof Error ? err.message : "Action failed." });
@@ -230,7 +520,7 @@ export function IncidentDetailDrawer({
         }),
       });
       setActionMsg({ kind: "ok", text: "Company details updated & qualification gates recomputed." });
-      await loadDossier();
+      await loadDossier({ silent: true });
       onRefreshQueue();
     } catch (err) {
       setActionMsg({ kind: "err", text: err instanceof Error ? err.message : "Update failed." });
@@ -260,12 +550,43 @@ export function IncidentDetailDrawer({
         }),
       });
       setActionMsg({ kind: "ok", text: "Saved outreach route, contact & CRM status; gates recomputed." });
-      await loadDossier();
+      await loadDossier({ silent: true });
       onRefreshQueue();
     } catch (err) {
       setActionMsg({ kind: "err", text: err instanceof Error ? err.message : "Failed to save route & CRM." });
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    const md = formatIncidentMarkdown({
+      inc,
+      gates,
+      timeline,
+      articles,
+      evidence,
+      currentCapMatches,
+      roadmapMatches,
+    });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(md);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = md;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedMd(true);
+      setActionMsg({ kind: "ok", text: "Copied full incident dossier as Markdown (.md)." });
+      setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      setActionMsg({ kind: "err", text: "Clipboard copy failed — browser denied permission." });
     }
   };
 
@@ -398,10 +719,22 @@ export function IncidentDetailDrawer({
               <Button
                 size="sm"
                 variant="outline"
+                onClick={() => void handleCopyMarkdown()}
+                disabled={dossierLoading && !dossier}
+                className={`h-8 gap-1 px-2.5 text-xs ${copiedMd ? "border-emerald-300 bg-emerald-50 text-emerald-900" : ""}`}
+                title="Copy full incident context and dossier data as Markdown (.md)"
+                aria-label="Copy incident markdown"
+              >
+                {copiedMd ? <Check size={13} /> : <Copy size={13} />}
+                {copiedMd ? "Copied" : "Copy MD"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
                 onClick={async () => {
                   try {
                     await onRunDeepBrief(inc);
-                    await loadDossier();
+                    await loadDossier({ silent: true });
                     setActionMsg({ kind: "ok", text: "Analyzed sources & updated structured dossier." });
                   } catch (err) {
                     setActionMsg({ kind: "err", text: err instanceof Error ? err.message : "Brief refresh failed." });
@@ -411,8 +744,41 @@ export function IncidentDetailDrawer({
                 className="h-8 gap-1 px-2.5 text-xs"
               >
                 {enrichingId === inc.id ? <LoaderCircle size={13} className="animate-spin" /> : <Wand2 size={13} />}
-                {inc.deep_brief_status === "ready" ? "Refresh Brief" : "Analyze Sources"}
+                {enrichingId === inc.id
+                  ? "Refreshing..."
+                  : inc.deep_brief_status === "ready"
+                    ? "Refresh Brief"
+                    : "Analyze Sources"}
               </Button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoRefreshBrief}
+                onClick={onToggleAutoRefreshBrief}
+                title={
+                  autoRefreshBrief
+                    ? "Auto-refresh brief on open is ON (click to disable)"
+                    : "Auto-refresh brief on open is OFF (click to enable)"
+                }
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                  autoRefreshBrief
+                    ? "border-indigo-200 bg-indigo-50/75 text-indigo-900 hover:bg-indigo-100"
+                    : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                }`}
+              >
+                <span>Auto</span>
+                <span
+                  className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                    autoRefreshBrief ? "bg-indigo-600" : "bg-slate-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block size-2.5 rounded-full bg-white shadow transition-transform ${
+                      autoRefreshBrief ? "translate-x-3" : "translate-x-0.5"
+                    }`}
+                  />
+                </span>
+              </button>
               <Button
                 size="sm"
                 variant="outline"
@@ -471,6 +837,13 @@ export function IncidentDetailDrawer({
             />
           </div>
 
+          {enrichingId === inc.id && (
+            <div className="mt-2 flex items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs text-indigo-800">
+              <LoaderCircle size={13} className="shrink-0 animate-spin" />
+              <span>Refreshing brief &amp; analyzing latest sources...</span>
+            </div>
+          )}
+
           {actionMsg && (
             <div
               className={`mt-2 flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs ${
@@ -513,11 +886,11 @@ export function IncidentDetailDrawer({
 
         {/* DRAWER BODY */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {dossierLoading && !dossier ? (
+          {dossierLoading && !dossier && (activeTab !== "overview" || !(inc.verified_attack_facts || inc.summary || inc.factual_summary_short)) ? (
             <div className="flex items-center justify-center py-14 text-slate-500">
               <LoaderCircle size={18} className="mr-2 animate-spin" /> Loading structured dossier...
             </div>
-          ) : dossierError && !dossier ? (
+          ) : dossierError && !dossier && activeTab !== "overview" ? (
             <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-800">
               {dossierError}{" "}
               <button type="button" onClick={() => void loadDossier()} className="font-semibold underline">
@@ -554,6 +927,42 @@ export function IncidentDetailDrawer({
                   </p>
                 )}
               </section>
+
+              {(() => {
+                const extraItems = resolveExtraInfoItems({ inc, articles, evidence });
+                return (
+                  <section className="space-y-1.5 rounded-lg border border-slate-200/90 bg-slate-50/70 px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Extra Info
+                      </h3>
+                      <span className="text-[10px] text-slate-400">
+                        Additional details not listed in summary
+                      </span>
+                    </div>
+                    {extraItems.length > 0 ? (
+                      extraItems.length === 1 ? (
+                        <p className="leading-relaxed text-slate-700">{extraItems[0]}</p>
+                      ) : (
+                        <ul className="list-disc space-y-1 pl-4 leading-relaxed text-slate-700">
+                          {extraItems.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      )
+                    ) : enrichingId === inc.id ? (
+                      <p className="inline-flex items-center gap-1.5 text-[11px] text-indigo-700">
+                        <LoaderCircle size={12} className="animate-spin" />
+                        Extracting unmentioned incident details from sources...
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        No additional unmentioned incident details disclosed beyond the primary summary.
+                      </p>
+                    )}
+                  </section>
+                );
+              })()}
 
               <section className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-slate-200 p-3">
@@ -682,7 +1091,7 @@ export function IncidentDetailDrawer({
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   Supported Current &amp; Scoped MeshDefend Fit
                 </h3>
-                {inc.resoc_operational_fit && (
+                {inc.current_relevance !== "NONE" && inc.resoc_operational_fit && (
                   <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 px-3 py-2 text-indigo-950">
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-indigo-900">
                       Operational Fit Hypothesis
@@ -690,7 +1099,7 @@ export function IncidentDetailDrawer({
                     <p className="mt-1 leading-relaxed">{inc.resoc_operational_fit}</p>
                   </div>
                 )}
-                {(inc.outreach_sensitivity_reason || inc.buyer_role_suggested || inc.people_to_contact) && (
+                {inc.current_relevance !== "NONE" && (inc.outreach_sensitivity_reason || inc.buyer_role_suggested || inc.people_to_contact) && (
                   <div className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-2">
                     <div>
                       <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">

@@ -1,23 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Bookmark,
   BriefcaseBusiness,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Check,
   Clock,
+  Copy,
   ExternalLink,
   Eye,
-  Filter,
-  Globe,
-  Layers,
   LoaderCircle,
   MapPin,
-  MessageSquare,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   Tag,
@@ -25,9 +23,7 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { OutreachLockBadge } from "@/components/outreach-lock-badge";
 import { TeamCollabPanel } from "@/components/team-collab-panel";
 import {
@@ -38,7 +34,6 @@ import {
   type HiringCompanyRow,
   type HiringKpis,
   type HiringRunRow,
-  type HiringScheduleInfo,
   type HiringSignal,
   type HiringSourceRow,
   type HiringTriageStatus,
@@ -49,6 +44,8 @@ export type HiringRadarClientProps = {
   canDelete: boolean;
   isPreview: boolean;
 };
+
+type HiringTab = "feed" | "saved" | "companies" | "sources";
 
 const EMPTY_KPIS: HiringKpis = {
   new24h: 0,
@@ -62,19 +59,36 @@ const EMPTY_KPIS: HiringKpis = {
 
 const SENIORITY_BADGE_CLASS: Record<string, string> = {
   c_suite: "border-rose-200 bg-rose-50 text-rose-800",
-  vp_head: "border-orange-200 bg-orange-50 text-orange-800",
-  director_gm: "border-amber-200 bg-amber-50 text-amber-800",
+  vp_head: "border-amber-200 bg-amber-50 text-amber-900",
+  director_gm: "border-indigo-200 bg-indigo-50 text-indigo-800",
   manager_lead: "border-sky-200 bg-sky-50 text-sky-800",
   architect_specialist: "border-slate-200 bg-slate-100 text-slate-700",
 };
 
 const SIGNAL_KIND_CLASS: Record<string, string> = {
-  job_listing: "border-blue-200 bg-blue-50 text-blue-800",
+  job_listing: "border-slate-200 bg-slate-50 text-slate-700",
   linkedin_hiring_post: "border-indigo-200 bg-indigo-50 text-indigo-800",
   x_hiring_post: "border-slate-300 bg-slate-100 text-slate-800",
   career_page_job: "border-emerald-200 bg-emerald-50 text-emerald-800",
   exec_hire_news: "border-violet-200 bg-violet-50 text-violet-800",
 };
+
+const PLATFORM_OPTIONS: Array<[string, string]> = [
+  ["all", "All Platforms"],
+  ["linkedin", "LinkedIn Jobs"],
+  ["linkedin_post", "LinkedIn Posts"],
+  ["indeed", "Indeed"],
+  ["glassdoor", "Glassdoor"],
+  ["naukri", "Naukri"],
+  ["ziprecruiter", "ZipRecruiter"],
+  ["greenhouse", "Greenhouse"],
+  ["lever", "Lever"],
+  ["ashby", "Ashby"],
+  ["workday", "Workday"],
+  ["usajobs", "USAJOBS"],
+  ["google_news", "Exec News"],
+  ["x_twitter", "X / Twitter"],
+];
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -90,7 +104,11 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   } catch {
-    throw new Error(res.status >= 500 ? "Backend unavailable. Check server & database connection." : `Unexpected response (HTTP ${res.status}).`);
+    throw new Error(
+      res.status >= 500
+        ? "Backend unavailable. Check server & database connection."
+        : `Unexpected response (HTTP ${res.status}).`,
+    );
   }
   if (!res.ok) {
     throw new Error(typeof payload.error === "string" ? payload.error : `Request failed (HTTP ${res.status}).`);
@@ -102,33 +120,91 @@ function formatDate(value: string | null): string {
   if (!value) return "Recent";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "Recent";
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" }).format(d);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(d);
+}
+
+function stripHtmlClean(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .replace(/<[^>]+>/g, " ")
+    .replace(/https?:\/\/news\.google\.com\/rss\/articles\/\S+/gi, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanSignalBody(signal: HiringSignal): string {
+  const cleaned = stripHtmlClean(signal.body_text);
+  if (!cleaned) return "";
+  const titleNorm = stripHtmlClean(signal.raw_title).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const bodyNorm = cleaned.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (titleNorm.length >= 16 && (bodyNorm === titleNorm || bodyNorm.startsWith(titleNorm.slice(0, 32)))) {
+    return "";
+  }
+  return cleaned;
 }
 
 function HighlightSnippet({ text, needle }: { text: string; needle: string }) {
+  const clean = stripHtmlClean(text);
   const q = needle.trim();
-  if (!q) return <>{text}</>;
-  const idx = text.toLowerCase().indexOf(q.toLowerCase());
-  if (idx < 0) return <>{text}</>;
+  if (!q) return <>{clean}</>;
+  const idx = clean.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return <>{clean}</>;
   return (
     <>
-      {text.slice(0, idx)}
-      <mark className="rounded-[2px] bg-yellow-100 px-0.5 text-inherit">{text.slice(idx, idx + q.length)}</mark>
-      {text.slice(idx + q.length)}
+      {clean.slice(0, idx)}
+      <mark className="rounded-[2px] bg-yellow-100 px-0.5 text-inherit">{clean.slice(idx, idx + q.length)}</mark>
+      {clean.slice(idx + q.length)}
     </>
   );
 }
 
-export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps) {
-  const [viewMode, setViewMode] = useState<"feed" | "companies">("feed");
+function formatHiringMarkdown(signal: HiringSignal): string {
+  const lines: string[] = [];
+  const primaryUrl = signal.direct_apply_url || signal.canonical_url;
+  lines.push(`# Hiring Signal: ${stripHtmlClean(signal.raw_title)}`);
+  lines.push("");
+  lines.push(`- **Company**: ${signal.company_name}`);
+  lines.push(`- **Role Family / Seniority**: ${ROLE_FAMILY_LABELS[signal.role_family] || signal.role_family} · ${SENIORITY_LABELS[signal.seniority_tier] || signal.seniority_tier}`);
+  lines.push(`- **Signal Type**: ${SIGNAL_KIND_LABELS[signal.signal_kind] || signal.signal_kind}`);
+  lines.push(`- **Location / Work Mode**: ${signal.location_raw || signal.country_code || "Unspecified"} · ${signal.work_mode}`);
+  lines.push(`- **Posted**: ${formatDate(signal.posted_at || signal.first_seen_at)}`);
+  if (primaryUrl) lines.push(`- **Source**: ${primaryUrl}`);
+  lines.push("");
+  if (signal.gtm_fit_angle) {
+    lines.push("## MeshDefend Signal");
+    lines.push(stripHtmlClean(signal.gtm_fit_angle));
+    lines.push("");
+  }
+  if (signal.body_text) {
+    lines.push("## Description");
+    lines.push(stripHtmlClean(signal.body_text));
+    lines.push("");
+  }
+  return lines.join("\n").trim();
+}
+
+export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadarClientProps) {
+  const [activeTab, setActiveTab] = useState<HiringTab>("feed");
   const [signals, setSignals] = useState<HiringSignal[]>([]);
   const [companies, setCompanies] = useState<HiringCompanyRow[]>([]);
   const [kpis, setKpis] = useState<HiringKpis>(EMPTY_KPIS);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
+  const [filtering, setFiltering] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "error" | "info"; text: string } | null>(null);
 
-  // Filters (DB-only search)
+  // Filters
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [platform, setPlatform] = useState("all");
@@ -139,23 +215,17 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
   const [workMode, setWorkMode] = useState("all");
   const [windowDays, setWindowDays] = useState("30");
   const [sort, setSort] = useState("newest");
-  const [savedOnly, setSavedOnly] = useState(false);
   const [companyKeyFilter, setCompanyKeyFilter] = useState("");
   const [offset, setOffset] = useState(0);
   const limit = 40;
 
-  // Expansion, Drawer & Modals
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  // Drawer & Modals
   const [selectedSignal, setSelectedSignal] = useState<HiringSignal | null>(null);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
   const [watchModalOpen, setWatchModalOpen] = useState(false);
   const [apifyModalOpen, setApifyModalOpen] = useState(false);
   const [sources, setSources] = useState<HiringSourceRow[]>([]);
-  const [integrations, setIntegrations] = useState<Record<string, boolean>>({});
   const [runs, setRuns] = useState<HiringRunRow[]>([]);
-  const [schedule, setSchedule] = useState<HiringScheduleInfo | null>(null);
-  const [backfillRun, setBackfillRun] = useState<Partial<HiringRunRow> | null>(null);
-  const [taxonomyMeta, setTaxonomyMeta] = useState<{ totalRoles: number; families: Array<{ key: string; label: string; count: number }> } | null>(null);
 
   // Sync states
   const [syncingFree, setSyncingFree] = useState(false);
@@ -171,42 +241,73 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
   const [watchCountry, setWatchCountry] = useState("US");
   const [watchBusy, setWatchBusy] = useState(false);
 
+  const hasLoadedOnceRef = useRef(false);
+  const rowRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+
   useEffect(() => {
     const t = setTimeout(() => {
-      setDebouncedQ(q);
+      setDebouncedQ(q.trim());
       setOffset(0);
     }, 260);
     return () => clearTimeout(t);
   }, [q]);
 
-  const loadFeed = useCallback(async () => {
-    setLoading(true);
-    try {
-      const sp = new URLSearchParams();
-      if (debouncedQ) sp.set("q", debouncedQ);
-      if (platform !== "all") sp.set("platform", platform);
-      if (signalKind !== "all") sp.set("signalKind", signalKind);
-      if (roleFamily !== "all") sp.set("roleFamily", roleFamily);
-      if (seniority !== "all") sp.set("seniority", seniority);
-      if (country !== "ALL") sp.set("country", country);
-      if (workMode !== "all") sp.set("workMode", workMode);
-      if (windowDays !== "0") sp.set("windowDays", windowDays);
-      if (sort !== "newest") sp.set("sort", sort);
-      if (savedOnly) sp.set("savedOnly", "true");
-      if (companyKeyFilter) sp.set("companyKey", companyKeyFilter);
-      sp.set("limit", String(limit));
-      sp.set("offset", String(offset));
+  const loadFeed = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!opts?.silent) {
+        if (!hasLoadedOnceRef.current) setLoading(true);
+        else setFiltering(true);
+      }
+      try {
+        const sp = new URLSearchParams();
+        if (debouncedQ) sp.set("q", debouncedQ);
+        if (platform !== "all") sp.set("platform", platform);
+        if (signalKind !== "all") sp.set("signalKind", signalKind);
+        if (roleFamily !== "all") sp.set("roleFamily", roleFamily);
+        if (seniority !== "all") sp.set("seniority", seniority);
+        if (country !== "ALL") sp.set("country", country);
+        if (workMode !== "all") sp.set("workMode", workMode);
+        if (windowDays !== "0") sp.set("windowDays", windowDays);
+        if (sort !== "newest") sp.set("sort", sort);
+        if (activeTab === "saved") sp.set("savedOnly", "true");
+        if (companyKeyFilter) sp.set("companyKey", companyKeyFilter);
+        sp.set("limit", String(limit));
+        sp.set("offset", String(offset));
 
-      const data = await apiJson<{ signals: HiringSignal[]; total: number; kpis: HiringKpis }>(`/api/hiring-radar?${sp.toString()}`);
-      setSignals(data.signals ?? []);
-      setTotal(data.total ?? 0);
-      setKpis(data.kpis ?? EMPTY_KPIS);
-    } catch (err) {
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not load Hiring Radar feed." });
-    } finally {
-      setLoading(false);
-    }
-  }, [debouncedQ, platform, signalKind, roleFamily, seniority, country, workMode, windowDays, sort, savedOnly, companyKeyFilter, offset]);
+        const data = await apiJson<{ signals: HiringSignal[]; total: number; kpis: HiringKpis }>(
+          `/api/hiring-radar?${sp.toString()}`,
+        );
+        setSignals(data.signals ?? []);
+        setTotal(data.total ?? 0);
+        setKpis(data.kpis ?? EMPTY_KPIS);
+        hasLoadedOnceRef.current = true;
+      } catch (err) {
+        if (!opts?.silent) {
+          setNotice({
+            kind: "error",
+            text: err instanceof Error ? err.message : "Could not load Hiring Radar feed.",
+          });
+        }
+      } finally {
+        setLoading(false);
+        setFiltering(false);
+      }
+    },
+    [
+      debouncedQ,
+      platform,
+      signalKind,
+      roleFamily,
+      seniority,
+      country,
+      workMode,
+      windowDays,
+      sort,
+      activeTab,
+      companyKeyFilter,
+      offset,
+    ],
+  );
 
   const loadCompanies = useCallback(async () => {
     try {
@@ -221,113 +322,86 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
 
   const loadMeta = useCallback(async () => {
     try {
-      const [srcData, runsData, taxData] = await Promise.all([
-        apiJson<{ sources: HiringSourceRow[]; integrations: Record<string, boolean> }>("/api/hiring-radar/sources"),
-        apiJson<{ runs: HiringRunRow[]; schedule?: HiringScheduleInfo; backfillRun?: Partial<HiringRunRow> | null }>("/api/hiring-radar/runs"),
-        apiJson<{ totalRoles: number; families: Array<{ key: string; label: string; count: number }> }>("/api/hiring-radar/taxonomy"),
+      const [srcData, runsData] = await Promise.all([
+        apiJson<{ sources: HiringSourceRow[] }>("/api/hiring-radar/sources"),
+        apiJson<{ runs: HiringRunRow[] }>("/api/hiring-radar/runs"),
       ]);
       setSources(srcData.sources ?? []);
-      setIntegrations(srcData.integrations ?? {});
       setRuns(runsData.runs ?? []);
-      setSchedule(runsData.schedule ?? null);
-      setBackfillRun(runsData.backfillRun ?? null);
-      setTaxonomyMeta(taxData);
     } catch {
       // non-fatal
     }
   }, []);
 
   useEffect(() => {
+    if (activeTab === "companies") {
+      void loadCompanies();
+      return;
+    }
+    if (activeTab === "sources") {
+      void loadMeta();
+      return;
+    }
     void loadFeed();
-  }, [loadFeed]);
-
-  useEffect(() => {
-    if (viewMode === "companies") void loadCompanies();
-  }, [viewMode, loadCompanies]);
+  }, [activeTab, loadFeed, loadCompanies, loadMeta]);
 
   useEffect(() => {
     void loadMeta();
   }, [loadMeta]);
+
+  useEffect(() => {
+    if (!selectedSignal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedSignal(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedSignal]);
 
   const activeRun = runs.find((r) => r.status === "QUEUED" || r.status === "RUNNING");
   useEffect(() => {
     if (!activeRun) return;
     const timer = setInterval(() => {
       void loadMeta();
-      void loadFeed();
+      void loadFeed({ silent: true });
     }, 4000);
     return () => clearInterval(timer);
   }, [activeRun, loadMeta, loadFeed]);
 
   async function runFreeSync() {
     setSyncingFree(true);
-    setNotice({ kind: "info", text: "Scanning free ATS feeds, USAJOBS, Arbeitnow, Remotive, HN, Google News & Serper..." });
+    setNotice(null);
     try {
-      const res = await apiJson<{ saved: number; deduped: number; ignored: number; resultsSeen: number }>(
-        "/api/hiring-radar/sync",
-        { method: "POST", body: JSON.stringify({ mode: "free_all" }) },
-      );
-      setNotice({
-        kind: "success",
-        text: `Free scan finished: ${res.saved} new signals, ${res.deduped} merged across platforms (${res.resultsSeen} checked).`,
+      await apiJson<{ saved: number }>("/api/hiring-radar/sync", {
+        method: "POST",
+        body: JSON.stringify({ mode: "free_all" }),
       });
-      await Promise.all([loadFeed(), loadMeta(), viewMode === "companies" ? loadCompanies() : Promise.resolve()]);
+      await Promise.all([loadFeed({ silent: true }), loadMeta(), activeTab === "companies" ? loadCompanies() : Promise.resolve()]);
     } catch (err) {
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Free sync failed." });
+      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Sync failed." });
     } finally {
       setSyncingFree(false);
-    }
-  }
-
-  async function runOneTimeBackfill() {
-    setSyncingApify(true);
-    try {
-      const res = await apiJson<{ status: string; runId: string; saved?: number; deduped?: number }>(
-        "/api/hiring-radar/sync",
-        { method: "POST", body: JSON.stringify({ mode: "one_time_backfill" }) },
-      );
-      setNotice({
-        kind: "success",
-        text:
-          res.status === "QUEUED"
-            ? "One-time 30-day full backfill queued across all free ATS/boards, Serper Workday/X, openclawai (4 batches) & LinkedIn posts."
-            : `One-time full backfill finished: ${res.saved ?? 0} saved, ${res.deduped ?? 0} deduped.`,
-      });
-      await Promise.all([loadMeta(), loadFeed()]);
-    } catch (err) {
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not start one-time backfill." });
-    } finally {
-      setSyncingApify(false);
     }
   }
 
   async function runApifySync(e: FormEvent) {
     e.preventDefault();
     setSyncingApify(true);
+    setNotice(null);
     try {
-      const res = await apiJson<{ status: string; runId: string; saved?: number; deduped?: number }>(
-        "/api/hiring-radar/sync",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            mode: apifyMode,
-            hoursOld: apifyHoursOld,
-            maxResults: apifyMaxResults,
-            includeExecBatches: apifyExecBatches,
-          }),
-        },
-      );
-      setApifyModalOpen(false);
-      setNotice({
-        kind: "success",
-        text:
-          res.status === "QUEUED"
-            ? "Apify Hiring Radar scan queued in background. Feed will refresh automatically as results arrive."
-            : `Apify scan complete: ${res.saved ?? 0} saved, ${res.deduped ?? 0} deduped.`,
+      await apiJson<{ status: string }>("/api/hiring-radar/sync", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: apifyMode,
+          hoursOld: apifyHoursOld,
+          maxResults: apifyMaxResults,
+          includeExecBatches: apifyExecBatches,
+        }),
       });
-      await Promise.all([loadMeta(), loadFeed()]);
+      setApifyModalOpen(false);
+      await Promise.all([loadMeta(), loadFeed({ silent: true })]);
     } catch (err) {
-      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Apify sync failed." });
+      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Scan failed." });
     } finally {
       setSyncingApify(false);
     }
@@ -347,7 +421,7 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
       if (selectedSignal?.id === signal.id) {
         setSelectedSignal({ ...selectedSignal, is_saved: !signal.is_saved });
       }
-      void loadFeed();
+      void loadFeed({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not update bookmark." });
     }
@@ -378,26 +452,19 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
     if (!watchName.trim()) return;
     setWatchBusy(true);
     try {
-      const res = await apiJson<{ company: { display_name: string; ats_provider: string; ats_slug: string } }>(
-        "/api/hiring-radar/companies/watch",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            companyName: watchName.trim(),
-            atsUrlOrDomain: watchUrl.trim(),
-            hqCountry: watchCountry,
-            isWatched: true,
-          }),
-        },
-      );
-      setNotice({
-        kind: "success",
-        text: `Watching ${res.company.display_name}${res.company.ats_provider ? ` (${res.company.ats_provider} free ATS detected!)` : ""}.`,
+      await apiJson("/api/hiring-radar/companies/watch", {
+        method: "POST",
+        body: JSON.stringify({
+          companyName: watchName.trim(),
+          atsUrlOrDomain: watchUrl.trim(),
+          hqCountry: watchCountry,
+          isWatched: true,
+        }),
       });
       setWatchName("");
       setWatchUrl("");
       setWatchModalOpen(false);
-      await Promise.all([loadFeed(), loadCompanies()]);
+      await Promise.all([loadFeed({ silent: true }), loadCompanies()]);
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Failed to watch company." });
     } finally {
@@ -417,12 +484,13 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
         }),
       });
       setSignals((prev) =>
-        prev.map((s) => (s.company_key === signal.company_key ? { ...s, company_watched: !signal.company_watched } : s)),
+        prev.map((s) =>
+          s.company_key === signal.company_key ? { ...s, company_watched: !signal.company_watched } : s,
+        ),
       );
-      setNotice({
-        kind: "success",
-        text: signal.company_watched ? `Unwatched ${signal.company_name}.` : `Watching ${signal.company_name} for future free career checks.`,
-      });
+      if (selectedSignal?.id === signal.id) {
+        setSelectedSignal({ ...selectedSignal, company_watched: !signal.company_watched });
+      }
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not toggle watchlist." });
     }
@@ -450,302 +518,334 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
     }
   }
 
-  const toggleExpand = (id: string) => {
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  async function handleCopySignalMarkdown(signal: HiringSignal) {
+    const md = formatHiringMarkdown(signal);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(md);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = md;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedMd(true);
+      setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      setNotice({ kind: "error", text: "Clipboard copy failed — browser denied permission." });
+    }
+  }
+
+  const hasActiveFilters = useMemo(
+    () =>
+      Boolean(
+        debouncedQ ||
+          platform !== "all" ||
+          signalKind !== "all" ||
+          roleFamily !== "all" ||
+          seniority !== "all" ||
+          country !== "ALL" ||
+          workMode !== "all" ||
+          windowDays !== "30" ||
+          sort !== "newest" ||
+          companyKeyFilter,
+      ),
+    [debouncedQ, platform, signalKind, roleFamily, seniority, country, workMode, windowDays, sort, companyKeyFilter],
+  );
+
+  const resetFilters = () => {
+    setQ("");
+    setDebouncedQ("");
+    setPlatform("all");
+    setSignalKind("all");
+    setRoleFamily("all");
+    setSeniority("all");
+    setCountry("ALL");
+    setWorkMode("all");
+    setWindowDays("30");
+    setSort("newest");
+    setCompanyKeyFilter("");
+    setOffset(0);
   };
 
+  const activeSourcesCount = useMemo(() => sources.filter((s) => s.is_active).length, [sources]);
+
   return (
-    <div className="min-h-screen bg-slate-50/70">
-      <div className="mx-auto max-w-[1460px] space-y-5 px-4 py-6 sm:px-6 lg:px-8">
-        {/* Page Header */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1600px] space-y-4">
+        {/* MINIMAL EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
+        <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              <BriefcaseBusiness size={13} className="text-blue-600" />
-              <span>Multi-Platform Talent & Executive Intent Feed</span>
-              {taxonomyMeta && (
-                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
-                  {taxonomyMeta.totalRoles} Cyber Resilience Roles Tracked
-                </span>
-              )}
-            </div>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Hiring Radar</h1>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Live feed of companies hiring CISO, CRO, Resilience, Continuity & Risk roles across LinkedIn Jobs, LinkedIn Posts, Indeed, Glassdoor, Naukri, Company ATS, USAJOBS & Web. Searching only queries PostgreSQL.
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900">Hiring Radar</h1>
+            <p className="mt-1 text-xs text-slate-600">
+              Cyber resilience &amp; executive security hiring signals across job boards, social posts, and company ATS.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setSourcesOpen(true)}
-              className="h-9 gap-1.5 bg-white text-xs"
-            >
-              <Layers size={13} />
-              Sources & Roles
-            </Button>
-            {canEdit && (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setWatchModalOpen(true)}
-                  className="h-9 gap-1.5 bg-white text-xs"
-                >
-                  <Plus size={13} />
-                  Watch Company ATS
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void runFreeSync()}
-                  disabled={syncingFree}
-                  className="h-9 gap-1.5 bg-white text-xs"
-                >
-                  {syncingFree ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-                  Sync Free ($0)
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => setApifyModalOpen(true)}
-                  disabled={syncingApify || Boolean(activeRun)}
-                  className="h-9 gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
-                >
-                  {activeRun ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                  {activeRun ? `Running (${activeRun.status})…` : "Scan Job Boards & LinkedIn"}
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Status / Run Alert Banner */}
-        {(notice || activeRun) && (
-          <div
-            className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs ${
-              notice?.kind === "error"
-                ? "border-rose-200 bg-rose-50 text-rose-800"
-                : notice?.kind === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-blue-200 bg-blue-50 text-blue-900"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {activeRun && <LoaderCircle size={13} className="animate-spin" />}
-              <span>
-                {activeRun
-                  ? `Background Apify collection (${activeRun.platforms.join(", ")}) is ${activeRun.status} — cap ${activeRun.max_results} results.`
-                  : notice?.text}
-              </span>
+          {canEdit && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setWatchModalOpen(true)}
+                className="gap-1.5 bg-white text-xs"
+              >
+                <Plus size={14} /> Watch Company ATS
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void runFreeSync()}
+                disabled={syncingFree}
+                className="gap-1.5 bg-white text-xs"
+              >
+                {syncingFree ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                Sync Free
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setApifyModalOpen(true)}
+                disabled={syncingApify || Boolean(activeRun)}
+                className="gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
+              >
+                {activeRun ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                {activeRun ? `Scanning (${activeRun.status})…` : "Scan Job Boards"}
+              </Button>
             </div>
-            {notice && (
-              <button onClick={() => setNotice(null)} className="opacity-60 hover:opacity-100">
-                <X size={14} />
-              </button>
-            )}
+          )}
+        </header>
+
+        {isPreview && (
+          <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600">
+            Preview mode — sign in to save signals or run scans.
           </div>
         )}
 
-        {/* Cadence & One-Time Full Backfill Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-slate-600">
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${schedule?.freeAutoEnabled !== false ? "bg-emerald-500" : "bg-slate-300"}`} />
-              <strong>Free Daily ($0):</strong> {schedule?.freeDailyAt ?? "06:30 IST"}
-            </span>
-            <span className="text-slate-300">|</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${schedule?.autoEnabled ? "bg-blue-500" : "bg-amber-400"}`} />
-              <strong>Apify 3-Day:</strong>{" "}
-              {!schedule?.autoEnabled
-                ? "Auto-schedule off"
-                : schedule.due
-                  ? "Ready for next 07:30 IST cycle"
-                  : schedule.nextRunAt
-                    ? `Next on ${formatDate(schedule.nextRunAt)} (80h overlap)`
-                    : "Active"}
-            </span>
-            {backfillRun?.status && (
-              <>
-                <span className="text-slate-300">|</span>
-                <span className="text-slate-700">
-                  <strong>30d Backfill:</strong> {backfillRun.status}
-                  {typeof backfillRun.signals_saved === "number" ? ` (${backfillRun.signals_saved} new, ${backfillRun.signals_deduped ?? 0} merged)` : ""}
-                </span>
-              </>
-            )}
-          </div>
+        {/* 4 CLEAN KPI SUMMARY CARDS (Consistent with Cyber Incidents & RFP Radar) */}
+        <section aria-label="Hiring Summary Counters" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("feed");
+              setSeniority(seniority === "c_suite" ? "all" : "c_suite");
+              setOffset(0);
+            }}
+            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-indigo-400 ${
+              activeTab === "feed" && seniority === "c_suite"
+                ? "border-indigo-600 ring-1 ring-indigo-500/30"
+                : "border-slate-200"
+            }`}
+          >
+            <div className="text-[11px] font-medium text-slate-500">Executive &amp; VP roles</div>
+            <div className="mt-1 flex items-baseline justify-between">
+              <span className="text-xl font-semibold text-indigo-900">{kpis.cSuiteAndVp.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500">C-Suite / VP / Head</span>
+            </div>
+          </button>
 
-          {canEdit && (!backfillRun || backfillRun.status === "FAILED") && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void runOneTimeBackfill()}
-              disabled={syncingApify || Boolean(activeRun)}
-              className="h-8 gap-1.5 border-blue-200 bg-blue-50/70 text-xs font-medium text-blue-800 hover:bg-blue-100"
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("feed");
+              setSeniority("all");
+              setOffset(0);
+            }}
+            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-slate-400 ${
+              activeTab === "feed" && seniority === "all" ? "border-slate-900 ring-1 ring-slate-900/20" : "border-slate-200"
+            }`}
+          >
+            <div className="text-[11px] font-medium text-slate-500">Active openings</div>
+            <div className="mt-1 flex items-baseline justify-between">
+              <span className="text-xl font-semibold text-slate-900">{kpis.totalActive.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500">{kpis.new24h} new (24h)</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("companies")}
+            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-emerald-400 ${
+              activeTab === "companies" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200"
+            }`}
+          >
+            <div className="text-[11px] font-medium text-slate-500">Hiring companies</div>
+            <div className="mt-1 flex items-baseline justify-between">
+              <span className="text-xl font-semibold text-emerald-800">{kpis.activeCompanies.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500">{kpis.hiringPosts} social posts</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("saved");
+              setOffset(0);
+            }}
+            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-amber-400 ${
+              activeTab === "saved" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200"
+            }`}
+          >
+            <div className="text-[11px] font-medium text-slate-500">Saved &amp; watched</div>
+            <div className="mt-1 flex items-baseline justify-between">
+              <span className="text-xl font-semibold text-amber-800">{kpis.savedCount.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500">{kpis.watchedCompanies} watched ATS</span>
+            </div>
+          </button>
+        </section>
+
+        {/* SUB-TABS (Underline Nav matching Cyber Incidents & RFP Radar) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+          <nav aria-label="Hiring Radar Views" className="flex flex-wrap gap-1 text-xs">
+            {[
+              { id: "feed" as const, label: "Live Signals" },
+              { id: "saved" as const, label: `Saved (${kpis.savedCount})` },
+              { id: "companies" as const, label: `Companies (${kpis.activeCompanies})` },
+              {
+                id: "sources" as const,
+                label: sources.length > 0 ? `Sources (${activeSourcesCount}/${sources.length})` : "Sources",
+              },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(t.id);
+                  setOffset(0);
+                }}
+                className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
+                  activeTab === t.id
+                    ? "border-slate-900 text-slate-900"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          {companyKeyFilter && (
+            <button
+              type="button"
+              onClick={() => setCompanyKeyFilter("")}
+              className="mb-1 inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-800"
             >
-              <Sparkles size={12} />
-              {backfillRun?.status === "FAILED" ? "Retry One-Time 30d Full Backfill" : "Run One-Time Full Backfill (30d, All Platforms)"}
-            </Button>
+              Company filter active <X size={11} />
+            </button>
           )}
         </div>
 
-        {/* KPI Strip */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">New (24h)</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">{kpis.new24h}</div>
+        {notice && (
+          <div
+            role="status"
+            className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-xs ${
+              notice.kind === "error"
+                ? "border-rose-200 bg-rose-50 text-rose-800"
+                : "border-slate-200 bg-white text-slate-700"
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button type="button" onClick={() => setNotice(null)} className="ml-3 font-semibold">
+              ×
+            </button>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Active Openings</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">{kpis.totalActive}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Hiring Companies</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">{kpis.activeCompanies}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">C-Suite / VP Roles</div>
-            <div className="mt-1 text-xl font-bold text-rose-700">{kpis.cSuiteAndVp}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Social Hiring Posts</div>
-            <div className="mt-1 text-xl font-bold text-indigo-700">{kpis.hiringPosts}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Saved / Watched ATS</div>
-            <div className="mt-1 text-xl font-bold text-emerald-700">
-              {kpis.savedCount} <span className="text-xs font-normal text-slate-400">/ {kpis.watchedCompanies}</span>
-            </div>
-          </div>
-        </div>
+        )}
 
-        {/* View Switcher + Filter Toolbar */}
-        <Card className="border-slate-200 bg-white shadow-xs">
-          <CardContent className="space-y-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("feed")}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                    viewMode === "feed" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Live Signal Feed ({total})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("companies")}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                    viewMode === "companies" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Hiring Companies ({kpis.activeCompanies})
-                </button>
-              </div>
-
+        {/* CONTENT BY TAB */}
+        {activeTab === "feed" || activeTab === "saved" ? (
+          <div className="space-y-3">
+            {/* CLEAN CONTAINED FILTER BAR (Zero overflow) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center gap-2">
-                {companyKeyFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setCompanyKeyFilter("")}
-                    className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-800"
-                  >
-                    Company filter active <X size={11} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSavedOnly((v) => !v);
+                <div className="relative min-w-[220px] flex-1">
+                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    placeholder="Search company, role, tech stack, or hiring manager..."
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-3 text-xs focus:border-slate-400 focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <select
+                  aria-label="Filter by role family"
+                  value={roleFamily}
+                  onChange={(e) => {
+                    setRoleFamily(e.target.value);
                     setOffset(0);
                   }}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
-                    savedOnly ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                  }`}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >
-                  <Bookmark size={12} className={savedOnly ? "fill-amber-500 text-amber-600" : ""} />
-                  Saved ({kpis.savedCount})
-                </button>
-              </div>
-            </div>
+                  <option value="all">All Role Families</option>
+                  {Object.entries(ROLE_FAMILY_LABELS).map(([k, lbl]) => (
+                    <option key={k} value={k}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
 
-            {/* Search & Facet Row */}
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-              <div className="relative md:col-span-4">
-                <Search size={14} className="pointer-events-none absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search company, role, Rubrik, DORA, hiring manager…"
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-800 outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <select
-                value={roleFamily}
-                onChange={(e) => {
-                  setRoleFamily(e.target.value);
-                  setOffset(0);
-                }}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 md:col-span-2"
-              >
-                <option value="all">All 12 Role Families</option>
-                {Object.entries(ROLE_FAMILY_LABELS).map(([k, lbl]) => (
-                  <option key={k} value={k}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={seniority}
-                onChange={(e) => {
-                  setSeniority(e.target.value);
-                  setOffset(0);
-                }}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 md:col-span-2"
-              >
-                <option value="all">All Seniority Tiers</option>
-                {Object.entries(SENIORITY_LABELS).map(([k, lbl]) => (
-                  <option key={k} value={k}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={signalKind}
-                onChange={(e) => {
-                  setSignalKind(e.target.value);
-                  setOffset(0);
-                }}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 md:col-span-2"
-              >
-                <option value="all">Jobs + Posts + News</option>
-                <option value="job_listing">Formal Job Listings</option>
-                <option value="linkedin_hiring_post">LinkedIn Hiring Posts</option>
-                <option value="career_page_job">Company ATS / Career Pages</option>
-                <option value="x_hiring_post">X Hiring Posts</option>
-                <option value="exec_hire_news">Exec Hire News</option>
-              </select>
-
-              <div className="flex gap-2 md:col-span-2">
                 <select
+                  aria-label="Filter by seniority"
+                  value={seniority}
+                  onChange={(e) => {
+                    setSeniority(e.target.value);
+                    setOffset(0);
+                  }}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                >
+                  <option value="all">All Seniority</option>
+                  {Object.entries(SENIORITY_LABELS).map(([k, lbl]) => (
+                    <option key={k} value={k}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by platform"
+                  value={platform}
+                  onChange={(e) => {
+                    setPlatform(e.target.value);
+                    setOffset(0);
+                  }}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                >
+                  {PLATFORM_OPTIONS.map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by signal type"
+                  value={signalKind}
+                  onChange={(e) => {
+                    setSignalKind(e.target.value);
+                    setOffset(0);
+                  }}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                >
+                  <option value="all">All Signal Types</option>
+                  <option value="job_listing">Job Listings</option>
+                  <option value="linkedin_hiring_post">LinkedIn Posts</option>
+                  <option value="career_page_job">Company ATS</option>
+                  <option value="x_hiring_post">X Posts</option>
+                  <option value="exec_hire_news">Exec Hire News</option>
+                </select>
+
+                <select
+                  aria-label="Filter by country"
                   value={country}
                   onChange={(e) => {
                     setCountry(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >
                   <option value="ALL">All Countries</option>
                   <option value="US">United States</option>
@@ -757,555 +857,660 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
                   <option value="EU">Europe</option>
                   <option value="GLOBAL">Global</option>
                 </select>
+
                 <select
+                  aria-label="Filter by work mode"
+                  value={workMode}
+                  onChange={(e) => {
+                    setWorkMode(e.target.value);
+                    setOffset(0);
+                  }}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                >
+                  <option value="all">Any Work Mode</option>
+                  <option value="remote">Remote</option>
+                  <option value="hybrid">Hybrid</option>
+                  <option value="onsite">On-site</option>
+                </select>
+
+                <select
+                  aria-label="Filter by time window"
+                  value={windowDays}
+                  onChange={(e) => {
+                    setWindowDays(e.target.value);
+                    setOffset(0);
+                  }}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                >
+                  <option value="1">Last 24h</option>
+                  <option value="7">Last 7d</option>
+                  <option value="30">Last 30d</option>
+                  <option value="90">Last 90d</option>
+                  <option value="0">All Time</option>
+                </select>
+
+                <select
+                  aria-label="Sort order"
                   value={sort}
                   onChange={(e) => setSort(e.target.value)}
-                  className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >
-                  <option value="newest">Newest</option>
-                  <option value="seniority">Highest Seniority</option>
-                  <option value="multi_platform">Multi-Platform</option>
-                  <option value="company">Company A–Z</option>
+                  <option value="newest">Sort: Newest</option>
+                  <option value="seniority">Sort: Seniority</option>
+                  <option value="multi_platform">Sort: Multi-Platform</option>
+                  <option value="company">Sort: Company A–Z</option>
                 </select>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 hover:text-slate-900"
+                  >
+                    <RotateCcw size={12} /> Clear
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Platform Pills Row */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-                <Filter size={11} /> Platform:
-              </span>
-              {[
-                ["all", "All Platforms"],
-                ["linkedin", "LinkedIn Jobs"],
-                ["linkedin_post", "LinkedIn Posts"],
-                ["indeed", "Indeed"],
-                ["glassdoor", "Glassdoor"],
-                ["naukri", "Naukri"],
-                ["ziprecruiter", "ZipRecruiter"],
-                ["greenhouse", "Greenhouse"],
-                ["lever", "Lever"],
-                ["ashby", "Ashby"],
-                ["workday", "Workday"],
-                ["usajobs", "USAJOBS"],
-                ["google_news", "Exec News"],
-                ["x_twitter", "X"],
-              ].map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setPlatform(id);
-                    setOffset(0);
-                  }}
-                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                    platform === id
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-
-              <select
-                value={workMode}
-                onChange={(e) => {
-                  setWorkMode(e.target.value);
-                  setOffset(0);
-                }}
-                className="ml-auto h-7 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] text-slate-600"
-              >
-                <option value="all">Work Mode: Any</option>
-                <option value="remote">Remote Only</option>
-                <option value="hybrid">Hybrid</option>
-                <option value="onsite">On-site</option>
-              </select>
-              <select
-                value={windowDays}
-                onChange={(e) => {
-                  setWindowDays(e.target.value);
-                  setOffset(0);
-                }}
-                className="h-7 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] text-slate-600"
-              >
-                <option value="1">Last 24h</option>
-                <option value="7">Last 7d</option>
-                <option value="30">Last 30d</option>
-                <option value="90">Last 90d</option>
-                <option value="0">All Time</option>
-              </select>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Main Content: Live Feed View or Hiring Companies View */}
-        {viewMode === "feed" ? (
-          loading ? (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white p-5" />
-              ))}
-            </div>
-          ) : signals.length === 0 ? (
-            <Card className="border-slate-200 bg-white">
-              <CardContent className="flex flex-col items-center justify-center py-14 text-center">
-                <BriefcaseBusiness size={34} className="text-slate-300" />
-                <h3 className="mt-3 text-sm font-semibold text-slate-900">No hiring signals match these filters yet</h3>
-                <p className="mt-1 max-w-md text-xs text-slate-500">
-                  Run a free sync ($0 across USAJOBS, Remotive, Arbeitnow, Google News, Serper & watched company ATS) or trigger an Apify scan across LinkedIn, Indeed, Glassdoor & Naukri.
+            {/* FULL-WIDTH EXECUTIVE SIGNALS TABLE */}
+            {loading && signals.length === 0 ? (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-14 animate-pulse rounded-lg bg-slate-100" />
+                ))}
+              </div>
+            ) : signals.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs">
+                <BriefcaseBusiness size={28} className="mx-auto text-slate-300" />
+                <p className="mt-2 text-sm font-semibold text-slate-800">No hiring signals match these filters</p>
+                <p className="mx-auto mt-1 max-w-md text-slate-500">
+                  Clear filters or run a free ATS/news sync to pull recent openings.
                 </p>
-                {canEdit && (
-                  <div className="mt-4 flex gap-2">
-                    <Button size="sm" variant="outline" onClick={() => void runFreeSync()} className="text-xs">
-                      Run Free Sync ($0)
-                    </Button>
-                    <Button size="sm" onClick={() => setApifyModalOpen(true)} className="bg-slate-900 text-xs text-white">
-                      Scan Job Boards & LinkedIn
-                    </Button>
-                  </div>
+                {hasActiveFilters && (
+                  <Button size="sm" variant="outline" onClick={resetFilters} className="mt-4">
+                    Clear Filters
+                  </Button>
                 )}
-              </CardContent>
-            </Card>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {signals.map((signal) => {
-                  const isExpanded = expandedIds.has(signal.id);
-                  const platforms = signal.platforms_seen.length ? signal.platforms_seen : [signal.primary_platform];
-                  return (
-                    <article
-                      key={signal.id}
-                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-2xs transition hover:border-slate-300 hover:shadow-md"
-                    >
-                      <div className="space-y-3">
-                        {/* Top Header: Company + Badges */}
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex min-w-0 items-start gap-3">
-                            <div className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
-                              {signal.company_logo ? (
-                                <img src={signal.company_logo} alt="" className="size-full object-contain p-1" />
-                              ) : (
-                                signal.company_name.slice(0, 2).toUpperCase()
-                              )}
-                            </div>
-                            <div className="min-w-0">
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
+                  <div>
+                    Showing{" "}
+                    <span className="font-semibold text-slate-900">
+                      {(offset + 1).toLocaleString()}–{Math.min(total, offset + signals.length).toLocaleString()}
+                    </span>{" "}
+                    of <span className="font-semibold text-slate-900">{total.toLocaleString()}</span>
+                  </div>
+                  {total > limit && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={offset === 0}
+                        onClick={() => setOffset(Math.max(0, offset - limit))}
+                        aria-label="Previous page"
+                        className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                      >
+                        <ChevronLeft size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={offset + limit >= total}
+                        onClick={() => setOffset(offset + limit)}
+                        aria-label="Next page"
+                        className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                      >
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
+                  <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50/95 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
+                        <th className="w-[225px] xl:w-[250px] px-3 py-2.5">Company</th>
+                        <th className="w-auto px-3 py-2.5">Role &amp; Hiring Context</th>
+                        <th className="w-[148px] px-2.5 py-2.5">Seniority &amp; Family</th>
+                        <th className="w-[132px] px-2.5 py-2.5">Source</th>
+                        <th className="w-[92px] px-2.5 py-2.5 text-right">Posted</th>
+                        <th className="w-[46px] px-2.5 py-2.5 pr-4 text-right">Link</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {signals.map((signal, idx) => {
+                        const isSelected = selectedSignal?.id === signal.id;
+                        const platforms = signal.platforms_seen.length
+                          ? signal.platforms_seen
+                          : [signal.primary_platform];
+                        const cleanSummary =
+                          stripHtmlClean(signal.gtm_fit_angle) || cleanSignalBody(signal);
+                        const metaSubtitle = [
+                          signal.country_code,
+                          signal.company_industry,
+                          signal.location_raw,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+
+                        return (
+                          <tr
+                            key={signal.id}
+                            onClick={(e) => {
+                              const target = e.target as HTMLElement | null;
+                              if (target?.closest("button,a,input,select")) return;
+                              setSelectedSignal(signal);
+                            }}
+                            className={`cursor-pointer transition-colors duration-150 ${
+                              isSelected
+                                ? "bg-indigo-50/55 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                : "bg-white hover:bg-slate-50/85"
+                            }`}
+                          >
+                            <td className="px-2.5 py-3 align-top text-center">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleSave(signal)}
+                                aria-label={signal.is_saved ? `Unsave ${signal.company_name}` : `Save ${signal.company_name}`}
+                                className="mt-0.5 text-slate-400 transition-colors hover:text-amber-500"
+                              >
+                                <Bookmark
+                                  size={14}
+                                  className={signal.is_saved ? "fill-amber-500 text-amber-500" : ""}
+                                />
+                              </button>
+                            </td>
+
+                            <td className="px-3 py-3 align-top">
+                              <button
+                                ref={(el) => {
+                                  rowRefs.current.set(signal.id, el);
+                                }}
+                                type="button"
+                                onClick={() => setSelectedSignal(signal)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "ArrowDown" && signals[idx + 1]) {
+                                    e.preventDefault();
+                                    rowRefs.current.get(signals[idx + 1].id)?.focus();
+                                  } else if (e.key === "ArrowUp" && signals[idx - 1]) {
+                                    e.preventDefault();
+                                    rowRefs.current.get(signals[idx - 1].id)?.focus();
+                                  }
+                                }}
+                                className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <div className="grid size-6 shrink-0 place-items-center overflow-hidden rounded border border-slate-200 bg-slate-50 text-[10px] font-semibold text-slate-700">
+                                    {signal.company_logo ? (
+                                      <img src={signal.company_logo} alt="" className="size-full object-contain" />
+                                    ) : (
+                                      signal.company_name.slice(0, 2).toUpperCase()
+                                    )}
+                                  </div>
+                                  <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+                                    {signal.company_name}
+                                  </span>
+                                  {signal.company_watched && (
+                                    <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-700">
+                                      Watched
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-1 truncate text-[11px] text-slate-500" title={metaSubtitle}>
+                                  {metaSubtitle || "Target Account"}
+                                </div>
+                              </button>
+                            </td>
+
+                            <td className="px-3 py-3 align-top">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setCompanyKeyFilter(signal.company_key)}
-                                  className="truncate text-left text-sm font-semibold text-slate-900 hover:text-blue-700 hover:underline"
-                                >
-                                  {signal.company_name}
-                                </button>
-                                {signal.company_watched && (
-                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-                                    <Eye size={10} /> Watched
+                                <span className="text-[13px] font-medium leading-snug text-slate-900">
+                                  <HighlightSnippet text={signal.raw_title} needle={debouncedQ} />
+                                </span>
+                                {signal.salary_text && (
+                                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                                    {signal.salary_text}
+                                  </span>
+                                )}
+                                {signal.work_mode !== "unknown" && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] capitalize text-slate-600">
+                                    {signal.work_mode}
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                                {[
-                                  signal.company_industry,
-                                  signal.company_employees ? `${signal.company_employees} emp` : "",
-                                  signal.company_revenue,
-                                  signal.company_rating ? `★ ${signal.company_rating}` : "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") || "Target Account"}
-                              </p>
-                            </div>
-                          </div>
 
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            <span
-                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                                SIGNAL_KIND_CLASS[signal.signal_kind] || "border-slate-200 bg-slate-100 text-slate-700"
-                              }`}
-                            >
-                              {SIGNAL_KIND_LABELS[signal.signal_kind] || signal.signal_kind}
-                            </span>
-                            <span className="text-[11px] text-slate-400">{formatDate(signal.posted_at || signal.first_seen_at)}</span>
-                          </div>
-                        </div>
-
-                        {/* Role Title & Taxonomy */}
-                        <div>
-                          <h2 className="text-base font-bold leading-snug text-slate-900">
-                            <HighlightSnippet text={signal.raw_title} needle={debouncedQ} />
-                          </h2>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            <Badge className={`border text-[10px] ${SENIORITY_BADGE_CLASS[signal.seniority_tier] || ""}`}>
-                              {SENIORITY_LABELS[signal.seniority_tier] || signal.seniority_tier}
-                            </Badge>
-                            <Badge variant="outline" className="text-[10px] text-slate-600">
-                              {ROLE_FAMILY_LABELS[signal.role_family] || signal.role_family}
-                            </Badge>
-                            {signal.location_raw && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                                <MapPin size={11} /> {signal.location_raw}
-                              </span>
-                            )}
-                            {signal.work_mode !== "unknown" && (
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium capitalize text-slate-700">
-                                {signal.work_mode}
-                              </span>
-                            )}
-                            {signal.salary_text && (
-                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                                {signal.salary_text}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Platform Source Badges */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {platforms.map((p) => (
-                            <span
-                              key={p}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700"
-                            >
-                              <Globe size={10} className="text-slate-400" />
-                              {PLATFORM_LABELS[p] || p}
-                            </span>
-                          ))}
-                        </div>
-
-                        {/* Hiring Manager / Poster Info (for Social Posts) */}
-                        {signal.hiring_manager_name && (
-                          <div className="flex items-center gap-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-xs">
-                            <UserCheck size={14} className="shrink-0 text-indigo-600" />
-                            <div className="min-w-0 flex-1">
-                              <span className="font-semibold text-slate-900">{signal.hiring_manager_name}</span>
-                              {signal.hiring_manager_headline && (
-                                <span className="text-slate-600"> · {signal.hiring_manager_headline}</span>
+                              {signal.hiring_manager_name && (
+                                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-indigo-800">
+                                  <UserCheck size={11} />
+                                  <span>{signal.hiring_manager_name}</span>
+                                </div>
                               )}
-                            </div>
-                            {signal.hiring_manager_profile_url && (
+
+                              {cleanSummary && (
+                                <p className="mt-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-[12px] leading-[1.45] text-slate-600">
+                                  <HighlightSnippet text={cleanSummary} needle={debouncedQ} />
+                                </p>
+                              )}
+
+                              {signal.tech_stack_tags.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                  {signal.tech_stack_tags.slice(0, 3).map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600"
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top">
+                              <span
+                                className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                                  SENIORITY_BADGE_CLASS[signal.seniority_tier] || "border-slate-200 bg-slate-50 text-slate-700"
+                                }`}
+                              >
+                                {SENIORITY_LABELS[signal.seniority_tier] || signal.seniority_tier}
+                              </span>
+                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                                {ROLE_FAMILY_LABELS[signal.role_family] || signal.role_family}
+                              </div>
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top">
+                              <span
+                                className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${
+                                  SIGNAL_KIND_CLASS[signal.signal_kind] || "border-slate-200 bg-slate-50 text-slate-700"
+                                }`}
+                              >
+                                {SIGNAL_KIND_LABELS[signal.signal_kind] || signal.signal_kind}
+                              </span>
+                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                                {platforms.map((p) => PLATFORM_LABELS[p] || p).slice(0, 2).join(", ")}
+                              </div>
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top text-right whitespace-nowrap text-[11px] tabular-nums text-slate-500">
+                              {formatDate(signal.posted_at || signal.first_seen_at)}
+                            </td>
+
+                            <td className="px-2.5 py-3 pr-4 align-top text-right">
                               <a
-                                href={signal.hiring_manager_profile_url}
+                                href={signal.direct_apply_url || signal.canonical_url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="text-[11px] font-medium text-indigo-700 hover:underline"
+                                className="inline-flex rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-700"
+                                title="Open posting"
                               >
-                                Profile
+                                <ExternalLink size={13} />
                               </a>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Body / Excerpt */}
-                        {signal.body_text && (
-                          <div className="text-xs leading-relaxed text-slate-600">
-                            <p className={isExpanded ? "whitespace-pre-line" : "line-clamp-3"}>
-                              <HighlightSnippet text={signal.body_text} needle={debouncedQ} />
-                            </p>
-                            {signal.body_text.length > 210 && (
-                              <button
-                                type="button"
-                                onClick={() => toggleExpand(signal.id)}
-                                className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-medium text-blue-700 hover:underline"
-                              >
-                                {isExpanded ? "Show less" : "Read more"} <ChevronDown size={12} />
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Tech Tags & AI GTM Fit Angle */}
-                        {(signal.tech_stack_tags.length > 0 || signal.gtm_fit_angle) && (
-                          <div className="space-y-1.5 rounded-lg border border-slate-100 bg-slate-50/80 p-2.5 text-[11px]">
-                            {signal.gtm_fit_angle && (
-                              <div className="text-slate-700">
-                                <span className="font-semibold text-slate-900">MeshDefend Signal: </span>
-                                {signal.gtm_fit_angle}
-                              </div>
-                            )}
-                            {signal.tech_stack_tags.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1">
-                                <Tag size={11} className="text-slate-400" />
-                                {signal.tech_stack_tags.map((tag) => (
-                                  <span key={tag} className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200">
-                                    {tag}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Footer Actions */}
-                      <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-3">
-                        <OutreachLockBadge
-                          company={signal.company_name}
-                          sourceEntityType="hiring_signal"
-                          sourceEntityId={signal.id}
-                        />
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleSave(signal)}
-                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
-                                signal.is_saved
-                                  ? "border-amber-300 bg-amber-50 text-amber-900"
-                                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                              }`}
-                            >
-                              <Bookmark size={12} className={signal.is_saved ? "fill-amber-500 text-amber-600" : ""} />
-                              {signal.is_saved ? "Saved" : "Save"}
-                            </button>
-
-                            {canEdit && (
-                              <button
-                                type="button"
-                                onClick={() => void handleQuickWatchCompany(signal)}
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <Eye size={12} />
-                                {signal.company_watched ? "Watched" : "Watch ATS"}
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSignal(signal)}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                            >
-                              <MessageSquare size={12} />
-                              Team & Details
-                            </button>
-                          </div>
-
-                          <div className="flex items-center gap-1.5">
-                            <a
-                              href={signal.direct_apply_url || signal.canonical_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800"
-                            >
-                              Open <ExternalLink size={11} />
-                            </a>
-                            {canDelete && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteSignal(signal.id)}
-                                title="Remove signal"
-                                className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {/* Pagination */}
-              {total > limit && (
-                <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
-                  <span>
-                    Showing {offset + 1}–{Math.min(total, offset + signals.length)} of {total}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={offset === 0}
-                      onClick={() => setOffset(Math.max(0, offset - limit))}
-                      className="h-8 text-xs"
-                    >
-                      <ChevronLeft size={13} /> Prev
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={offset + limit >= total}
-                      onClick={() => setOffset(offset + limit)}
-                      className="h-8 text-xs"
-                    >
-                      Next <ChevronRight size={13} />
-                    </Button>
-                  </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              )}
-            </>
-          )
-        ) : (
-          /* Hiring Companies Rollup View */
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {companies.length === 0 ? (
-              <Card className="col-span-full border-slate-200 bg-white">
-                <CardContent className="py-12 text-center text-xs text-slate-500">
-                  No hiring companies indexed yet. Run a sync or add a company ATS URL to watch.
-                </CardContent>
-              </Card>
-            ) : (
-              companies.map((c) => (
-                <Card key={c.id} className="border-slate-200 bg-white">
-                  <CardContent className="space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
-                          {c.logo_url ? <img src={c.logo_url} alt="" className="size-full object-contain p-1" /> : c.display_name.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="truncate text-sm font-semibold text-slate-900">{c.display_name}</h3>
-                          <p className="truncate text-[11px] text-slate-500">
-                            {[c.industry, c.employee_range, c.hq_country].filter(Boolean).join(" · ") || "Watched Account"}
-                          </p>
-                        </div>
-                      </div>
-                      <Badge className="bg-blue-50 text-[10px] text-blue-800">{c.active_signal_count} active</Badge>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5 text-[10px]">
-                      {c.highest_seniority && (
-                        <span className={`rounded-full border px-2 py-0.5 font-semibold ${SENIORITY_BADGE_CLASS[c.highest_seniority] || ""}`}>
-                          Top: {SENIORITY_LABELS[c.highest_seniority] || c.highest_seniority}
-                        </span>
-                      )}
-                      {c.ats_provider && (
-                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
-                          ATS: {c.ats_provider} ({c.ats_slug})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="space-y-1 border-t border-slate-100 pt-2">
-                      {c.recent_roles.slice(0, 3).map((r) => (
-                        <div key={r.id} className="flex items-center justify-between gap-2 text-xs">
-                          <span className="truncate text-slate-700">{r.title}</span>
-                          <span className="shrink-0 text-[10px] text-slate-400">{r.platforms.slice(0, 2).join(", ")}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center justify-between border-t border-slate-100 pt-2">
-                      <span className="text-[11px] text-slate-400">
-                        <Clock size={10} className="mr-1 inline" />
-                        {formatDate(c.last_signal_at)}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setCompanyKeyFilter(c.company_key);
-                          setViewMode("feed");
-                        }}
-                        className="h-7 text-[11px]"
-                      >
-                        View Roles
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))
+              </div>
             )}
+          </div>
+        ) : activeTab === "companies" ? (
+          /* HIRING COMPANIES TAB */
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            {companies.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-500">
+                No hiring companies indexed yet. Run a sync or add a company ATS URL to watch.
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Company</th>
+                    <th className="px-3 py-2.5">Top Seniority</th>
+                    <th className="px-3 py-2.5">Recent Roles</th>
+                    <th className="px-3 py-2.5">ATS Provider</th>
+                    <th className="px-3 py-2.5">Last Signal</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {companies.map((c) => (
+                    <tr key={c.id} className="bg-white hover:bg-slate-50">
+                      <td className="px-4 py-3 align-top">
+                        <div className="font-semibold text-slate-900">{c.display_name}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {[c.hq_country, c.industry, c.employee_range].filter(Boolean).join(" · ") || "Watched Account"}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 align-top">
+                        {c.highest_seniority ? (
+                          <span
+                            className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                              SENIORITY_BADGE_CLASS[c.highest_seniority] || ""
+                            }`}
+                          >
+                            {SENIORITY_LABELS[c.highest_seniority] || c.highest_seniority}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-3 py-3 align-top text-slate-700">
+                        <div className="space-y-0.5">
+                          {c.recent_roles.slice(0, 2).map((r) => (
+                            <div key={r.id} className="truncate max-w-sm">
+                              {r.title}
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 align-top text-slate-600">
+                        {c.ats_provider ? `${c.ats_provider} (${c.ats_slug})` : "—"}
+                      </td>
+                      <td className="px-3 py-3 align-top whitespace-nowrap text-slate-500">
+                        {formatDate(c.last_signal_at)}
+                      </td>
+                      <td className="px-4 py-3 align-top text-right">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setCompanyKeyFilter(c.company_key);
+                            setActiveTab("feed");
+                          }}
+                          className="h-7 text-[11px]"
+                        >
+                          View Roles ({c.active_signal_count})
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : (
+          /* SOURCES TAB */
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Source</th>
+                  <th className="px-3 py-2.5">Platform</th>
+                  <th className="px-3 py-2.5">Region</th>
+                  <th className="px-3 py-2.5">Cost</th>
+                  <th className="px-3 py-2.5">Health</th>
+                  <th className="px-4 py-2.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sources.map((src) => (
+                  <tr key={src.id} className="bg-white hover:bg-slate-50">
+                    <td className="px-4 py-2.5 font-medium text-slate-900">{src.name}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{src.platform_label}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{src.country_focus}</td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          src.is_free_source ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700"
+                        }`}
+                      >
+                        {src.is_free_source ? "Free" : src.actor_id || "API"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      {src.last_error ? (
+                        <span className="text-[11px] text-amber-700" title={src.last_error}>
+                          Warning
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-emerald-700">Healthy</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {canDelete ? (
+                        <button
+                          type="button"
+                          onClick={() => void toggleSourceActive(src)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                            src.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {src.is_active ? "Active" : "Paused"}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">{src.is_active ? "Active" : "Paused"}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
 
-      {/* Signal Detail & Team Collaboration Drawer */}
+      {/* SLIDE-OVER DETAIL DRAWER (Matches Cyber Incidents Drawer) */}
       {selectedSignal && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/35 backdrop-blur-xs">
-          <div className="flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-white shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-blue-700">{selectedSignal.company_name}</div>
-                <h2 className="truncate text-base font-bold text-slate-900">{selectedSignal.raw_title}</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedSignal(null)}
-                className="grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="space-y-5 p-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge className={`border text-xs ${SENIORITY_BADGE_CLASS[selectedSignal.seniority_tier] || ""}`}>
-                  {SENIORITY_LABELS[selectedSignal.seniority_tier]}
-                </Badge>
-                <Badge variant="outline" className="text-xs">
-                  {ROLE_FAMILY_LABELS[selectedSignal.role_family]}
-                </Badge>
-                <span className="text-xs text-slate-500">
-                  Matched role: <strong>{selectedSignal.matched_role_title}</strong>
-                </span>
-              </div>
-
-              {canEdit && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <span className="text-xs font-medium text-slate-700">Triage:</span>
-                  {(["new", "reviewing", "qualified", "outreach_planned", "archived", "dismissed"] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => void handleTriage(selectedSignal.id, st)}
-                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium capitalize ${
-                        selectedSignal.triage_status === st
-                          ? "border-slate-900 bg-slate-900 text-white"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedSignal(null);
+          }}
+        >
+          <div className="flex h-full w-full max-w-[780px] flex-col border-l border-slate-200 bg-white shadow-2xl">
+            <div className="shrink-0 border-b border-slate-200 bg-white px-5 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-semibold ${
+                        SENIORITY_BADGE_CLASS[selectedSignal.seniority_tier] || ""
                       }`}
                     >
-                      {st.replace("_", " ")}
-                    </button>
-                  ))}
+                      {SENIORITY_LABELS[selectedSignal.seniority_tier] || selectedSignal.seniority_tier}
+                    </span>
+                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700">
+                      {ROLE_FAMILY_LABELS[selectedSignal.role_family] || selectedSignal.role_family}
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-medium ${
+                        SIGNAL_KIND_CLASS[selectedSignal.signal_kind] || ""
+                      }`}
+                    >
+                      {SIGNAL_KIND_LABELS[selectedSignal.signal_kind] || selectedSignal.signal_kind}
+                    </span>
+                  </div>
+
+                  <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-900">
+                    {stripHtmlClean(selectedSignal.raw_title)}
+                  </h2>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                    <span className="font-medium text-slate-700">{selectedSignal.company_name}</span>
+                    {selectedSignal.location_raw && (
+                      <>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin size={10} /> {selectedSignal.location_raw}
+                        </span>
+                      </>
+                    )}
+                    <span>·</span>
+                    <span>Posted {formatDate(selectedSignal.posted_at || selectedSignal.first_seen_at)}</span>
+                  </div>
                 </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleToggleSave(selectedSignal)}
+                    className={`h-8 gap-1 px-2.5 text-xs ${
+                      selectedSignal.is_saved ? "border-amber-300 bg-amber-50 text-amber-900" : ""
+                    }`}
+                  >
+                    <Bookmark size={13} fill={selectedSignal.is_saved ? "currentColor" : "none"} />
+                    {selectedSignal.is_saved ? "Saved" : "Save"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleCopySignalMarkdown(selectedSignal)}
+                    className={`h-8 gap-1 px-2.5 text-xs ${
+                      copiedMd ? "border-emerald-300 bg-emerald-50 text-emerald-900" : ""
+                    }`}
+                  >
+                    {copiedMd ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedMd ? "Copied" : "Copy MD"}
+                  </Button>
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleQuickWatchCompany(selectedSignal)}
+                      className="h-8 gap-1 px-2.5 text-xs"
+                    >
+                      <Eye size={13} />
+                      {selectedSignal.company_watched ? "Watched" : "Watch ATS"}
+                    </Button>
+                  )}
+                  <a
+                    href={selectedSignal.direct_apply_url || selectedSignal.canonical_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Open <ExternalLink size={12} />
+                  </a>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSelectedSignal(null)}
+                    aria-label="Close detail"
+                    className="h-8 px-2"
+                  >
+                    <X size={15} />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="mt-2.5">
+                <OutreachLockBadge
+                  company={selectedSignal.company_name}
+                  sourceEntityType="hiring_signal"
+                  sourceEntityId={selectedSignal.id}
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+              {selectedSignal.gtm_fit_angle && (
+                <section className="rounded-lg border border-indigo-200/80 bg-indigo-50/45 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-indigo-900">
+                    Why MeshDefend Signal
+                  </div>
+                  <p className="mt-1 leading-relaxed text-slate-800">{stripHtmlClean(selectedSignal.gtm_fit_angle)}</p>
+                </section>
               )}
 
-              <OutreachLockBadge
-                company={selectedSignal.company_name}
-                sourceEntityType="hiring_signal"
-                sourceEntityId={selectedSignal.id}
-              />
+              {canEdit && (
+                <section className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+                  <span className="mr-1 text-[11px] font-medium text-slate-600">Triage:</span>
+                  {(["new", "reviewing", "qualified", "outreach_planned", "archived", "dismissed"] as const).map(
+                    (st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => void handleTriage(selectedSignal.id, st)}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-medium capitalize ${
+                          selectedSignal.triage_status === st
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {st.replace("_", " ")}
+                      </button>
+                    ),
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSignal(selectedSignal.id)}
+                      className="ml-auto inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-rose-700 hover:border-rose-200 hover:bg-rose-50"
+                    >
+                      <Trash2 size={11} /> Remove
+                    </button>
+                  )}
+                </section>
+              )}
 
-              {/* Cross-Platform Sources List */}
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Observed Across Platforms ({selectedSignal.sources?.length || selectedSignal.platforms_seen.length})
+              {cleanSignalBody(selectedSignal) && (
+                <section className="space-y-1.5">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Role Description &amp; Context
+                  </h3>
+                  <p className="whitespace-pre-line break-words [overflow-wrap:anywhere] rounded-lg border border-slate-200 bg-slate-50/60 p-3 leading-relaxed text-slate-700">
+                    {cleanSignalBody(selectedSignal)}
+                  </p>
+                </section>
+              )}
+
+              {selectedSignal.tech_stack_tags.length > 0 && (
+                <section className="flex flex-wrap items-center gap-1.5">
+                  <Tag size={12} className="text-slate-400" />
+                  {selectedSignal.tech_stack_tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] text-slate-700"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </section>
+              )}
+
+              <section className="space-y-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Observed Sources ({selectedSignal.sources?.length || selectedSignal.platforms_seen.length})
                 </h3>
                 <div className="space-y-1.5">
                   {(selectedSignal.sources?.length
                     ? selectedSignal.sources
-                    : [{ platform: selectedSignal.primary_platform, signalKind: selectedSignal.signal_kind, url: selectedSignal.canonical_url, discoveredAt: selectedSignal.first_seen_at }]
+                    : [
+                        {
+                          platform: selectedSignal.primary_platform,
+                          signalKind: selectedSignal.signal_kind,
+                          url: selectedSignal.canonical_url,
+                          discoveredAt: selectedSignal.first_seen_at,
+                        },
+                      ]
                   ).map((src, i) => (
                     <a
                       key={`${src.url}-${i}`}
                       href={src.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs hover:border-blue-300 hover:bg-blue-50/40"
+                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs hover:border-indigo-300 hover:bg-indigo-50/40"
                     >
                       <span className="font-medium text-slate-800">{PLATFORM_LABELS[src.platform] || src.platform}</span>
-                      <span className="inline-flex items-center gap-1 text-blue-700">
+                      <span className="inline-flex items-center gap-1 text-indigo-700">
                         Open link <ExternalLink size={11} />
                       </span>
                     </a>
                   ))}
                 </div>
-              </div>
+              </section>
 
               {selectedSignal.extracted_emails.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
                   <strong>Emails in listing:</strong> {selectedSignal.extracted_emails.join(", ")}
-                </div>
-              )}
-
-              {selectedSignal.body_text && (
-                <div className="space-y-1.5">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Full Post / Description</h3>
-                  <div className="max-h-72 overflow-y-auto whitespace-pre-line rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
-                    {selectedSignal.body_text}
-                  </div>
                 </div>
               )}
 
@@ -1314,7 +1519,7 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
                   entityType="hiring_signal"
                   entityId={selectedSignal.id}
                   linkUrl="/hiring-radar"
-                  itemTitle={`${selectedSignal.company_name} — ${selectedSignal.raw_title}`}
+                  itemTitle={`${selectedSignal.company_name} — ${stripHtmlClean(selectedSignal.raw_title)}`}
                 />
               </div>
             </div>
@@ -1322,15 +1527,15 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
         </div>
       )}
 
-      {/* Apify Scan Launcher Modal */}
+      {/* Scan Launcher Modal */}
       {apifyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs">
-          <form onSubmit={(e) => void runApifySync(e)} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4">
+          <form
+            onSubmit={(e) => void runApifySync(e)}
+            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">Run Apify Hiring Scan</h2>
-                <p className="text-[11px] text-slate-500">Uses APIFY_API_TOKEN with strict result caps.</p>
-              </div>
+              <h2 className="text-sm font-semibold text-slate-900">Run Hiring Scan</h2>
               <button type="button" onClick={() => setApifyModalOpen(false)} className="text-slate-400 hover:text-slate-800">
                 <X size={16} />
               </button>
@@ -1344,16 +1549,16 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
                   onChange={(e) => setApifyMode(e.target.value as "apify_3day" | "apify_jobs" | "apify_posts" | "all")}
                   className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
                 >
-                  <option value="apify_3day">3-Day Apify Sweep (openclawai All 4 Batches + LinkedIn Posts, 80h overlap)</option>
-                  <option value="all">Full Hybrid (Free Sources + openclawai Jobs + LinkedIn Posts)</option>
-                  <option value="apify_jobs">Job Boards Only (openclawai: LinkedIn, Indeed, Glassdoor, Naukri, ZipRecruiter)</option>
-                  <option value="apify_posts">LinkedIn Hiring Posts Only (automation-lab)</option>
+                  <option value="apify_3day">3-Day Sweep (All Role Batches + LinkedIn Posts)</option>
+                  <option value="all">Full Hybrid (Free Sources + Job Boards + LinkedIn)</option>
+                  <option value="apify_jobs">Job Boards Only</option>
+                  <option value="apify_posts">LinkedIn Hiring Posts Only</option>
                 </select>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">Freshness Window (Hours)</label>
+                  <label className="mb-1 block font-medium text-slate-700">Window (Hours)</label>
                   <input
                     type="number"
                     min={1}
@@ -1364,7 +1569,7 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">Hard Row Cap</label>
+                  <label className="mb-1 block font-medium text-slate-700">Max Rows</label>
                   <input
                     type="number"
                     min={10}
@@ -1382,20 +1587,16 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
                   checked={apifyExecBatches}
                   onChange={(e) => setApifyExecBatches(e.target.checked)}
                 />
-                <span>Include extra C-Suite & IT/ERM Risk batches (adds 2×5 queries)</span>
+                <span>Include C-Suite &amp; IT/ERM Risk batches</span>
               </label>
-
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
-                Estimated worst-case Apify job fee at $0.005/row: <strong>${(apifyMaxResults * 0.005).toFixed(2)}</strong> (actual spend is only for rows returned).
-              </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setApifyModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={syncingApify} className="bg-slate-900 text-white">
-                {syncingApify ? "Starting…" : "Start Capped Scan"}
+              <Button type="submit" size="sm" disabled={syncingApify} className="bg-slate-900 text-white hover:bg-slate-800">
+                {syncingApify ? "Starting…" : "Start Scan"}
               </Button>
             </div>
           </form>
@@ -1404,13 +1605,13 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
 
       {/* Watch Company ATS Modal */}
       {watchModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs">
-          <form onSubmit={(e) => void handleWatchSubmit(e)} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4">
+          <form
+            onSubmit={(e) => void handleWatchSubmit(e)}
+            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">Watch Company Career Page / ATS ($0)</h2>
-                <p className="text-[11px] text-slate-500">Auto-detects Greenhouse, Lever, Ashby, SmartRecruiters, Workable, or JSON-LD.</p>
-              </div>
+              <h2 className="text-sm font-semibold text-slate-900">Watch Company Career Page / ATS</h2>
               <button type="button" onClick={() => setWatchModalOpen(false)} className="text-slate-400 hover:text-slate-800">
                 <X size={16} />
               </button>
@@ -1435,13 +1636,17 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
                   required
                   value={watchUrl}
                   onChange={(e) => setWatchUrl(e.target.value)}
-                  placeholder="https://boards.greenhouse.io/company or https://jobs.lever.co/company"
+                  placeholder="https://boards.greenhouse.io/company"
                   className="h-9 w-full rounded-lg border border-slate-200 px-3"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-700">Primary Region</label>
-                <select value={watchCountry} onChange={(e) => setWatchCountry(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 px-2.5">
+                <label className="mb-1 block font-medium text-slate-700">Region</label>
+                <select
+                  value={watchCountry}
+                  onChange={(e) => setWatchCountry(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+                >
                   <option value="US">United States</option>
                   <option value="IN">India</option>
                   <option value="UK">United Kingdom</option>
@@ -1455,85 +1660,11 @@ export function HiringRadarClient({ canEdit, canDelete }: HiringRadarClientProps
               <Button type="button" variant="outline" size="sm" onClick={() => setWatchModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={watchBusy} className="bg-slate-900 text-white">
-                {watchBusy ? "Saving…" : "Save to Free Watchlist"}
+              <Button type="submit" size="sm" disabled={watchBusy} className="bg-slate-900 text-white hover:bg-slate-800">
+                {watchBusy ? "Saving…" : "Save to Watchlist"}
               </Button>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* Sources & Role Taxonomy Modal */}
-      {sourcesOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">Hiring Radar Platforms, Keys & Role Coverage</h2>
-                <p className="text-[11px] text-slate-500">
-                  Integrations — Apify: {integrations.apify ? "Connected" : "Missing"} · Serper: {integrations.serper ? "Connected" : "Missing"} · USAJOBS: {integrations.usajobs ? "Connected" : "Missing"} · Groq LLM: {integrations.llm ? "Connected" : "Missing"}
-                </p>
-              </div>
-              <button type="button" onClick={() => setSourcesOpen(false)} className="text-slate-400 hover:text-slate-800">
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="space-y-5 overflow-y-auto p-5 text-xs">
-              {taxonomyMeta && (
-                <div>
-                  <h3 className="mb-2 font-semibold text-slate-800">12 Tracked Role Families ({taxonomyMeta.totalRoles} Titles)</h3>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {taxonomyMeta.families.map((f) => (
-                      <div key={f.key} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                        <span className="truncate font-medium text-slate-700">{f.label}</span>
-                        <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">{f.count}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <h3 className="mb-2 font-semibold text-slate-800">Configured Collectors ({sources.length})</h3>
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                  {sources.map((src) => (
-                    <div key={src.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900">{src.name}</span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                              src.is_free_source ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700"
-                            }`}
-                          >
-                            {src.is_free_source ? "Free ($0)" : src.actor_id || "API Key"}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500">
-                          {src.platform_label} · {src.country_focus}
-                          {src.last_error ? ` · Error: ${src.last_error}` : ""}
-                        </p>
-                      </div>
-                      {canDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => void toggleSourceActive(src)}
-                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
-                            src.is_active ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-slate-200 bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {src.is_active ? "Active" : "Paused"}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-slate-500">{src.is_active ? "Active" : "Paused"}</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       )}
     </div>

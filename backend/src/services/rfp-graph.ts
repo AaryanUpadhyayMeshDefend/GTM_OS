@@ -32,6 +32,8 @@ import {
   type PortalStatus,
   type RequirementClause,
   type RfpCountry,
+  type RfpDeepAnalysisStatus,
+  type RfpDeepAnalysisSummary,
   type RfpOpportunityInput,
   type RfpOpportunityRecord,
   type SubmissionChannel,
@@ -44,6 +46,11 @@ import {
   type ExtractedRfpPdfResult,
   type PdfTextWindow,
 } from "../lib/rfp-pdf.js";
+import { splitProposalIntoSections } from "../lib/rfp-proposal-parser.js";
+import {
+  deterministicExtractProposalClauses,
+  loadProposalCapabilitySnapshot,
+} from "./rfp-proposal-reasoner.js";
 import { parseProcurementBudget, parseProcurementDateToUtc } from "./rfp-harvesters.js";
 import { SHARED_WORKSPACE_OID, resolveSharedBrandOwner } from "./knowledge-brain.js";
 
@@ -101,6 +108,10 @@ export type RfpAnalyzeInput = {
   procurementRoute?: string;
   outreachRationale?: string;
   submissionChannel?: Partial<SubmissionChannel>;
+  attachmentUrls?: string[];
+  deepAnalysisStatus?: RfpDeepAnalysisStatus;
+  deepAnalysisSummary?: RfpDeepAnalysisSummary;
+  deepAnalysisAt?: Date | string | null;
   mockLlm?: boolean | RfpLlmExtractorFn;
   skipLlm?: boolean;
   persist?: boolean;
@@ -381,10 +392,18 @@ function extractEstateSummary(text: string): string {
   return matches.join(", ");
 }
 
+function stripPhysicalAmbiguitiesForTagMatch(text: string): string {
+  return text
+    .replace(/\b(?:auxiliary\s+)?water\s+supply\s*\(?\s*aws\s*\)?/gi, " ")
+    .replace(/\bbackup\s+(?:debris|generator|power|battery|water|valve|pump|intake|structure|facility|diesel|engine|tank|supply)s?\b/gi, " ")
+    .replace(/\b(?:bulk\s+fuel|fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?\b/gi, " ");
+}
+
 function extractTechTagsFromText(text: string, extraTags: string[] = []): string[] {
+  const cleanText = stripPhysicalAmbiguitiesForTagMatch(text);
   const tags = new Set<string>(extraTags.filter(Boolean));
   for (const [label, re] of TECH_TAG_MATCHERS) {
-    if (re.test(text)) tags.add(label);
+    if (re.test(cleanText)) tags.add(label);
   }
   return [...tags];
 }
@@ -985,6 +1004,19 @@ export async function detectDuplicateCandidate(
   return bestMatch;
 }
 
+export function cleanKnowledgeSnippet(raw: string, maxLen = 180): string {
+  const stripped = String(raw || "")
+    .replace(/^\s*---[\s\S]*?---\s*/g, "")
+    .replace(/^#+\s+.*$/gm, "")
+    .replace(/\*{1,2}([^*]+)\*{1,2}/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return "";
+  return stripped.length > maxLen ? `${stripped.slice(0, maxLen).trimEnd()}...` : stripped;
+}
+
 async function loadMeshDefendRfpContext(
   pool: Pool | null | undefined,
   ownerOid: string,
@@ -1015,8 +1047,9 @@ async function loadMeshDefendRfpContext(
         [sharedOwner],
       );
       for (const r of wsRes.rows) {
-        if (!r.content_markdown?.trim()) continue;
-        collected.push({ title: r.title, category: r.category, content: r.content_markdown });
+        const cleaned = cleanKnowledgeSnippet(r.content_markdown || "", 600);
+        if (!cleaned) continue;
+        collected.push({ title: r.title, category: r.category, content: cleaned });
         usedSources.push(`${r.category}:${r.title}`);
       }
     } catch {
@@ -1097,7 +1130,7 @@ export async function runMeshDefendFitAnalyst(
     .filter(Boolean)
     .join(" ");
 
-  const techTags = extractTechTagsFromText(combinedHay, input.techTags);
+  let techTags = extractTechTagsFromText(combinedHay, input.techTags);
   const incumbentName = input.incumbentName || extractIncumbentFromText(combinedHay);
   const estateSummary = input.estateSummary || extractEstateSummary(combinedHay);
 
@@ -1109,7 +1142,8 @@ export async function runMeshDefendFitAnalyst(
   );
 
   // Score alignment deterministically (0..100)
-  const hayLower = combinedHay.toLowerCase();
+  const hayClean = stripPhysicalAmbiguitiesForTagMatch(combinedHay);
+  const hayLower = hayClean.toLowerCase();
   let score = 15;
 
   const coreResilienceRe =
@@ -1117,25 +1151,28 @@ export async function runMeshDefendFitAnalyst(
   const secOpsRe =
     /\b(soc|mdr|siem|edr|xdr|incident\s+response|ir\s+retainer|threat\s+detection|cybersecurity|cyber\s+security|cyberinfrastructure|network\s+traffic|ngfw|firewall|intrusion\s+prevention|\bips\b|varonis|data\s+security|system\s+security|zero\s+trust|endpoint|keamanan\s+siber|keamanan\s+informasi)\b/i;
   const itSystemsRe =
-    /\b(information\s+technology|information\s+system|managed\s+services|software\s+(?:subscription|licens|testing|application)|servers?|storage|san\s+switches|cloud|data\s+cent(?:re|er)|network\s+technology|alat\s+pengolah\s+data|personal\s+komputer)\b/i;
+    /\b(information\s+technology|information\s+system|managed\s+services|software\s+(?:subscription|licens|testing|application)|servers?|cloud|data\s+cent(?:re|er)|network\s+technology|san\s+switches|alat\s+pengolah\s+data|personal\s+komputer)\b/i;
   const backupVendorsRe = /\b(veeam|rubrik|cohesity|commvault|zerto|acronis)\b/i;
   const complianceRe = /\b(rpo|rto|sla|iso\s*27001|nist|soc\s*2|vapt|penetration\s+test|vulnerability|authorizations?\s+and\s+assessments?)\b/i;
   const nonItOutOfScopeRe =
-    /\b(janitorial|custodial|landscaping|road\s+paving|asphalt|catering|food\s+service|hvac\s+maintenance|plumbing|roofing|medical\s+consumables|office\s+furniture|uniforms|fleet\s+vehicles|blade,\s*launch|relay\s+assembly|cylinder\s+assembly|construction\s+of\s+cso)\b/i;
+    /\b(janitorial|custodial|landscaping|road\s+paving|asphalt|catering|food\s+service|hvac\s+maintenance|plumbing|roofing|medical\s+consumables|office\s+furniture|uniforms|fleet\s+vehicles|blade,\s*launch|relay\s+assembly|cylinder\s+assembly|construction\s+of\s+cso|water\s+supply|debris\s+management|bulk\s+fuel|storage\s+tanks?|standoff\s+defeat|explosive\s+hazards?|munitions|ordnance|ammunition|facility\s+maintenance|dredging|demolition|bridge\s+repair)\b/i;
   const pureResaleRe =
     /\b(hardware\s+supply\s+only|license\s+renewal\s+only|supply\s+of\s+laptops|switch\s+procurement|printer\s+toner|b1\s+mac\s+category\s+laptops|file\s+compactor)\b/i;
 
-  if (coreResilienceRe.test(hayLower)) score += 42;
-  if (secOpsRe.test(hayLower)) score += 32;
-  if (itSystemsRe.test(hayLower)) score += 22;
-  if (backupVendorsRe.test(hayLower)) score += 12;
-  if (complianceRe.test(hayLower)) score += 8;
-  if (techTags.length >= 3) score += 6;
-
-  if (nonItOutOfScopeRe.test(hayLower) && !coreResilienceRe.test(hayLower) && !secOpsRe.test(hayLower)) {
+  if (nonItOutOfScopeRe.test(combinedHay) && !/\b(veeam|rubrik|cohesity|commvault|siem|soar|resoc|immutable\s+backup|ransomware\s+recovery)\b/i.test(combinedHay)) {
     score = 12;
-  } else if (pureResaleRe.test(hayLower) && !coreResilienceRe.test(hayLower) && !secOpsRe.test(hayLower)) {
-    score = Math.min(score, 48);
+    techTags = [];
+  } else {
+    if (coreResilienceRe.test(hayLower)) score += 42;
+    if (secOpsRe.test(hayLower)) score += 32;
+    if (itSystemsRe.test(hayLower)) score += 22;
+    if (backupVendorsRe.test(hayLower)) score += 12;
+    if (complianceRe.test(hayLower)) score += 8;
+    if (techTags.length >= 3) score += 6;
+
+    if (pureResaleRe.test(hayLower) && !coreResilienceRe.test(hayLower) && !secOpsRe.test(hayLower)) {
+      score = Math.min(score, 48);
+    }
   }
 
   score = Math.max(0, Math.min(100, Math.round(score)));
@@ -1209,17 +1246,50 @@ export async function runMeshDefendFitAnalyst(
     fitRoute = "RESELLER_ADJACENCY";
   }
 
-  const primaryDoc = kb.docs[0];
-  const kbAnchor = primaryDoc
-    ? `Aligned with ${primaryDoc.title}: ${primaryDoc.content.slice(0, 140).replace(/\s+/g, " ").trim()}`
-    : "Aligned with MeshDefend ResOC™ business recovery readiness across heterogeneous IT, data protection, and security operations.";
+  const hasCoreResilience = coreResilienceRe.test(hayLower);
+  const hasSecOps = secOpsRe.test(hayLower);
+  const hasItSystems = itSystemsRe.test(hayLower);
+  const hasBackupVendor = backupVendorsRe.test(hayLower);
+  const hasCompliance = complianceRe.test(hayLower);
+  const isPureResale = pureResaleRe.test(hayLower);
+
+  const capReasons: string[] = [];
+  if (hasCoreResilience || hasBackupVendor) {
+    const stackNote = techTags.length > 0 ? ` (${techTags.slice(0, 3).join(", ")})` : "";
+    capReasons.push(
+      `Directly matches MeshDefend Unified Observability and Recovery Readiness Assessment for backup/recovery posture, protection gaps, and resilience continuity${stackNote}.`,
+    );
+  }
+  if (hasSecOps) {
+    if (isPureResale || /\b(firewall|ngfw|license|subscription|procurement)\b/i.test(hayLower)) {
+      const stackNote = techTags.length > 0 ? ` (${techTags.slice(0, 3).join(", ")})` : "";
+      capReasons.push(
+        `Adjacent to MeshDefend Unified Observability and Application Dependency Mapping${stackNote}: software/hardware supply is partner-led, while MeshDefend maps upstream/downstream service dependencies and resilience posture across security and IT tooling.`,
+      );
+    } else {
+      capReasons.push(
+        `Aligns with MeshDefend Unified Observability, Application Dependency Mapping, and Agentic Troubleshooting to correlate infrastructure, protection, and security signals.`,
+      );
+    }
+  }
+  if (hasCompliance) {
+    capReasons.push(
+      `Supports assessment/compliance teams with Critical Service Mapping (Crown Jewels / MVC) and dependency inventory; formal ATO/audit sign-off or testing stays outside MeshDefend software.`,
+    );
+  }
+  if (capReasons.length === 0 && hasItSystems) {
+    capReasons.push(
+      `Broad IT/software scope: confirm whether multi-vendor operational visibility, critical-service mapping, or recovery readiness tracking is part of delivery.`,
+    );
+  }
 
   let fitAnalysis = "";
   let outreachRationale = "";
 
   if (fitRoute === "ARCHIVED_NO_FIT") {
-    fitAnalysis = `Low fit (${score}/100): Scope does not align with MeshDefend resilience operations, recovery readiness, or supporting IT infrastructure scope.`;
-    outreachRationale = "Archive opportunity unless a subsequent solicitation addendum introduces cyber recovery, backup operations, or business resilience scope.";
+    fitAnalysis = `Low fit (${score}/100): Solicitation scope does not involve cyber resilience, backup/recovery visibility, or IT infrastructure dependency mapping.`;
+    outreachRationale =
+      "Archive opportunity unless a subsequent solicitation addendum introduces cyber recovery, backup operations, or business resilience scope.";
   } else if (fitRoute === "MSP_PARTNER_COSELL") {
     const partnerCue =
       input.country === "IN"
@@ -1227,13 +1297,14 @@ export async function runMeshDefendFitAnalyst(
         : input.country === "ID"
           ? "INAPROC/SIKaP-registered Indonesian PT MSSP partner"
           : "authorized US MSP/cleared prime partner";
-    fitAnalysis = `Partner Co-Sell fit (${score}/100): Strong technical fit (${techTags.slice(0, 4).join(", ") || "resilience operations"}); eligibility gates favor ${partnerCue}. ${kbAnchor}`;
+    fitAnalysis = `Partner Co-Sell (${score}/100): ${capReasons.slice(0, 2).join(" ")} Procurement eligibility favors a ${partnerCue}.`.trim();
     outreachRationale = `MSP Prime Partner Co-Sell: Qualify bid through a ${partnerCue} and coordinate pre-bid technical compliance review via the official portal.`;
   } else if (fitRoute === "RESELLER_ADJACENCY") {
-    fitAnalysis = `Reseller Adjacency (${score}/100): Infrastructure/protection refresh adjacent to MeshDefend ResOC™ visibility and recovery readiness (${techTags.slice(0, 4).join(", ") || "IT estate"}). ${kbAnchor}`;
-    outreachRationale = "Reseller Adjacency: Engage authorized partner or VAR where MeshDefend can complement existing backup and security tools without rip-and-replace.";
+    fitAnalysis = `Reseller Adjacency (${score}/100): ${capReasons.slice(0, 2).join(" ") || "Infrastructure/protection refresh adjacent to MeshDefend Unified Observability and Recovery Readiness Assessment."} Position via an authorized reseller where visibility complements existing tools without rip-and-replace.`;
+    outreachRationale =
+      "Reseller Adjacency: Engage authorized partner or VAR where MeshDefend can complement existing backup and security tools without rip-and-replace.";
   } else {
-    fitAnalysis = `Direct Bid fit (${score}/100): Strong direct alignment with MeshDefend ResOC™ business recovery readiness and resilience operations (${techTags.slice(0, 4).join(", ") || "backup & IT resilience"}). ${kbAnchor}`;
+    fitAnalysis = `Direct Bid (${score}/100): ${capReasons.slice(0, 2).join(" ")}`.trim();
     outreachRationale =
       input.verificationTier === "AGGREGATOR_ONLY"
         ? "Verify official solicitation packet on the buyer procurement portal before preparing a direct technical submission."
@@ -1849,18 +1920,41 @@ export async function runDocAndLangParser(
     });
   }
 
-  const requirementClauses: RequirementClause[] = requirementsVerified
-    ? [
-        RequirementClauseSchema.parse({
-          clause_id: "REQ-1",
-          category: "technical",
-          requirement: requirementsVerified.slice(0, 800),
-          mandatory: true,
-          raw_language: effectiveLang,
-          citations: citations.slice(0, 4),
-        }),
-      ]
-    : [];
+  const structuredSnapshot = await loadProposalCapabilitySnapshot(null);
+  const splitSections =
+    pages.length > 0 || rawText.length >= 160
+      ? splitProposalIntoSections(
+          pages.length > 0 ? pages : [{ page: 1, text: [requirementsVerified, rawText].filter(Boolean).join("\n\n") }],
+          { docName: sourceLabel, sourceUrl: citeSourceUrl },
+        )
+      : [];
+  const extractedMultiClauses =
+    splitSections.length > 0
+      ? deterministicExtractProposalClauses({
+          sections: splitSections,
+          pages: pages.length > 0 ? pages : [{ page: 1, text: rawText }],
+          sourceUrl: citeSourceUrl,
+          rawLanguage: effectiveLang,
+          snapshot: structuredSnapshot,
+          maxClauses: 18,
+        })
+      : [];
+
+  const requirementClauses: RequirementClause[] =
+    extractedMultiClauses.length > 0
+      ? extractedMultiClauses
+      : requirementsVerified
+        ? [
+            RequirementClauseSchema.parse({
+              clause_id: "REQ-1",
+              category: "technical",
+              requirement: requirementsVerified.slice(0, 800),
+              mandatory: true,
+              raw_language: effectiveLang,
+              citations: citations.slice(0, 4),
+            }),
+          ]
+        : [];
 
   const procurementRoute =
     String(input.procurementRoute ?? "").trim() ||
@@ -2100,6 +2194,10 @@ export function buildRfpGraph(deps?: {
       version: 1,
       notes: "",
       raw_import_row: null,
+      attachment_urls: state.input.attachmentUrls ?? [],
+      deep_analysis_status: state.input.deepAnalysisStatus ?? "not_started",
+      deep_analysis_summary_json: state.input.deepAnalysisSummary,
+      deep_analysis_at: state.input.deepAnalysisAt ?? null,
     });
 
     if (!shouldPersist || !pool) {
@@ -2182,6 +2280,7 @@ export function buildRfpGraph(deps?: {
                   procurement_route = $40,
                   submission_channel_json = $41::jsonb,
                   duplicate_candidate_of = COALESCE(duplicate_candidate_of, $42::uuid),
+                  attachment_urls = ARRAY(SELECT DISTINCT u FROM unnest(rfp_opportunities.attachment_urls || $43::text[]) AS u WHERE u <> ''),
                   version = version + 1,
                   updated_at = NOW()
             WHERE id = $1::uuid
@@ -2229,6 +2328,7 @@ export function buildRfpGraph(deps?: {
             validatedInput.procurement_route,
             JSON.stringify(validatedInput.submission_channel_json),
             validatedInput.duplicate_candidate_of,
+            validatedInput.attachment_urls,
           ],
         );
         if (updRes.rows[0]) {
@@ -2370,7 +2470,8 @@ async function upsertOpportunityRow(
        meshdefend_fit_analysis, fit_route, fit_score,
        technical_eligibility_risks, eligibility_flags,
        outreach_rationale, procurement_route, submission_channel_json,
-       duplicate_candidate_of
+       duplicate_candidate_of, attachment_urls, deep_analysis_status,
+       deep_analysis_summary_json, deep_analysis_at
      )
      VALUES (
        $1::uuid, $2, $3, $4, $5,
@@ -2388,7 +2489,8 @@ async function upsertOpportunityRow(
        $39, $40, $41,
        $42, $43::text[],
        $44, $45, $46::jsonb,
-       $47::uuid
+       $47::uuid, $48::text[], $49,
+       $50::jsonb, $51::timestamptz
      )
      ON CONFLICT (normalized_notice_key) DO UPDATE
        SET buyer_org = EXCLUDED.buyer_org,
@@ -2416,8 +2518,18 @@ async function upsertOpportunityRow(
              ELSE EXCLUDED.verification_tier
            END,
            verification_flag_notes = EXCLUDED.verification_flag_notes,
-           requirements_verified = CASE WHEN EXCLUDED.requirements_verified <> '' THEN EXCLUDED.requirements_verified ELSE rfp_opportunities.requirements_verified END,
-           requirement_clauses_json = CASE WHEN jsonb_array_length(EXCLUDED.requirement_clauses_json) > 0 THEN EXCLUDED.requirement_clauses_json ELSE rfp_opportunities.requirement_clauses_json END,
+           requirements_verified = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.requirements_verified
+             WHEN EXCLUDED.requirements_verified <> '' THEN EXCLUDED.requirements_verified
+             ELSE rfp_opportunities.requirements_verified
+           END,
+           requirement_clauses_json = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.requirement_clauses_json
+             WHEN jsonb_array_length(EXCLUDED.requirement_clauses_json) > 0 THEN EXCLUDED.requirement_clauses_json
+             ELSE rfp_opportunities.requirement_clauses_json
+           END,
            raw_language = EXCLUDED.raw_language,
            stated_tech_incumbent = CASE WHEN EXCLUDED.stated_tech_incumbent <> '' THEN EXCLUDED.stated_tech_incumbent ELSE rfp_opportunities.stated_tech_incumbent END,
            tech_tags = EXCLUDED.tech_tags,
@@ -2426,18 +2538,43 @@ async function upsertOpportunityRow(
            buyer_team = CASE WHEN EXCLUDED.buyer_team <> '' THEN EXCLUDED.buyer_team ELSE rfp_opportunities.buyer_team END,
            contacts_json = EXCLUDED.contacts_json,
            contacts_display = EXCLUDED.contacts_display,
-           meshdefend_fit_analysis = EXCLUDED.meshdefend_fit_analysis,
-           fit_route = EXCLUDED.fit_route,
-           fit_score = EXCLUDED.fit_score,
-           technical_eligibility_risks = EXCLUDED.technical_eligibility_risks,
-           eligibility_flags = EXCLUDED.eligibility_flags,
-           outreach_rationale = EXCLUDED.outreach_rationale,
+           meshdefend_fit_analysis = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.meshdefend_fit_analysis
+             ELSE EXCLUDED.meshdefend_fit_analysis
+           END,
+           fit_route = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.fit_route
+             ELSE EXCLUDED.fit_route
+           END,
+           fit_score = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.fit_score
+             ELSE EXCLUDED.fit_score
+           END,
+           technical_eligibility_risks = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.technical_eligibility_risks
+             ELSE EXCLUDED.technical_eligibility_risks
+           END,
+           eligibility_flags = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.eligibility_flags
+             ELSE EXCLUDED.eligibility_flags
+           END,
+           outreach_rationale = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.outreach_rationale
+             ELSE EXCLUDED.outreach_rationale
+           END,
            procurement_route = EXCLUDED.procurement_route,
            submission_channel_json = EXCLUDED.submission_channel_json,
            duplicate_candidate_of = COALESCE(
              rfp_opportunities.duplicate_candidate_of,
              NULLIF(EXCLUDED.duplicate_candidate_of, rfp_opportunities.id)
            ),
+           attachment_urls = ARRAY(SELECT DISTINCT u FROM unnest(rfp_opportunities.attachment_urls || EXCLUDED.attachment_urls) AS u WHERE u <> ''),
            version = rfp_opportunities.version + 1,
            updated_at = NOW()
      RETURNING *, (xmax = 0) AS _inserted`,
@@ -2489,6 +2626,10 @@ async function upsertOpportunityRow(
       row.procurement_route,
       JSON.stringify(row.submission_channel_json),
       row.duplicate_candidate_of,
+      row.attachment_urls ?? [],
+      row.deep_analysis_status ?? "not_started",
+      JSON.stringify(row.deep_analysis_summary_json ?? {}),
+      row.deep_analysis_at ? new Date(row.deep_analysis_at).toISOString() : null,
     ],
   );
   return res.rows[0];
@@ -2610,8 +2751,49 @@ export async function generateRouteBriefMarkdown(
 
   const kbNotes = kb.docs
     .slice(0, 2)
-    .map((d) => `- **${d.title}**: ${d.content.slice(0, 180).replace(/\s+/g, " ").trim()}`)
+    .map((d) => {
+      const body = cleanKnowledgeSnippet(d.content, 180);
+      return body ? `- **${d.title}**: ${body}` : "";
+    })
+    .filter(Boolean)
     .join("\n");
+
+  const assessedClauses = (opportunity.requirement_clauses_json ?? []).filter(
+    (c) => c.fit_status && c.fit_status !== "unassessed",
+  );
+  const directClauseLines = assessedClauses
+    .filter((c) => c.fit_status === "direct_fit")
+    .slice(0, 6)
+    .map((c) => {
+      const ref = `${c.section_ref || c.clause_id}${c.page_number ? ` · p.${c.page_number}` : ""}`;
+      return `- **[Direct Fit · ${ref}]** ${c.requirement}\n  - *MeshDefend Fit:* ${c.how_meshdefend_fits}${c.matched_capabilities?.length ? ` (${c.matched_capabilities.join(", ")})` : ""}`;
+    });
+  const partialClauseLines = assessedClauses
+    .filter((c) => c.fit_status === "partial_cosell" || c.fit_status === "adjacent_discovery")
+    .slice(0, 5)
+    .map((c) => {
+      const ref = `${c.section_ref || c.clause_id}${c.page_number ? ` · p.${c.page_number}` : ""}`;
+      const tag = c.fit_status === "partial_cosell" ? "Partial / Co-Sell" : "Adjacent";
+      return `- **[${tag} · ${ref}]** ${c.requirement}\n  - *Fit & Boundary:* ${c.how_meshdefend_fits}${c.gap_or_boundary ? ` (Gap: ${c.gap_or_boundary})` : ""}`;
+    });
+  const outClauseLines = assessedClauses
+    .filter((c) => c.fit_status === "out_of_scope")
+    .slice(0, 4)
+    .map((c) => {
+      const ref = `${c.section_ref || c.clause_id}${c.page_number ? ` · p.${c.page_number}` : ""}`;
+      return `- **[Out of Scope · ${ref}]** ${c.requirement} — ${c.gap_or_boundary || c.how_meshdefend_fits}`;
+    });
+
+  const clauseMatrixSection =
+    assessedClauses.length > 0
+      ? [
+          "",
+          `### Point-by-Point Proposal Fit Mapping (${assessedClauses.length} clauses)`,
+          ...(directClauseLines.length > 0 ? ["#### Direct Fit Clauses", ...directClauseLines] : []),
+          ...(partialClauseLines.length > 0 ? ["#### Partner Co-Sell / Adjacent Clauses", ...partialClauseLines] : []),
+          ...(outClauseLines.length > 0 ? ["#### Out of Scope / Partner-Led Clauses", ...outClauseLines] : []),
+        ]
+      : [];
 
   const draftBodyRaw = [
     `# ${title}`,
@@ -2627,6 +2809,7 @@ export async function generateRouteBriefMarkdown(
     "",
     `## 2. MeshDefend Fit & Recommended Route (${targetRoute} · ${opportunity.fit_score}/100)`,
     opportunity.meshdefend_fit_analysis || "Align MeshDefend ResOC™ business recovery readiness, service-dependency context, and human-governed Agent Mesh™ operations within supported scope.",
+    ...clauseMatrixSection,
     "",
     `### Verified Internal Capabilities`,
     kbNotes,

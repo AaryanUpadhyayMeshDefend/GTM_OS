@@ -114,12 +114,32 @@ test("V2 Queue Views, Filters & Canonical Priority Sorting build expected parame
   const payload = res.json();
   assert.equal(payload.status, 200);
   assert.equal(payload.data.telemetry.outreachReadyDistinctAccounts, 2);
+  const kpiSql = queries.find((q) => q.sql.includes("outreach_ready_accounts"))!;
+  assert.ok(kpiSql.sql.includes("ci.current_relevance ="));
+  assert.ok(kpiSql.sql.includes("ci.recovery_status_enum ="));
+  assert.equal(kpiSql.sql.includes("recommended_next_action = 'INVESTIGATE' AND"), false);
   const mainSql = queries.find((q) => q.sql.includes("FROM cyber_incidents ci"))!;
   assert.ok(mainSql.sql.includes("commercial_priority, 'UNRATED') IN ('P1', 'P2')"));
   assert.ok(mainSql.sql.includes("ci.current_relevance ="));
   assert.ok(mainSql.sql.includes("ci.recovery_status_enum ="));
   assert.ok(mainSql.sql.includes("WHEN 'OUTREACH_READY' THEN 6"));
   assert.equal(mainSql.sql.includes("icp_fit"), false);
+
+  for (const [daysBand, expectedSql] of [
+    ["30-90", "INTERVAL '30 days'"],
+    ["90-180", "INTERVAL '180 days'"],
+    ["180+", "< ((NOW() AT TIME ZONE 'UTC')::date - INTERVAL '180 days')"],
+  ] as const) {
+    queries.length = 0;
+    const bandReq = makeReq("GET", `/api/cyber-incidents?view=all&days=${encodeURIComponent(daysBand)}&limit=10`);
+    const bandRes = makeRes();
+    await handleCyberIncidents(bandReq.req, bandRes.res, bandReq.url, "rep-1", mockPool, {
+      seedSources: async () => {},
+      actor: MEMBER_ACTOR,
+    });
+    const bandSql = queries.find((q) => q.sql.includes("FROM cyber_incidents ci"))!;
+    assert.ok(bandSql.sql.includes(expectedSql));
+  }
 });
 
 test("RBAC prevents members from modifying capability registry/config and prevents non-approvers from approving outreach", async () => {

@@ -98,6 +98,18 @@ export const CitationSpanSchema = z.object({
 });
 export type CitationSpan = z.infer<typeof CitationSpanSchema>;
 
+export const ClauseFitStatusSchema = z.enum([
+  "direct_fit",
+  "partial_cosell",
+  "adjacent_discovery",
+  "out_of_scope",
+  "unassessed",
+]);
+export type ClauseFitStatus = z.infer<typeof ClauseFitStatusSchema>;
+
+export const ClauseConfidenceSchema = z.enum(["high", "medium", "low"]);
+export type ClauseConfidence = z.infer<typeof ClauseConfidenceSchema>;
+
 export const RequirementClauseSchema = z.object({
   clause_id: z.string().trim().default(""),
   category: z.string().trim().default("technical"),
@@ -105,8 +117,77 @@ export const RequirementClauseSchema = z.object({
   mandatory: z.boolean().default(true),
   raw_language: z.string().trim().max(8).default("en"),
   citations: z.array(CitationSpanSchema).default([]),
+  section_ref: z.string().trim().default(""),
+  doc_name: z.string().trim().default(""),
+  page_number: z.number().int().min(0).nullable().default(null),
+  fit_status: ClauseFitStatusSchema.default("unassessed"),
+  matched_capabilities: z.array(z.string().trim()).default([]),
+  how_meshdefend_fits: z.string().trim().default(""),
+  gap_or_boundary: z.string().trim().default(""),
+  confidence: ClauseConfidenceSchema.default("medium"),
+  quote_verified: z.boolean().default(false),
 });
 export type RequirementClause = z.infer<typeof RequirementClauseSchema>;
+
+export const RfpDeepAnalysisStatusSchema = z.enum([
+  "not_started",
+  "queued",
+  "running",
+  "completed",
+  "ocr_needed",
+  "blocked",
+  "failed",
+]);
+export type RfpDeepAnalysisStatus = z.infer<typeof RfpDeepAnalysisStatusSchema>;
+
+export const RfpDeepAnalysisSummarySchema = z.object({
+  docs_read: z.number().int().min(0).default(0),
+  docs_total: z.number().int().min(0).default(0),
+  pages_read: z.number().int().min(0).default(0),
+  sections_parsed: z.number().int().min(0).default(0),
+  total_clauses: z.number().int().min(0).default(0),
+  direct_fit_count: z.number().int().min(0).default(0),
+  partial_cosell_count: z.number().int().min(0).default(0),
+  adjacent_count: z.number().int().min(0).default(0),
+  out_of_scope_count: z.number().int().min(0).default(0),
+  blockers_count: z.number().int().min(0).default(0),
+  ocr_needed_docs: z.number().int().min(0).default(0),
+  blocked_docs: z.number().int().min(0).default(0),
+  capabilities_version: z.string().trim().default(""),
+  doc_sha256_bundle: z.string().trim().default(""),
+  corrigendum_diff_notes: z.array(z.string().trim()).default([]),
+  score_breakdown: z.record(z.string(), z.unknown()).default({}),
+  error: z.string().trim().default(""),
+  analyzed_at: z.string().trim().optional(),
+});
+export type RfpDeepAnalysisSummary = z.infer<typeof RfpDeepAnalysisSummarySchema>;
+
+export type RfpDocumentRecord = {
+  id: string;
+  opportunity_id: string;
+  source_url: string;
+  filename: string;
+  doc_role: "notice" | "sow_pws" | "corrigendum" | "boq" | "uploaded" | "solicitation";
+  mime_type: string;
+  doc_sha256: string;
+  page_count: number;
+  ocr_needed: boolean;
+  fetch_status: "fetched" | "pending" | "skipped_auth" | "blocked_captcha" | "ocr_needed" | "unsupported" | "failed";
+  fetch_error: string;
+  pages_json?: Array<{ page: number; text: string }>;
+  sections_json?: Array<{
+    section_id: string;
+    section_ref: string;
+    section_type: string;
+    page_start: number;
+    page_end: number;
+    char_count: number;
+  }>;
+  raw_meta?: Record<string, unknown>;
+  analyzed_at: Date | string | null;
+  created_at?: Date | string;
+  updated_at?: Date | string;
+};
 
 export const DeadlineHistoryEntrySchema = z.object({
   recorded_at: z.string().trim().min(1),
@@ -208,6 +289,28 @@ export const RfpOpportunityInputSchema = z.object({
   version: z.number().int().min(1).default(1),
   notes: z.string().trim().default(""),
   raw_import_row: z.record(z.string(), z.unknown()).nullable().default(null),
+  deep_analysis_status: RfpDeepAnalysisStatusSchema.default("not_started"),
+  deep_analysis_summary_json: RfpDeepAnalysisSummarySchema.default(() => ({
+    docs_read: 0,
+    docs_total: 0,
+    pages_read: 0,
+    sections_parsed: 0,
+    total_clauses: 0,
+    direct_fit_count: 0,
+    partial_cosell_count: 0,
+    adjacent_count: 0,
+    out_of_scope_count: 0,
+    blockers_count: 0,
+    ocr_needed_docs: 0,
+    blocked_docs: 0,
+    capabilities_version: "",
+    doc_sha256_bundle: "",
+    corrigendum_diff_notes: [],
+    score_breakdown: {},
+    error: "",
+  })),
+  deep_analysis_at: IsoTimestampOrDateSchema.nullable().default(null),
+  attachment_urls: z.array(z.string().trim()).default([]),
 });
 
 export type RfpOpportunityInput = z.infer<typeof RfpOpportunityInputSchema>;
@@ -266,6 +369,10 @@ export type RfpOpportunityRecord = {
   version: number;
   notes: string;
   raw_import_row: Record<string, unknown> | null;
+  deep_analysis_status?: RfpDeepAnalysisStatus;
+  deep_analysis_summary_json?: RfpDeepAnalysisSummary | null;
+  deep_analysis_at?: Date | string | null;
+  attachment_urls?: string[];
   created_at?: Date | string;
   updated_at?: Date | string;
 };

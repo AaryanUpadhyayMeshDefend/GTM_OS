@@ -154,6 +154,7 @@ export interface CyberIncident {
   first_public_disclosure: string | null;
   material_update_date: string | null;
   verified_attack_facts: string;
+  extra_info?: string;
   updates_detail: string;
   disruption_downtime: string;
   recovery_status: string;

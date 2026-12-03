@@ -542,3 +542,283 @@ test("PATCH /api/rfps/:id returns 409 on version mismatch and DELETE routes enfo
   assert.equal(delRes.json().status, 200);
   assert.equal(delRes.json().data.deleted, true);
 });
+
+test("POST /api/rfps/:id/analyze-proposal parses attached HTML/text proposals into clause mappings and GET /:id exposes documents", async () => {
+  const targetId = "33333333-3333-4333-8333-333333333333";
+  let currentOpp = makeSampleOpp({
+    id: targetId,
+    official_source_url: "https://procurement.example.gov/rfp-scope.html",
+    requirements_verified: "Initial brief summary.",
+  });
+
+  const savedDocs: unknown[] = [];
+  const mockPool = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("FROM rfp_opportunities WHERE id = $1::uuid") || sql.includes("FROM rfp_opportunities o WHERE o.id = $1::uuid")) {
+        return { rows: [currentOpp], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO rfp_documents")) {
+        const docRow = {
+          id: params[0],
+          opportunity_id: params[1],
+          source_url: params[2],
+          filename: params[3],
+          doc_role: params[4],
+          mime_type: params[5],
+          doc_sha256: params[6],
+          page_count: params[7],
+          ocr_needed: params[8],
+          fetch_status: params[9],
+          fetch_error: params[10],
+          analyzed_at: new Date().toISOString(),
+        };
+        savedDocs.push(docRow);
+        return { rows: [docRow], rowCount: 1 };
+      }
+      if (sql.includes("FROM rfp_documents")) {
+        return { rows: savedDocs, rowCount: savedDocs.length };
+      }
+      if (sql.includes("UPDATE rfp_opportunities") && sql.includes("requirement_clauses_json = $2::jsonb")) {
+        currentOpp = {
+          ...currentOpp,
+          requirement_clauses_json: JSON.parse(String(params[1] ?? "[]")),
+          requirements_verified: String(params[2] ?? currentOpp.requirements_verified),
+          meshdefend_fit_analysis: String(params[3] ?? currentOpp.meshdefend_fit_analysis),
+          fit_route: String(params[4] ?? currentOpp.fit_route) as RfpOpportunityRecord["fit_route"],
+          fit_score: Number(params[5] ?? currentOpp.fit_score),
+          outreach_rationale: String(params[6] ?? currentOpp.outreach_rationale),
+          deep_analysis_status: String(params[9] ?? "completed") as NonNullable<RfpOpportunityRecord["deep_analysis_status"]>,
+          deep_analysis_summary_json: JSON.parse(String(params[10] ?? "{}")),
+        };
+        return { rows: [currentOpp], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const mockHtmlFetch = (async () =>
+    new Response(
+      `<html><body>
+        <h1>1. Scope of Work</h1>
+        <p>The vendor must provide immutable backup readiness monitoring across Veeam clusters and daily recovery validation reporting.</p>
+        <h1>2. Physical Cabling</h1>
+        <p>Install physical copper structured cabling inside Rack A and Supply 12 NGFW hardware appliances.</p>
+      </body></html>`,
+      { status: 200, headers: { "content-type": "text/html" } },
+    )) as unknown as typeof fetch;
+
+  const analyzeReq = makeReq("POST", `/api/rfps/${targetId}/analyze-proposal`, {
+    force: true,
+    mockLlm: true,
+  });
+  const analyzeRes = makeRes();
+  await handleRfpRoutes({
+    request: analyzeReq.req,
+    response: analyzeRes.res,
+    url: analyzeReq.url,
+    ownerOid: adminActor.oid,
+    actor: adminActor,
+    pool: mockPool,
+    deps: {
+      fetchFn: mockHtmlFetch,
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    },
+  });
+
+  const payload = analyzeRes.json();
+  assert.equal(payload.status, 200);
+  assert.equal(payload.data.ok, true);
+  assert.equal(payload.data.status, "completed");
+  assert.ok(payload.data.opportunity.requirement_clauses_json.length >= 2);
+  assert.ok(payload.data.opportunity.requirement_clauses_json.some((c: any) => c.fit_status === "direct_fit"));
+
+  const getReq = makeReq("GET", `/api/rfps/${targetId}`);
+  const getRes = makeRes();
+  await handleRfpRoutes({
+    request: getReq.req,
+    response: getRes.res,
+    url: getReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+  });
+  assert.equal(getRes.json().status, 200);
+  assert.equal(getRes.json().data.documents.length, 1);
+});
+
+test("GET /api/rfps/:id/documents/:docId/download and /download-attachment stream PDFs, enforce IDOR/allowlist, and reject CAPTCHA HTML", async () => {
+  const targetId = "11111111-1111-4111-8111-111111111111";
+  const pdfDocId = "22222222-2222-4222-8222-222222222222";
+  const captchaDocId = "33333333-3333-4333-8333-333333333333";
+  const samNoticeDocId = "44444444-4444-4444-8444-444444444444";
+
+  const sampleOpp = makeSampleOpp({
+    id: targetId,
+    official_source_url: "https://procurement.example.gov/tender.html",
+    attachment_urls: ["https://procurement.example.gov/files/SOW-2026.pdf"],
+  });
+
+  const pdfBytes = Buffer.from("%PDF-1.5\n%MeshDefend test PDF payload\n%%EOF");
+  const mockPool = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("FROM rfp_opportunities") && sql.includes("attachment_urls")) {
+        return { rows: [sampleOpp], rowCount: 1 };
+      }
+      if (sql.includes("FROM rfp_documents") && sql.includes("WHERE id = $1::uuid")) {
+        const docId = String(params[0]);
+        if (docId === pdfDocId) {
+          return {
+            rows: [
+              {
+                id: pdfDocId,
+                source_url: "https://procurement.example.gov/files/SOW-2026.pdf",
+                filename: "SOW-2026.pdf",
+                doc_role: "main_rfp",
+                mime_type: "application/pdf",
+                fetch_status: "fetched",
+                pages_json: [{ page: 1, text: "Test PDF page", charCount: 13 }],
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (docId === captchaDocId) {
+          return {
+            rows: [
+              {
+                id: captchaDocId,
+                source_url: "https://rbidocs.rbi.org.in/tender.pdf",
+                filename: "tender.pdf",
+                doc_role: "main_rfp",
+                mime_type: "application/pdf",
+                fetch_status: "blocked_captcha",
+                pages_json: [],
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (docId === samNoticeDocId) {
+          return {
+            rows: [
+              {
+                id: samNoticeDocId,
+                source_url: "https://sam.gov/opp/abc123/view",
+                filename: "SAM-abc123.txt",
+                doc_role: "main_rfp",
+                mime_type: "text/plain",
+                fetch_status: "fetched",
+                pages_json: [{ page: 1, text: "Appendix C compliance text", charCount: 27 }],
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes("FROM rfp_documents")) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const mockPdfFetch = (async () =>
+    new Response(pdfBytes, {
+      status: 200,
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": 'attachment; filename="VA-SOW-Final.pdf"',
+      },
+    })) as unknown as typeof fetch;
+
+  // 1. Registered PDF document download
+  const dlReq = makeReq("GET", `/api/rfps/${targetId}/documents/${pdfDocId}/download`);
+  const dlRes = makeRes();
+  await handleRfpRoutes({
+    request: dlReq.req,
+    response: dlRes.res,
+    url: dlReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+    deps: {
+      fetchFn: mockPdfFetch,
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    },
+  });
+  const dlRaw = dlRes.raw();
+  assert.equal(dlRaw.status, 200);
+  assert.equal(dlRaw.headers["Content-Type"], "application/pdf");
+  assert.match(dlRaw.headers["Content-Disposition"] || "", /attachment; filename="VA-SOW-Final\.pdf"/);
+  assert.ok(dlRaw.buffer.equals(pdfBytes));
+
+  // 2. Registered SAM notice view returns cached readable pages text
+  const samReq = makeReq("GET", `/api/rfps/${targetId}/documents/${samNoticeDocId}/download`);
+  const samRes = makeRes();
+  await handleRfpRoutes({
+    request: samReq.req,
+    response: samRes.res,
+    url: samReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+  });
+  const samRaw = samRes.raw();
+  assert.equal(samRaw.status, 200);
+  assert.match(samRaw.headers["Content-Type"] || "", /text\/plain/);
+  assert.match(samRaw.body, /--- Page 1 ---/);
+  assert.match(samRaw.body, /Appendix C compliance text/);
+
+  // 3. CAPTCHA-blocked document fails closed with 422
+  const capReq = makeReq("GET", `/api/rfps/${targetId}/documents/${captchaDocId}/download`);
+  const capRes = makeRes();
+  await assert.rejects(
+    handleRfpRoutes({
+      request: capReq.req,
+      response: capRes.res,
+      url: capReq.url,
+      ownerOid: memberActor.oid,
+      actor: memberActor,
+      pool: mockPool,
+    }),
+    (err: unknown) => err instanceof ApiError && err.status === 422,
+  );
+
+  // 4. Shared attachment URL on opp.attachment_urls downloads cleanly; arbitrary unlisted URL is blocked with 403
+  const attReq = makeReq(
+    "GET",
+    `/api/rfps/${targetId}/download-attachment?url=${encodeURIComponent("https://procurement.example.gov/files/SOW-2026.pdf")}`,
+  );
+  const attRes = makeRes();
+  await handleRfpRoutes({
+    request: attReq.req,
+    response: attRes.res,
+    url: attReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+    deps: {
+      fetchFn: mockPdfFetch,
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    },
+  });
+  assert.equal(attRes.raw().status, 200);
+
+  const evilReq = makeReq(
+    "GET",
+    `/api/rfps/${targetId}/download-attachment?url=${encodeURIComponent("https://evil.example.com/steal.pdf")}`,
+  );
+  const evilRes = makeRes();
+  await assert.rejects(
+    handleRfpRoutes({
+      request: evilReq.req,
+      response: evilRes.res,
+      url: evilReq.url,
+      ownerOid: memberActor.oid,
+      actor: memberActor,
+      pool: mockPool,
+    }),
+    (err: unknown) => err instanceof ApiError && err.status === 403,
+  );
+});

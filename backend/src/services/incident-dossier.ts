@@ -25,6 +25,7 @@ const DeepDossierSchema = z.object({
   first_public_disclosure: z.string().trim().min(2).max(180),
   material_update_date: z.string().trim().max(180).default(""),
   verified_attack_facts: z.string().trim().min(10).max(1400),
+  extra_info: z.string().trim().max(1600).optional().default(""),
   updates_detail: z.string().trim().min(4).max(1000),
   disruption_downtime: z.string().trim().min(6).max(1000),
   recovery_status: z.string().trim().min(6).max(1000),
@@ -51,6 +52,7 @@ export type CyberIncidentCsvRow = {
   first_public_disclosure: string | null;
   material_update_date: string | null;
   verified_attack_facts: string;
+  extra_info?: string;
   updates_detail: string;
   disruption_downtime: string;
   recovery_status: string;
@@ -117,6 +119,7 @@ export const GTM_OPPORTUNITIES_CSV_HEADERS = [
   "first_disclosure_at",
   "last_material_update_at",
   "summary",
+  "extra_info",
   "business_impact_status",
   "business_impact",
   "affected_services",
@@ -166,6 +169,7 @@ export function formatGtmOpportunitiesCsv(rows: Array<Record<string, any>>): str
       r.first_disclosure_at ?? "",
       r.last_material_update_at ?? "",
       r.summary ?? r.factual_summary_short ?? "",
+      r.extra_info ?? "",
       r.business_impact_status ?? "UNKNOWN",
       r.business_impact ?? r.business_impact_short ?? "",
       joinList(r.affected_services),
@@ -582,6 +586,56 @@ export async function fetchEphemeralSourceText(
   return { url: rich.url, text: rich.text, isOfficial: rich.isOfficial };
 }
 
+/**
+ * Strips blank/duplicate lines or sentences already stated in primary dossier sections
+ * so extra_info retains only unmentioned supplementary context from sources.
+ */
+export function cleanExtraInfo(rawExtra: string, coveredTexts: string[]): string {
+  const cleaned = String(rawExtra ?? "")
+    .replace(/\r/g, "")
+    .trim();
+  if (!cleaned) return "";
+  if (/^(?:none|n\/a|no additional|not applicable|nothing else)\b/i.test(cleaned)) return "";
+
+  const normalizeTokens = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/^(?:verified|confirmed|reported|claimed)\s*:\s*/i, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+
+  const coveredJoined = coveredTexts.join(" ").toLowerCase();
+  const coveredTokenSets = coveredTexts
+    .map((t) => new Set(normalizeTokens(t)))
+    .filter((set) => set.size >= 4);
+
+  const rawUnits = cleaned
+    .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9•-])/)
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+    .filter((line) => line.length >= 6);
+
+  const kept: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const unit of rawUnits) {
+    if (/^(?:none|n\/a|no extra info|no additional info)\.?$/i.test(unit)) continue;
+    const normUnit = unit.toLowerCase().replace(/\s+/g, " ").trim();
+    if (seenKeys.has(normUnit) || coveredJoined.includes(normUnit)) continue;
+    const unitTokens = normalizeTokens(unit);
+    if (unitTokens.length >= 4) {
+      const isDuplicate = coveredTokenSets.some((cSet) => {
+        const matches = unitTokens.filter((w) => cSet.has(w)).length;
+        return matches / unitTokens.length >= 0.8;
+      });
+      if (isDuplicate) continue;
+    }
+    seenKeys.add(normUnit);
+    kept.push(unit);
+  }
+  return kept.join("\n").slice(0, 1400);
+}
+
 function sourceCredibilityRank(url: string, victim: string): number {
   if (isOfficialDisclosureUrl(url, victim)) return 3;
   if (TIER1_PRESS_RE.test(url)) return 2;
@@ -771,11 +825,12 @@ CRITICAL ANTI-HALLUCINATION & QUALITY RULES:
 4. VICTIM ISOLATION: Analyze strictly VICTIM. If an article is a multi-company roundup mentioning unrelated outages (e.g., Apple, NSA), EXCLUDE unrelated companies completely unless a shared dependency with VICTIM is explicitly proven in the text.
 5. Explicitly separate confirmed vs unconfirmed facts (do NOT prefix unverified claims with VERIFIED):
    - "verified_attack_facts": "CONFIRMED: ... OR REPORTED: ... OR CLAIMED: <2-4 crisp factual sentences covering initial disclosure date/time, targeted systems & vector if stated, authorities/police reported, latest state, and data/partner impact — use CLAIMED: for leak sites and CONFIRMED: only for primary/corroborated reporting>"
+   - "extra_info": "<supplementary factual incident details present in sources that have NOT been mentioned yet in verified_attack_facts, updates_detail, disruption_downtime, recovery_status, or not_confirmed — e.g. technical attack vector/CVE or misconfiguration mechanics, threat actor/ransomware strain, exposed data records/types, financial figures/ransom notes, regulatory/law-enforcement filings, affected subsidiaries/regions/partners, or third-party forensics/advisories. One concise fact per line; do NOT repeat anything already stated in verified_attack_facts/impact/recovery/unknowns; return empty string \"\" if nothing extra is reported>"
    - "updates_detail": "MATERIAL UPDATE vs prior brief: <what changed in latest update> OR INITIAL BRIEF: <first disclosure facts>"
    - "disruption_downtime": "CONFIRMED: <specific operational outage OR explicit statement that production/operations continued normally>" OR "NOT CONFIRMED: Disruption duration not publicly disclosed."
    - "recovery_status": "CONFIRMED: <containment/stoppage state, exact update timestamp, and remaining unverified restoration/forensic steps>" OR "NOT CONFIRMED: Restoration status not publicly disclosed."
-   - "not_confirmed": "NOT CONFIRMED: <exhaustive list of unknowns: ransomware/encryption, backup integrity, data theft/alteration, attacker attribution, completed restoration/audit, third-party recovery tooling>"
-   - "resoc_operational_fit": "HYPOTHESIS: <how business-service dependency visibility, cross-team coordination, operational triage, or structured recovery evidence applies, explicitly noting evidence gaps. If operations stayed normal with no outage, explicitly mark this as a learning signal rather than a recovery-failure lead>"
+   - "not_confirmed": "NOT CONFIRMED: <exhaustive list of unknowns strictly relevant to THIS incident type — ONLY mention ransomware/encryption or backup integrity if ransomware, encryption, wiper malware, or infrastructure outage recovery is actually indicated in the sources; for fraud/IAM/data-breach-only cases list unverified items like scope of exposed data, financial recovery, root-cause fix verification, or third-party audit>"
+   - "resoc_operational_fit": "HYPOTHESIS: <how MeshDefend's business-service dependency visibility, cross-team IT/protection observability, operational triage, or recovery readiness applies, explicitly noting evidence gaps. If operations stayed normal with no outage (e.g. financial fraud, unauthorized transfers, confidentiality-only breach), return empty string \"\" — do NOT pitch IAM segregation or recovery tooling>"
 6. URLS & CONTACTS: Use ONLY URLs from APPROVED_SOURCE_URLS. Prefer the official company/govt URL for official_source_url. Never list investor/quarterly unrelated links. For "people_to_contact": use verified names ONLY if in VERIFIED_TRACKED_CONTACTS or explicitly named in sources; otherwise list 2 specific roles ending with "(SUGGESTED JOB TITLES, NOT VERIFIED INDIVIDUALS).".
 7. OUTREACH HYGIENE: When an attack is stopped with normal operations and no confirmed operational failure, set "outreach_sensitivity": "MODERATE" (unless full investigation & restoration are confirmed complete -> "LOW"), "outreach_sensitivity_reason": "MODERATE: company states attack stopped, but completion of investigation/restoration remains unverified; research posture without implying harm.", and "next_action": "INVESTIGATE". When active disruption/ransomware recovery is ongoing, set "HIGH" / "DEFER UNTIL RECOVERY".
 
@@ -789,6 +844,7 @@ Return STRICT JSON matching:
   "first_public_disclosure": string,
   "material_update_date": string,
   "verified_attack_facts": "CONFIRMED|REPORTED|CLAIMED: ...",
+  "extra_info": "...",
   "updates_detail": "MATERIAL UPDATE ... OR INITIAL BRIEF: ...",
   "disruption_downtime": "CONFIRMED: ... OR NOT CONFIRMED: ...",
   "recovery_status": "CONFIRMED: ... OR NOT CONFIRMED: ...",
@@ -947,7 +1003,6 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
       : parsed.people_to_contact;
 
   const canonicalCountry = normalizeIncidentCountry(parsed.country) || inc.country;
-  const cleanResocFit = (parsed.resoc_operational_fit || "").trim();
   const rawHeadline = (parsed.clean_headline || "").trim();
   const primaryVictimToken = normalizeVictimName(parsed.victim || inc.victim).split("-").find((t) => t.length >= 4) || "";
   const cleanHeadline =
@@ -957,16 +1012,31 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
 
   // Derive v2 structured fields from Deep Brief output so sales queue & qualification stay in sync
   const rawDisruption = parsed.disruption_downtime.trim();
-  const isDisruptionConfirmedNone = /\b(?:production|operations)\s+continued\s+normally\b|\bno\s+operational\s+(?:outage|disruption|impact)\b/i.test(rawDisruption);
+  const isDisruptionConfirmedNone = /\b(?:production|operations|services|tablets)\s+(?:continued|can\s+continue\s+to\s+be\s+used)\s+normally\b|\bno\s+(?:operational\s+)?(?:outage|disruption|impact)\b|\bfinancial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage\b/i.test(
+    `${rawDisruption} ${parsed.verified_attack_facts}`,
+  );
   const isDisruptionNotConfirmed = /^NOT\s+CONFIRMED/i.test(rawDisruption);
   const derivedImpactStatus = isDisruptionConfirmedNone
     ? "EXPLICITLY_NONE"
-    : !isDisruptionNotConfirmed && /\b(offline|outage|disrupt|halt|down|unavailable|degrad|suspended|erp|production|clinical)\b/i.test(rawDisruption)
+    : !isDisruptionNotConfirmed && /\b(offline|outage|disrupt|halt|down|unavailable|degrad|suspended|erp|clinical)\b/i.test(rawDisruption)
       ? "CONFIRMED"
       : isDisruptionNotConfirmed
         ? "UNKNOWN"
         : "POSSIBLE";
-  const derivedImpactShort = isDisruptionNotConfirmed ? null : stripHtmlToSnippet(rawDisruption, 200);
+  const derivedImpactShort = derivedImpactStatus === "CONFIRMED" ? stripHtmlToSnippet(rawDisruption, 200) : null;
+
+  const isRansomwareOrInfraRecovery =
+    inc.attack_type === "ransomware" ||
+    derivedImpactStatus === "CONFIRMED" ||
+    /\b(ransomware|encrypt(?:ed|ion)|wiper|lockbit|qilin|akira|emperador|backup|disaster recovery)\b/i.test(
+      `${parsed.verified_attack_facts} ${rawDisruption}`,
+    );
+
+  const rawResocFit = (parsed.resoc_operational_fit || "").trim();
+  const cleanResocFit =
+    isDisruptionConfirmedNone && !/\b(backup|disaster recovery|resilience\s+initiative|critical[- ]service\s+mapping)\b/i.test(rawResocFit)
+      ? ""
+      : rawResocFit;
 
   const rawRecovery = parsed.recovery_status.trim();
   const isRecNotConfirmed = /^NOT\s+CONFIRMED/i.test(rawRecovery);
@@ -982,11 +1052,26 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
     .split(/[,;•|]+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 3)
+    .filter((s) => isRansomwareOrInfraRecovery || !/^(?:ransomware\/encryption|backup integrity|third[- ]party recovery tooling)\.?$/i.test(s))
     .slice(0, 10);
+  const cleanNotConfirmed =
+    unknownsList.length > 0 ? `NOT CONFIRMED: ${unknownsList.join("; ")}` : parsed.not_confirmed;
 
   const hasAuthoritativeSource =
     Boolean(cleanOfficialUrl) ||
     allowedUrlsList.some((u) => TIER1_PRESS_RE.test(u) || isOfficialDisclosureUrl(u, parsed.victim));
+
+  const rawCleanedExtra = cleanExtraInfo(parsed.extra_info || "", [
+    parsed.verified_attack_facts,
+    parsed.updates_detail,
+    parsed.disruption_downtime,
+    parsed.recovery_status,
+    cleanNotConfirmed,
+  ]);
+  const cleanExtraText =
+    !hasAuthoritativeSource && /^VERIFIED\s*:/i.test(rawCleanedExtra)
+      ? rawCleanedExtra.replace(/^VERIFIED\s*:\s*/i, "REPORTED: ")
+      : rawCleanedExtra;
 
   await pool.query(
     `UPDATE cyber_incidents
@@ -1012,12 +1097,13 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
             outreach_sensitivity_reason = $18,
             next_action = $19,
             business_impact_status = $22,
-            business_impact_short = COALESCE($23, business_impact_short),
+            business_impact_short = CASE WHEN $22 = 'CONFIRMED' THEN $23 ELSE NULL END,
             recovery_status_enum = CASE WHEN $24 <> 'UNKNOWN' THEN $24 ELSE recovery_status_enum END,
             recovery_as_of = CASE WHEN $24 <> 'UNKNOWN' THEN NOW() ELSE recovery_as_of END,
             stabilized_at = CASE WHEN $24 IN ('RESTORED', 'NO_DISRUPTION_CONFIRMED') THEN COALESCE(stabilized_at, NOW()) ELSE stabilized_at END,
             unknowns_json = $25::jsonb,
             verification_status = CASE WHEN $26 THEN 'CONFIRMED' ELSE verification_status END,
+            extra_info = $27,
             backfill_status = 'recomputed',
             deep_brief_status = 'ready',
             deep_brief_updated_at = NOW(),
@@ -1035,7 +1121,7 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
       parsed.updates_detail,
       parsed.disruption_downtime,
       parsed.recovery_status,
-      parsed.not_confirmed,
+      cleanNotConfirmed,
       cleanOfficialUrl,
       cleanAdditionalUrls,
       parsed.buyer_role_suggested,
@@ -1050,6 +1136,7 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
       derivedRecoveryEnum,
       JSON.stringify(unknownsList),
       hasAuthoritativeSource && /^CONFIRMED/i.test(parsed.verified_attack_facts),
+      cleanExtraText,
     ],
   );
 
@@ -1102,6 +1189,7 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
     dossier: {
       ...parsed,
       country: canonicalCountry,
+      extra_info: cleanExtraText,
       resoc_operational_fit: cleanResocFit,
       people_to_contact: cleanPeopleToContact,
       official_source_url: cleanOfficialUrl,

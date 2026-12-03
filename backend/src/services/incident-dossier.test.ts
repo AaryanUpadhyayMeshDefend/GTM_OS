@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import {
+  cleanExtraInfo,
   CSV_REPORT_HEADERS,
   CSV_REPORT_TITLE,
   escapeCsvCell,
@@ -138,6 +139,7 @@ test("generateDeepIncidentDossier grounds prompt in ephemeral fetch, blocks hall
         first_public_disclosure: "2026-11-18",
         material_update_date: "2026-11-20",
         verified_attack_facts: "VERIFIED: Osaki Electric confirmed virtual server encryption affecting Saitama factory operations.",
+        extra_info: "- Osaki Electric confirmed virtual server encryption affecting Saitama factory operations.\n- Company notified local police and isolated smart-meter telemetry gateways.",
         updates_detail: "MATERIAL UPDATE vs 18 Nov brief: confirmed intact backups and staged restart.",
         disruption_downtime: "CONFIRMED: Saitama plant production halted after network isolation.",
         recovery_status: "CONFIRMED: Backup data intact; phased restoration underway.",
@@ -165,6 +167,23 @@ test("generateDeepIncidentDossier grounds prompt in ephemeral fetch, blocks hall
   assert.equal(savedParams[18], "DEFER UNTIL RECOVERY");
   assert.equal(savedParams[19], "HYPOTHESIS: Phased clean-room validation fits.");
   assert.equal(savedParams[20], "Osaki Electric confirms ransomware disruption at Saitama plant");
+  assert.equal(savedParams[26], "Company notified local police and isolated smart-meter telemetry gateways.");
+  assert.equal(out.dossier.extra_info, "Company notified local police and isolated smart-meter telemetry gateways.");
+});
+
+test("cleanExtraInfo drops duplicate facts already covered in description and preserves unmentioned context", () => {
+  const deduped = cleanExtraInfo(
+    "- Osaki Electric halted Saitama production after network isolation.\n- Police and Japanese CERT were notified; external smart-meter telemetry remained isolated.",
+    [
+      "CONFIRMED: Osaki Electric halted Saitama production after network isolation.",
+      "NOT CONFIRMED: Attacker identity",
+    ],
+  );
+  assert.equal(
+    deduped,
+    "Police and Japanese CERT were notified; external smart-meter telemetry remained isolated.",
+  );
+  assert.equal(cleanExtraInfo("No additional information disclosed.", ["Summary"]), "");
 });
 
 test("resolveGoogleNewsUrl unwraps DotsSplashUi batchexecute payloads safely", async () => {
