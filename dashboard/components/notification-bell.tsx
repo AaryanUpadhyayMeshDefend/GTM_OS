@@ -180,10 +180,10 @@ export function NotificationBell({
         aria-expanded={open}
         aria-haspopup="dialog"
         title="Notifications"
-        className={`relative cursor-pointer rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 ${
+        className={`relative cursor-pointer rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 ${
           open
-            ? "border-orange-300 bg-orange-50/70 text-slate-900"
-            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+            ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
+            : "border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
         } ${
           compact
             ? "grid size-8 place-items-center"
@@ -191,7 +191,7 @@ export function NotificationBell({
         }`}
       >
         <span className="flex items-center gap-2">
-          <Bell size={14} className={open ? "text-orange-600" : "text-slate-500"} />
+          <Bell size={14} className={open ? "text-[#4F46E5]" : "text-slate-400"} />
           {!compact && <span>Notifications</span>}
         </span>
         {unreadCount > 0 && (
@@ -200,7 +200,7 @@ export function NotificationBell({
               compact
                 ? "absolute -right-1 -top-1 min-w-4 px-1 text-[9px]"
                 : "px-1.5 py-0.5 text-[10px]"
-            } rounded-full bg-orange-600 font-semibold leading-tight text-white tabular-nums`}
+            } rounded-full bg-[#4F46E5] font-semibold leading-tight text-white tabular-nums`}
           >
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
@@ -215,14 +215,14 @@ export function NotificationBell({
             role="dialog"
             aria-label="Team notifications"
             style={panelStyle}
-            className="z-50 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+            className="z-50 flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/90 px-3.5 py-2.5">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-[#FAFAFB] px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <Bell size={13} className="text-slate-600" />
                 <span className="text-xs font-semibold text-slate-900">Notifications</span>
                 {unreadCount > 0 && (
-                  <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 tabular-nums">
+                  <span className="rounded-full bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#4F46E5] tabular-nums">
                     {unreadCount} unread
                   </span>
                 )}
@@ -233,7 +233,7 @@ export function NotificationBell({
                   <button
                     type="button"
                     onClick={() => void markAllRead()}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-orange-600 hover:bg-orange-50 hover:text-orange-700"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#4F46E5] hover:bg-[#EEF2FF] hover:text-indigo-700"
                   >
                     <CheckCheck size={12} />
                     Mark all
@@ -264,7 +264,7 @@ export function NotificationBell({
                   <div
                     key={n.id}
                     className={`px-3.5 py-2.5 text-xs transition-colors ${
-                      n.readAt ? "bg-white hover:bg-slate-50/70" : "bg-orange-50/40 hover:bg-orange-50/70"
+                      n.readAt ? "bg-white hover:bg-slate-50/70" : "bg-[#EEF2FF]/45 hover:bg-[#EEF2FF]/75"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -272,7 +272,7 @@ export function NotificationBell({
                         {!n.readAt && (
                           <span
                             aria-hidden="true"
-                            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-orange-600"
+                            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#4F46E5]"
                           />
                         )}
                         <Link
@@ -281,7 +281,7 @@ export function NotificationBell({
                             if (!n.readAt) void markOneRead(n.id);
                             setOpen(false);
                           }}
-                          className="font-medium leading-snug text-slate-900 hover:text-orange-700 hover:underline"
+                          className="font-medium leading-snug text-slate-900 hover:text-[#4F46E5] hover:underline"
                         >
                           {n.title}
                         </Link>
@@ -311,11 +311,11 @@ export function NotificationBell({
               )}
             </div>
 
-            <div className="border-t border-slate-100 bg-slate-50/70 px-3.5 py-2 text-right">
+            <div className="border-t border-slate-100 bg-[#FAFAFB] px-3.5 py-2 text-right">
               <Link
                 href="/activity"
                 onClick={() => setOpen(false)}
-                className="text-[11px] font-medium text-slate-600 hover:text-orange-600 hover:underline"
+                className="text-[11px] font-medium text-slate-600 hover:text-[#4F46E5] hover:underline"
               >
                 View all team activity →
               </Link>

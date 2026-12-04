@@ -399,3 +399,105 @@ test("computeSignalDedupeKey stays identical across >14d boundary and VP synonym
   });
   assert.equal(kDay1, kDay22);
 });
+
+test("Serper caps num<=10, filters non-hiring X noise, Google News drops fraud stories, and exec_hire_news dedupes across outlets", async () => {
+  const prevSerper = process.env.SERPER_API_KEY;
+  process.env.SERPER_API_KEY = "test-serper";
+  const requestedNums: number[] = [];
+  const serperFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || "{}"));
+    requestedNums.push(body.num);
+    return new Response(
+      JSON.stringify({
+        organic: [
+          {
+            title: "Shereen Bhan",
+            link: "https://x.com/ShereenBhan/status/12345",
+            snippet: '"ai has made even bad hackers good" is the line every CISO quotes this week.',
+          },
+          {
+            title: "Jobs - Chief Information Security Officer - LinkedIn",
+            link: "https://www.linkedin.com/jobs/view/chief-information-security-officer-at-palo-alto-networks-991",
+            snippet: "Santa Clara, CA - Lead cyber resilience.",
+          },
+          {
+            title: "State Bank of India - Post",
+            link: "https://x.com/TheOfficialSBI/status/9991",
+            snippet: "We are hiring a Chief Information Security Officer (CISO) in Mumbai.",
+          },
+          {
+            title: "VP of Cyber Resilience - CrowdStrike",
+            link: "https://www.linkedin.com/jobs/view/vp-cyber-resilience-999",
+            snippet: "Austin, TX - Lead cyber resilience engineering.",
+          },
+          {
+            title: "Head of Business Continuity - HDFC Bank",
+            link: "https://www.naukri.com/job-listings-head-business-continuity-hdfc-mumbai-123",
+            snippet: "Mumbai - Manage RBI & DORA resilience.",
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+
+  const newsFetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.includes("hn.algolia.com")) return new Response(JSON.stringify({ hits: [] }), { status: 200 });
+    return new Response(
+      `<rss><channel>
+        <item><title>Alkem Labs forensic audit finds alleged fraud involving former CISO - ETLegalWorld</title><link>https://news.google.com/rss/articles/fraud-1</link><pubDate>${new Date().toUTCString()}</pubDate><source>ETLegalWorld</source></item>
+        <item><title>IDFC FIRST Bank appoints Hardik Thaker as CISO - Exchange4Media</title><link>https://news.google.com/rss/articles/idfc-1</link><pubDate>${new Date().toUTCString()}</pubDate><source>Exchange4Media</source></item>
+      </channel></rss>`,
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+
+  try {
+    const serpRes = await collectSerperJobsAndX({ fetchFn: serperFetch }, { numPerQuery: 20 });
+    assert.ok(requestedNums.every((n) => n <= 10));
+    assert.equal(serpRes.candidates.some((c) => c.rawTitle === "Shereen Bhan"), false);
+    assert.equal(serpRes.candidates.some((c) => c.companyName === "Jobs"), false);
+    assert.ok(serpRes.candidates.some((c) => c.companyName === "Palo Alto Networks" && c.platform === "linkedin"));
+    assert.ok(serpRes.candidates.some((c) => c.companyName === "State Bank of India" && c.rawTitle !== "Post"));
+    assert.ok(serpRes.candidates.some((c) => c.platform === "linkedin" && c.countryCode === "US"));
+    assert.ok(serpRes.candidates.some((c) => c.platform === "naukri" && c.countryCode === "IN"));
+
+    const newsRes = await collectGoogleNewsAndCommunity({ fetchFn: newsFetch, dnsLookup: mockDnsLookup }, { lookbackDays: 7 });
+    assert.equal(newsRes.candidates.some((c) => c.rawTitle.includes("fraud")), false);
+    assert.ok(newsRes.candidates.some((c) => c.companyName === "IDFC FIRST Bank"));
+
+    const n1 = computeSignalDedupeKey({
+      companyName: "IDFC FIRST Bank",
+      canonicalRoleTitle: "Chief Information Security Officer (CISO)",
+      rawTitle: "IDFC FIRST Bank appoints Hardik Thaker as CISO - IMPACT",
+      countryCode: "IN",
+      postedAt: "2026-11-11T08:00:00Z",
+      signalKind: "exec_hire_news",
+      canonicalUrl: "https://news.google.com/rss/articles/a1",
+    });
+    const n2 = computeSignalDedupeKey({
+      companyName: "IDFC FIRST Bank",
+      canonicalRoleTitle: "Chief Information Security Officer (CISO)",
+      rawTitle: "Hardik Thaker appointed chief information security officer at IDFC FIRST Bank - Exchange4Media",
+      countryCode: "IN",
+      postedAt: "2026-11-11T08:00:00Z",
+      signalKind: "exec_hire_news",
+      canonicalUrl: "https://news.google.com/rss/articles/a2",
+    });
+    assert.equal(n1, n2);
+
+    // Verify 1-year lookback (365d) triggers quarterly slices on Google News
+    const seen1YUrls: string[] = [];
+    const news1YFetch = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("news.google.com")) seen1YUrls.push(decodeURIComponent(u));
+      if (u.includes("hn.algolia.com")) return new Response(JSON.stringify({ hits: [] }), { status: 200 });
+      return new Response("<rss><channel></channel></rss>", { status: 200 });
+    }) as unknown as typeof fetch;
+    await collectGoogleNewsAndCommunity({ fetchFn: news1YFetch, dnsLookup: mockDnsLookup }, { lookbackDays: 365 });
+    assert.ok(seen1YUrls.some((u) => u.includes("after:") && u.includes("before:")));
+  } finally {
+    process.env.SERPER_API_KEY = prevSerper;
+  }
+});

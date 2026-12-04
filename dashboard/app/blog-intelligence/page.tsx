@@ -288,7 +288,7 @@ export default function BlogIntelligencePage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-5 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1440px] space-y-4">
         {/* Header */}
         <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-4">
@@ -300,7 +300,7 @@ export default function BlogIntelligencePage() {
               <span>·</span>
               <span className="font-mono text-[10px] text-slate-400">{sources.length} Monitored</span>
             </div>
-            <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-slate-900">
               Blog & Web Intelligence
             </h1>
             <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
@@ -311,7 +311,7 @@ export default function BlogIntelligencePage() {
           {/* Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Scheduled Daily Scraping Badge */}
-            <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-2xs">
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
               <span className="flex items-center gap-1.5 text-slate-600 font-medium text-[11px]">
                 <Clock size={12} className="text-slate-400" />
                 <span>Daily Sync: <strong>09:00 AM IST</strong></span>
@@ -321,9 +321,9 @@ export default function BlogIntelligencePage() {
                 onClick={handleSyncAllNow}
                 disabled={isSyncingAll}
                 title="Trigger full sync across all active competitor blogs now"
-                className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 transition-colors disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 transition-colors disabled:opacity-50 cursor-pointer"
               >
-                <RotateCw size={11} className={isSyncingAll ? "animate-spin text-slate-900" : ""} />
+                <RotateCw size={11} className={isSyncingAll ? "animate-spin text-[#4F46E5]" : ""} />
                 {isSyncingAll ? "Syncing..." : "Sync All Now"}
               </button>
             </div>
@@ -335,15 +335,15 @@ export default function BlogIntelligencePage() {
                 setDialogTab("sources");
                 setSourceDialogOpen(true);
               }}
-              className="h-8 text-xs gap-1.5 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900 shadow-2xs"
+              className="h-8 text-xs gap-1.5"
             >
-              <Rss size={13} className="text-slate-500" />
+              <Rss size={13} className="text-slate-400" />
               Sources Registry ({sources.length})
             </Button>
 
             <Link
               href="/blog-intelligence/draft"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800 transition-colors shadow-2xs"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-950 px-3.5 text-xs font-medium text-white hover:bg-slate-800 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
             >
               <PenSquare size={13} />
               Draft

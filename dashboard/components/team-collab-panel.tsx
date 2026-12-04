@@ -246,10 +246,10 @@ export function TeamCollabPanel({
           .slice(0, 6);
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3 text-xs">
+    <section className="rounded-xl border border-slate-200/85 bg-[#FAFAFB] p-3.5 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-semibold text-slate-800">
-          <MessageSquare size={14} className="text-orange-600" />
+          <MessageSquare size={14} className="text-[#4F46E5]" />
           <span>Team Collaboration</span>
           <span className="text-[10px] font-normal text-slate-400">
             Internal only — never exported or sent to AI
@@ -277,7 +277,7 @@ export function TeamCollabPanel({
                 onClick={() => void toggleReaction(id)}
                 className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
                   active
-                    ? "border-orange-500 bg-orange-50 text-orange-700"
+                    ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
                     : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
                 }`}
               >
@@ -391,7 +391,7 @@ export function TeamCollabPanel({
             value={commentText}
             onChange={(e) => onCommentInput(e.target.value)}
             placeholder="Write an internal team comment… type @ to mention a colleague"
-            className="w-full resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-orange-500"
+            className="w-full resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
           />
           {filteredMentions.length > 0 && (
             <div className="absolute bottom-full left-0 z-30 mb-1 w-64 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
@@ -403,7 +403,7 @@ export function TeamCollabPanel({
                   key={m.oid}
                   type="button"
                   onClick={() => pickMention(m)}
-                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs hover:bg-orange-50"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[#EEF2FF]"
                 >
                   <span className="font-medium text-slate-900">{m.displayName}</span>
                   <span className="text-[10px] text-slate-400">{m.department}</span>
@@ -415,7 +415,7 @@ export function TeamCollabPanel({
         <button
           type="submit"
           disabled={submitting || !commentText.trim()}
-          className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+          className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-lg bg-slate-950 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
         >
           {submitting ? <LoaderCircle size={13} className="animate-spin" /> : <Send size={13} />}
         </button>

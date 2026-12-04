@@ -263,21 +263,17 @@ export async function seedHiringRegistry(pool: Pool): Promise<void> {
   }
 }
 
-const LlmBatchSchema = z
-  .object({
-    items: z.array(
-      z
-        .object({
-          id: z.string(),
-          relevant: z.boolean(),
-          companyName: z.string().max(120).optional().default(""),
-          gtmFitAngle: z.string().max(220).optional().default(""),
-          rejectReason: z.string().max(140).optional().default(""),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
+const LlmBatchSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      relevant: z.boolean(),
+      companyName: z.string().max(120).optional().default(""),
+      gtmFitAngle: z.string().max(220).optional().default(""),
+      rejectReason: z.string().max(140).optional().default(""),
+    }),
+  ),
+});
 
 type VerifiedResult = {
   relevant: boolean;
@@ -535,11 +531,11 @@ export async function persistHiringCandidates(
       );
 
       let existingSignalId = urlHitRes.rows[0]?.id ?? "";
-      if (!existingSignalId && isJobListing) {
+      if (!existingSignalId && (isJobListing || cand.signalKind === "exec_hire_news")) {
         const fuzzyHitRes = await client.query<{ id: string }>(
           `SELECT id::text FROM hiring_signals
             WHERE deleted_at IS NULL
-              AND signal_kind IN ('job_listing', 'career_page_job')
+              AND ${isJobListing ? "signal_kind IN ('job_listing', 'career_page_job')" : "signal_kind = 'exec_hire_news'"}
               AND (
                 dedupe_key = $1
                 OR (
@@ -785,7 +781,10 @@ export async function getApifyScheduleStatus(pool: Pool): Promise<{
   const res = await pool.query<{ completed_at: Date | null }>(
     `SELECT completed_at
        FROM hiring_pipeline_runs
-      WHERE run_type IN ('apify_3day', 'daily_apify', 'one_time_backfill')
+      WHERE (
+              run_type IN ('apify_3day', 'daily_apify')
+              OR (run_type = 'one_time_backfill' AND estimated_cost_usd > 0)
+            )
         AND status IN ('SUCCEEDED', 'CAP_REACHED')
         AND completed_at IS NOT NULL
       ORDER BY completed_at DESC
@@ -829,6 +828,39 @@ async function registerDiscoveredAtsCompanies(pool: Pool, candidates: RawHiringC
         [companyKey, companyName, cand.companyDomain, ats.provider, ats.slug, cand.countryCode],
       )
       .catch(() => {});
+  }
+}
+
+async function updateRegistryHealth(
+  pool: Pool,
+  entries: Array<{ id: string; foundCount: number; error?: string | null }>,
+) {
+  for (const e of entries) {
+    if (e.error) {
+      await pool
+        .query(
+          `UPDATE hiring_sources_registry
+              SET fail_count = fail_count + 1,
+                  last_error = $2,
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [e.id, e.error.slice(0, 500)],
+        )
+        .catch(() => {});
+    } else {
+      await pool
+        .query(
+          `UPDATE hiring_sources_registry
+              SET fail_count = 0,
+                  last_error = NULL,
+                  last_ok_at = NOW(),
+                  last_item_at = CASE WHEN $2 > 0 THEN NOW() ELSE last_item_at END,
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [e.id, e.foundCount],
+        )
+        .catch(() => {});
+    }
   }
 }
 
@@ -920,15 +952,16 @@ export async function runHiringSync(
     const runApifyPosts = mode === "apify_posts" || mode === "all" || isThreeDay || isBackfill;
 
     const freeCandidates: RawHiringCandidate[] = [];
+    const registryUpdates: Array<{ id: string; foundCount: number; error?: string | null }> = [];
 
     // 1. Run Free Boards + Serper first (so newly discovered ATS slugs are crawled immediately for $0 in step 2)
     if (runFreeBoards) {
       const [usaRes, arbRes, remJobRes, newsHnRes, serperRes] = await Promise.all([
-        collectUsaJobs(deps, { datePostedDays: isBackfill ? 30 : 3 }),
-        collectArbeitnow(deps, { maxPages: isBackfill ? 5 : 2 }),
+        collectUsaJobs(deps, { datePostedDays: isBackfill ? 60 : 3 }),
+        collectArbeitnow(deps, { maxPages: isBackfill ? 6 : 2 }),
         collectRemotiveAndJobicy(deps),
-        collectGoogleNewsAndCommunity(deps, { lookbackDays: isBackfill ? 30 : 7 }),
-        collectSerperJobsAndX(deps, { timeBox: isBackfill ? "qdr:m" : "qdr:w", numPerQuery: isBackfill ? 20 : 10 }),
+        collectGoogleNewsAndCommunity(deps, { lookbackDays: isBackfill ? 365 : 7 }),
+        collectSerperJobsAndX(deps, { timeBox: isBackfill ? "qdr:y" : "qdr:w", numPerQuery: 10, pages: isBackfill ? 2 : 1 }),
       ]);
       for (const part of [usaRes, arbRes]) {
         freeCandidates.push(...part.candidates);
@@ -940,7 +973,24 @@ export async function runHiringSync(
         rawTotal += part.candidates.length;
         errors.push(...part.errors);
       }
-      if (isBackfill) {
+      if (process.env.USAJOBS_API_KEY?.trim()) {
+        registryUpdates.push({ id: "free-usajobs", foundCount: usaRes.candidates.length, error: usaRes.error });
+      }
+      registryUpdates.push(
+        { id: "free-arbeitnow", foundCount: arbRes.candidates.length, error: arbRes.error },
+        { id: "free-remotive", foundCount: remJobRes.candidates.filter((c) => c.platform === "remotive").length, error: remJobRes.errors.find((e) => e.startsWith("Remotive")) },
+        { id: "free-jobicy", foundCount: remJobRes.candidates.filter((c) => c.platform === "jobicy").length, error: remJobRes.errors.find((e) => e.startsWith("Jobicy")) },
+        { id: "free-google-news-rss", foundCount: newsHnRes.candidates.filter((c) => c.platform === "google_news").length, error: newsHnRes.errors.find((e) => e.startsWith("GoogleNews")) },
+        { id: "free-hn-jobs", foundCount: newsHnRes.candidates.filter((c) => c.platform === "hacker_news").length, error: newsHnRes.errors.find((e) => e.startsWith("HackerNews")) },
+      );
+      if (process.env.SERPER_API_KEY?.trim()) {
+        const serperErr = serperRes.errors[0] ?? null;
+        registryUpdates.push(
+          { id: "serper-workday-ats", foundCount: serperRes.candidates.filter((c) => c.signalKind !== "x_hiring_post").length, error: serperErr },
+          { id: "serper-x-hiring", foundCount: serperRes.candidates.filter((c) => c.signalKind === "x_hiring_post").length, error: serperErr },
+        );
+      }
+      if (freeCandidates.length > 0) {
         await registerDiscoveredAtsCompanies(pool, freeCandidates);
       }
     }
@@ -961,7 +1011,7 @@ export async function runHiringSync(
           WHERE (is_watched = true OR ats_provider IN ('greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable'))
             AND (ats_slug <> '' OR career_url <> '')
           ORDER BY is_watched DESC, last_signal_at DESC NULLS LAST
-          LIMIT 60`,
+          LIMIT 100`,
       );
       const companies: WatchedAtsCompany[] = companiesRes.rows.map((r) => ({
         id: r.id,
@@ -976,6 +1026,18 @@ export async function runHiringSync(
       freeCandidates.push(...atsRes.candidates);
       errors.push(...atsRes.errors);
       rawTotal += atsRes.candidates.length;
+      const atsErr = atsRes.errors[0] ?? null;
+      for (const [regId, plat] of [
+        ["free-greenhouse", "greenhouse"],
+        ["free-lever", "lever"],
+        ["free-ashby", "ashby"],
+        ["free-smartrecruiters", "smartrecruiters"],
+        ["free-workable", "workable"],
+      ] as const) {
+        if (companies.some((c) => c.atsProvider === plat)) {
+          registryUpdates.push({ id: regId, foundCount: atsRes.candidates.filter((c) => c.platform === plat).length, error: atsErr });
+        }
+      }
     }
 
     // Persist free signals BEFORE Apify runs so Apify jobs merge into existing $0 signals cleanly
@@ -988,7 +1050,12 @@ export async function runHiringSync(
 
     // 3. Apify Layer (3-day incremental 80h overlap OR 30-day one-time backfill)
     const apifyCandidates: RawHiringCandidate[] = [];
+    let apifyAttempted = false;
+    let apifySucceeded = 0;
+    const apifyErrors: string[] = [];
+
     if (runApifyJobs && resolveHiringApifyToken()) {
+      apifyAttempted = true;
       const apifyHoursOld = options.hoursOld ?? (isBackfill ? 720 : isThreeDay ? 80 : 24);
       const jobsBudget = Math.max(10, Math.floor(maxResults * 0.85));
       const jobsRes = await collectOpenClawAiJobs(
@@ -1005,11 +1072,20 @@ export async function runHiringSync(
       rawTotal += jobsRes.rawCount;
       estimatedCostUsd += jobsRes.estimatedCostUsd;
       capped ||= jobsRes.capped;
+      apifySucceeded += jobsRes.succeededRuns;
       errors.push(...jobsRes.errors);
+      apifyErrors.push(...jobsRes.errors);
+      const usaErr = jobsRes.errors.find((e) => e.includes("(usa)")) ?? null;
+      const indErr = jobsRes.errors.find((e) => e.includes("(india)")) ?? null;
+      registryUpdates.push(
+        { id: "openclawai-usa", foundCount: jobsRes.candidates.filter((c) => c.countryCode === "US").length, error: usaErr },
+        { id: "openclawai-india", foundCount: jobsRes.candidates.filter((c) => c.countryCode === "IN").length, error: indErr },
+      );
     }
 
     if (runApifyPosts && resolveHiringApifyToken()) {
-      const postsLookback = isBackfill ? 30 : isThreeDay ? 4 : options.hoursOld ? Math.ceil(options.hoursOld / 24) : 2;
+      apifyAttempted = true;
+      const postsLookback = isBackfill ? 365 : isThreeDay ? 4 : options.hoursOld ? Math.ceil(options.hoursOld / 24) : 2;
       const postsBudget = Math.min(isBackfill ? 150 : 100, Math.max(25, Math.floor(maxResults * 0.25)));
       const postsRes = await collectLinkedInHiringPosts(
         {
@@ -1022,7 +1098,14 @@ export async function runHiringSync(
       apifyCandidates.push(...postsRes.candidates);
       rawTotal += postsRes.rawCount;
       estimatedCostUsd += postsRes.estimatedCostUsd;
+      apifySucceeded += postsRes.succeededRuns;
       errors.push(...postsRes.errors);
+      apifyErrors.push(...postsRes.errors);
+      registryUpdates.push({
+        id: "linkedin-hiring-posts",
+        foundCount: postsRes.candidates.length,
+        error: postsRes.errors[0] ?? null,
+      });
     }
 
     if (apifyCandidates.length > 0) {
@@ -1032,7 +1115,16 @@ export async function runHiringSync(
       totalIgnored += apifyPersisted.ignored;
     }
 
-    const finalStatus = capped ? "CAP_REACHED" : "SUCCEEDED";
+    await updateRegistryHealth(pool, registryUpdates);
+
+    const apifyAllFailed = apifyAttempted && apifySucceeded === 0 && apifyErrors.length > 0;
+    const backfillFreeSucceeded = isBackfill && rawTotal > 0;
+    const finalStatus =
+      apifyAllFailed && !backfillFreeSucceeded ? "FAILED" : capped ? "CAP_REACHED" : "SUCCEEDED";
+    const errorMsg =
+      apifyAllFailed && !backfillFreeSucceeded
+        ? `Apify actors failed (${apifyErrors[0]}). Free sources were still processed.`
+        : null;
 
     await pool.query(
       `UPDATE hiring_pipeline_runs
@@ -1043,7 +1135,8 @@ export async function runHiringSync(
               signals_ignored = $6,
               estimated_cost_usd = $7,
               warning = $8,
-              summary_json = $9::jsonb,
+              error = $9,
+              summary_json = $10::jsonb,
               completed_at = NOW()
         WHERE id = $1::uuid`,
       [
@@ -1055,6 +1148,7 @@ export async function runHiringSync(
         totalIgnored,
         Math.round(estimatedCostUsd * 1000) / 1000,
         errors.slice(0, 5).join(" | ").slice(0, 800),
+        errorMsg ? errorMsg.slice(0, 1000) : null,
         JSON.stringify({ mode, errors }),
       ],
     );

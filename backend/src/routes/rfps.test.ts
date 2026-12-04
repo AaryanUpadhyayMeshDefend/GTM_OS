@@ -822,3 +822,133 @@ test("GET /api/rfps/:id/documents/:docId/download and /download-attachment strea
     (err: unknown) => err instanceof ApiError && err.status === 403,
   );
 });
+
+test("POST /api/rfps/re-read-all re-reads open RFPs with force and GET /re-read-status reports completion", async () => {
+  const id1 = "aaaaaaaa-1111-4111-8111-111111111111";
+  const id2 = "bbbbbbbb-2222-4222-8222-222222222222";
+  const analyzedIds: Array<{ id: string; force?: boolean }> = [];
+  const sampleOpp1 = makeSampleOpp({ id: id1, country: "US", opportunity_title: "VA Backup & Cyber Audit" });
+  const sampleOpp2 = makeSampleOpp({ id: id2, country: "IN", opportunity_title: "SEBI Software Assurance" });
+
+  const mockPool = {
+    async query(sql: string) {
+      if (sql.includes("FROM rfp_opportunities o") && sql.includes("ORDER BY o.fit_score DESC")) {
+        return {
+          rows: [
+            { id: id1, opportunity_title: sampleOpp1.opportunity_title },
+            { id: id2, opportunity_title: sampleOpp2.opportunity_title },
+          ],
+          rowCount: 2,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const postReq = makeReq("POST", "/api/rfps/re-read-all", { scope: "all_open", country: "ALL", sync: true });
+  const postRes = makeRes();
+  await handleRfpRoutes({
+    request: postReq.req,
+    response: postRes.res,
+    url: postReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+    deps: {
+      analyzeProposal: (async (_db: Pool, id: string, opts?: { force?: boolean }) => {
+        analyzedIds.push({ id, force: opts?.force });
+        if (id === id2) throw new Error("Simulated portal timeout");
+        return {
+          opportunity: sampleOpp1,
+          documents: [],
+          summary: {
+            docs_read: 1,
+            docs_total: 1,
+            pages_read: 2,
+            sections_parsed: 2,
+            total_clauses: 1,
+            direct_fit_count: 1,
+            partial_cosell_count: 0,
+            adjacent_count: 0,
+            out_of_scope_count: 0,
+            verified_quotes_count: 1,
+            blockers_count: 0,
+            ocr_needed_docs: 0,
+            blocked_docs: 0,
+            capabilities_version: "v1",
+            doc_sha256_bundle: "abc",
+            corrigendum_diff_notes: [],
+          },
+          status: "completed",
+          reusedCache: false,
+          warnings: [],
+        };
+      }) as unknown as typeof import("../services/rfp-proposal-orchestrator.js").analyzeOpportunityProposal,
+    },
+  });
+
+  const postPayload = postRes.json();
+  assert.equal(postPayload.status, 200);
+  const parsed = postPayload.data as { ok: boolean; job: { total: number; processed: number; succeeded: number; failed: number; running: boolean } };
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.job.total, 2);
+  assert.equal(parsed.job.processed, 2);
+  assert.equal(parsed.job.succeeded, 1);
+  assert.equal(parsed.job.failed, 1);
+  assert.equal(parsed.job.running, false);
+  assert.equal(analyzedIds.length, 2);
+  assert.ok(analyzedIds.every((x) => x.force === true));
+
+  const statusReq = makeReq("GET", "/api/rfps/re-read-status");
+  const statusRes = makeRes();
+  await handleRfpRoutes({
+    request: statusReq.req,
+    response: statusRes.res,
+    url: statusReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+  });
+  const statusPayload = statusRes.json();
+  assert.equal(statusPayload.status, 200);
+  assert.equal((statusPayload.data as { job: { processed: number } }).job.processed, 2);
+});
+
+test("download-attachment resolves SEBI apex sebi_data URLs to www.sebi.gov.in", async () => {
+  const targetId = "11111111-1111-4111-8111-111111111111";
+  const fetchedUrls: string[] = [];
+  const sampleOpp = makeSampleOpp({
+    id: targetId,
+    official_source_url: "https://sebi.gov.in/sebi_data/tenderfiles/nov-2026/1795003209250.pdf",
+    attachment_urls: ["https://sebi.gov.in/sebi_data/tenderfiles/nov-2026/1795003209250.pdf"],
+  });
+  const mockPool = {
+    async query(sql: string) {
+      if (sql.includes("FROM rfp_opportunities")) return { rows: [sampleOpp], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+  const pdfBytes = Buffer.from("%PDF-1.4\nSEBI Software Assurance\n%%EOF");
+  const dlReq = makeReq(
+    "GET",
+    `/api/rfps/${targetId}/download-attachment?url=${encodeURIComponent("https://sebi.gov.in/sebi_data/tenderfiles/nov-2026/1795003209250.pdf")}`,
+  );
+  const dlRes = makeRes();
+  await handleRfpRoutes({
+    request: dlReq.req,
+    response: dlRes.res,
+    url: dlReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+    deps: {
+      dnsLookup: async () => [{ address: "104.18.1.1", family: 4 }],
+      fetchFn: (async (url: string | URL | Request) => {
+        fetchedUrls.push(String(url));
+        return new Response(pdfBytes, { status: 200, headers: { "content-type": "application/pdf" } });
+      }) as unknown as typeof fetch,
+    },
+  });
+  assert.equal(dlRes.raw().status, 200);
+  assert.equal(fetchedUrls[0], "https://www.sebi.gov.in/sebi_data/tenderfiles/nov-2026/1795003209250.pdf");
+});

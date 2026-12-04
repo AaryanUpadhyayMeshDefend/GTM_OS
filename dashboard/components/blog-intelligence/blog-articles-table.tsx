@@ -411,7 +411,7 @@ export function BlogArticlesTable({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
           {/* Date Range Filter */}
-          <div className="flex flex-wrap items-center gap-1 rounded-md border border-slate-200/80 bg-slate-100/70 p-0.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-[#FAFAFB] p-0.5">
             {[
               { id: "all", label: "Last 3 Months" },
               { id: "past-month", label: "Past Month (30d)" },
@@ -425,9 +425,9 @@ export function BlogArticlesTable({
                   setDateFilter(pill.id as any);
                   setPageIndex(0);
                 }}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-all ${
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                   dateFilter === pill.id
-                    ? "bg-slate-900 text-white shadow-2xs font-semibold"
+                    ? "bg-[#EEF2FF] text-[#4F46E5] font-semibold"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -437,7 +437,7 @@ export function BlogArticlesTable({
           </div>
 
           {/* Filter Segmented Control */}
-          <div className="flex items-center gap-1 rounded-md border border-slate-200/80 bg-slate-100/70 p-0.5">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-[#FAFAFB] p-0.5">
             {[
               { id: "all", label: `All Feeds (${articles.length})` },
               { id: "competitor", label: "Competitors" },
@@ -451,9 +451,9 @@ export function BlogArticlesTable({
                   setCategoryFilter(pill.id);
                   setPageIndex(0);
                 }}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-all ${
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                   categoryFilter === pill.id
-                    ? "bg-white text-slate-900 shadow-2xs font-semibold"
+                    ? "bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04)] font-semibold"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -465,19 +465,19 @@ export function BlogArticlesTable({
       </div>
 
       {/* High-Density Data Table */}
-      <div className="rounded-lg border border-slate-200/90 bg-white overflow-hidden shadow-2xs">
+      <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr
                   key={headerGroup.id}
-                  className="border-b border-slate-200/80 bg-slate-50/75 text-[11px] font-medium text-slate-500 uppercase tracking-wider"
+                  className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold text-slate-400 uppercase tracking-wider"
                 >
                   {headerGroup.headers.map((header) => (
                     <th
                       key={header.id}
-                      className="px-3 py-2.5 first:pl-3.5 last:pr-3.5 select-none"
+                      className="px-3.5 py-3 first:pl-4 last:pr-4 select-none"
                     >
                       <table.FlexRender header={header} />
                     </th>
@@ -497,13 +497,13 @@ export function BlogArticlesTable({
                   <tr
                     key={row.id}
                     className={`hover:bg-slate-50/70 transition-colors ${
-                      selectedIds.has(row.original.id) ? "bg-slate-100/60" : ""
+                      selectedIds.has(row.original.id) ? "bg-[#EEF2FF]/60" : ""
                     }`}
                   >
                     {row.getAllCells().map((cell) => (
                       <td
                         key={cell.id}
-                        className="px-3 py-2.5 first:pl-3.5 last:pr-3.5 align-middle"
+                        className="px-3.5 py-3 first:pl-4 last:pr-4 align-middle"
                       >
                         <table.FlexRender cell={cell} />
                       </td>
@@ -516,7 +516,7 @@ export function BlogArticlesTable({
         </div>
 
         {/* Pagination Bar */}
-        <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/50 px-3.5 py-2 text-xs text-slate-500">
+        <div className="flex items-center justify-between border-t border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-500">
           <div>
             Showing{" "}
             <span className="font-medium text-slate-700">

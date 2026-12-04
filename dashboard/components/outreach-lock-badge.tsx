@@ -145,7 +145,7 @@ export function OutreachLockBadge({
               type="button"
               disabled={busy}
               onClick={() => void updateClaim("claimed")}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
               {busy && <LoaderCircle size={11} className="animate-spin" />}
               Claim 14d Outreach

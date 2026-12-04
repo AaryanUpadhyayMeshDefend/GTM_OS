@@ -15,6 +15,8 @@ import {
 } from "./rfp-proposal-reasoner.js";
 import { runDocAndLangParser, runMeshDefendFitAnalyst } from "./rfp-graph.js";
 import { harvestIndonesiaPengadaanInfo, runCountryHarvest } from "./rfp-harvesters.js";
+import { analyzeOpportunityProposal } from "./rfp-proposal-orchestrator.js";
+import type { Pool } from "pg";
 
 function buildStoredZip(entries: Array<{ name: string; content: string }>): Buffer {
   const localParts: Buffer[] = [];
@@ -555,4 +557,92 @@ test("reduceProposalClausesToFit clips summaries on word boundaries and caps app
   assert.equal(reduced.fit_route, "MSP_PARTNER_COSELL");
   assert.ok(reduced.fit_score <= 54, `expected capped score <= 54, got ${reduced.fit_score}`);
   assert.doesNotMatch(reduced.meshdefend_fit_analysis, /\ban;|wit\.|\s;/);
+});
+
+test("analyzeOpportunityProposal enriches World Bank detail URLs via procnotices API and TendersPlus via ng-state JSON", async () => {
+  const wbOpp = {
+    id: "77777777-7777-4777-8777-777777777777",
+    buyer_org: "World Bank / State Digital Program",
+    country: "IN",
+    opportunity_title: "Setting up of State Data Centre 2.0 (SDC 2.0)",
+    official_source_url: "https://projects.worldbank.org/en/projects-operations/procurement-detail/OP00483086",
+    aggregator_url: "",
+    verification_tier: "PRIMARY_VERIFIED",
+    requirements_verified: "Initial short notice",
+    requirement_clauses_json: [],
+    raw_language: "en",
+    attachment_urls: [],
+    eligibility_flags: [],
+    tech_tags: [],
+    deep_analysis_status: "completed",
+    deep_analysis_summary_json: null,
+  };
+
+  let upsertedPages: Array<{ page: number; text: string }> = [];
+  const fetchedUrls: string[] = [];
+  const wbPool = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("FROM rfp_opportunities") && sql.includes("WHERE id = $1::uuid")) {
+        return { rows: [wbOpp], rowCount: 1 };
+      }
+      if (sql.includes("FROM rfp_documents") && sql.includes("ORDER BY created_at DESC")) {
+        return {
+          rows: [
+            {
+              id: "88888888-8888-4888-8888-888888888888",
+              opportunity_id: wbOpp.id,
+              source_url: wbOpp.official_source_url,
+              filename: "OP00483086",
+              doc_role: "notice",
+              mime_type: "text/html",
+              doc_sha256: "oldsha",
+              page_count: 1,
+              ocr_needed: false,
+              fetch_status: "fetched",
+              pages_json: [{ page: 1, text: "Français العربية" }],
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("INSERT INTO rfp_documents")) {
+        upsertedPages = JSON.parse(String(params[11] ?? "[]"));
+        return { rows: [{ id: "88888888-8888-4888-8888-888888888888", source_url: params[2], filename: params[3], doc_role: params[4], mime_type: params[5], fetch_status: params[9] }], rowCount: 1 };
+      }
+      if (sql.includes("UPDATE rfp_opportunities") && sql.includes("RETURNING *")) {
+        return { rows: [{ ...wbOpp, deep_analysis_status: "completed", requirement_clauses_json: JSON.parse(String(params[1] ?? "[]")) }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const res = await analyzeOpportunityProposal(wbPool, wbOpp.id, {
+    force: true,
+    mockLlm: true,
+    dnsLookup: async () => [{ address: "104.18.10.10", family: 4 }],
+    fetchFn: (async (url: string | URL | Request) => {
+      fetchedUrls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          procnotices: [
+            {
+              id: "OP00483086",
+              bid_reference_no: "IN-CCML-575155-GO-RFB",
+              bid_description: "Setting up of State Data Centre 2.0 (SDC 2.0)",
+              project_name: "Manipur Infotech eNabled Development Project",
+              procurement_method_name: "Request for Bids",
+              notice_type: "Invitation for Bids",
+              notice_text: "<p>Design, deploy, monitor and maintain immutable backup and SOC disaster recovery controls for State Data Centre 2.0 across 5 years.</p>",
+              contact_email: "robert.sharma@gov.in",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch,
+  });
+
+  assert.equal(res.status, "completed");
+  assert.ok(fetchedUrls.some((u) => u.includes("search.worldbank.org/api/v2/procnotices?format=json&id=OP00483086")));
+  assert.ok(upsertedPages.some((p) => p.text.includes("State Data Centre 2.0") && p.text.includes("disaster recovery")));
 });

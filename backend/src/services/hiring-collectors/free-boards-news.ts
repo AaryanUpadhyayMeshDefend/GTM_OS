@@ -377,7 +377,7 @@ function extractCompanyFromNewsHeadline(title: string, fallbackSource: string): 
 }
 
 const GENERIC_JOB_BOARD_SUFFIX_RE =
-  /^(?:myworkdayjobs\.com|workday|greenhouse|greenhouse\.io|lever|lever\.co|ashby|ashbyhq\.com|wellfound|builtin|built in|linkedin|indeed|glassdoor|naukri|ziprecruiter|smartrecruiters|workable)$/i;
+  /^(?:myworkdayjobs\.com|workday|greenhouse|greenhouse\.io|lever|lever\.co|ashby|ashbyhq\.com|wellfound|builtin|built in|linkedin|indeed|glassdoor|naukri|ziprecruiter|smartrecruiters|workable|jobs|post|posts|careers|career|x)$/i;
 
 export async function collectGoogleNewsAndCommunity(
   deps?: FreeBoardCollectorDeps,
@@ -385,63 +385,88 @@ export async function collectGoogleNewsAndCommunity(
 ): Promise<{ candidates: RawHiringCandidate[]; errors: string[] }> {
   const out: RawHiringCandidate[] = [];
   const errors: string[] = [];
-  const lookbackDays = Math.min(60, Math.max(1, options?.lookbackDays ?? 30));
-  const whenToken = lookbackDays <= 7 ? "7d" : lookbackDays <= 30 ? "30d" : "60d";
+  const lookbackDays = Math.min(370, Math.max(1, options?.lookbackDays ?? 30));
+  const nowMs = Date.now();
+  const fmtDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  // Google News RSS caps individual queries (~40 items); split >=180d into quarterly date windows for full 1-year history.
+  const queryModifiers: string[] =
+    lookbackDays >= 180
+      ? [0, 1, 2, 3].map((qIdx) => {
+          const endMs = nowMs - qIdx * 91 * 86_400_000;
+          const startMs = Math.max(nowMs - lookbackDays * 86_400_000, endMs - 92 * 86_400_000);
+          return `after:${fmtDate(startMs)} before:${fmtDate(endMs + 86_400_000)}`;
+        })
+      : [`when:${lookbackDays <= 7 ? "7d" : lookbackDays <= 30 ? "30d" : "90d"}`];
+  const seenUrls = new Set<string>();
 
   for (const q of GOOGLE_NEWS_HIRING_QUERIES) {
-    try {
-      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(`${q.query} when:${whenToken}`)}&hl=en-US&gl=${q.country === "IN" ? "IN" : "US"}&ceid=${q.country === "IN" ? "IN:en" : "US:en"}`;
-      const res = await ssrfSafeFetch(rssUrl, {
-        timeoutMs: 12_000,
-        maxBytes: 2 * 1024 * 1024,
-        fetchFn: deps?.fetchFn,
-        dnsLookup: deps?.dnsLookup,
-      });
-      if (!res.ok) continue;
-      for (const item of parseRssItems(res.body.toString("utf8"))) {
-        const url = canonicalizeJobUrl(item.link);
-        if (!url || !matchHiringRole(item.title, item.description, "exec_hire_news").matched) continue;
-        const ts = item.pubDate ? Date.parse(item.pubDate) : NaN;
-        if (Number.isFinite(ts) && Date.now() - ts > lookbackDays * 86_400_000) continue;
-        out.push({
-          externalId: url,
-          sourceId: "free-google-news-rss",
-          platform: "google_news",
-          signalKind: "exec_hire_news",
-          companyName: extractCompanyFromNewsHeadline(item.title, item.source),
-          rawTitle: item.title,
-          canonicalUrl: url,
-          directApplyUrl: url,
-          locationRaw: q.country === "IN" ? "India" : q.country === "US" ? "United States" : "Global",
-          countryCode: q.country,
-          workMode: "unknown",
-          salaryMin: null,
-          salaryMax: null,
-          salaryCurrency: "",
-          salaryInterval: "",
-          salaryText: "",
-          jobType: "",
-          experienceRange: "",
-          vacancyCount: null,
-          bodyText: item.description || item.title,
-          matchedSearchTerm: q.label,
-          extractedEmails: [],
-          postedAt: Number.isFinite(ts) ? new Date(ts).toISOString() : null,
-          hiringManagerName: "",
-          hiringManagerHeadline: "",
-          hiringManagerProfileUrl: "",
-          hiringManagerAvatarUrl: "",
-          companyIndustry: "",
-          companyEmployeesLabel: "",
-          companyRevenueLabel: "",
-          companyRating: null,
-          companyLogoUrl: "",
-          companyDomain: "",
-          rawPayload: { source: item.source, query: q.label },
+    for (const mod of queryModifiers) {
+      try {
+        const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(`${q.query} ${mod}`)}&hl=en-US&gl=${q.country === "IN" ? "IN" : "US"}&ceid=${q.country === "IN" ? "IN:en" : "US:en"}`;
+        const res = await ssrfSafeFetch(rssUrl, {
+          timeoutMs: 12_000,
+          maxBytes: 2 * 1024 * 1024,
+          fetchFn: deps?.fetchFn,
+          dnsLookup: deps?.dnsLookup,
         });
+        if (!res.ok) continue;
+        for (const item of parseRssItems(res.body.toString("utf8"))) {
+          const url = canonicalizeJobUrl(item.link);
+          if (!url || seenUrls.has(url)) continue;
+          const headlineAndDesc = `${item.title} ${item.description}`;
+          if (
+            /\b(fraud|scam|embezzlement|forensic audit|arrested|indicted|rigging|money laundering|cyberattack)\b/i.test(
+              headlineAndDesc,
+            ) &&
+            !/\b(appointed|appoints|named|names|hires|hiring|joins as|takes charge|takes on)\b/i.test(item.title)
+          ) {
+            continue;
+          }
+          if (!matchHiringRole(item.title, item.description, "exec_hire_news").matched) continue;
+          const ts = item.pubDate ? Date.parse(item.pubDate) : NaN;
+          if (Number.isFinite(ts) && nowMs - ts > lookbackDays * 86_400_000) continue;
+          seenUrls.add(url);
+          const countryCode = normalizeCountryCode(headlineAndDesc, q.country);
+          out.push({
+            externalId: url,
+            sourceId: "free-google-news-rss",
+            platform: "google_news",
+            signalKind: "exec_hire_news",
+            companyName: extractCompanyFromNewsHeadline(item.title, item.source),
+            rawTitle: item.title,
+            canonicalUrl: url,
+            directApplyUrl: url,
+            locationRaw: countryCode === "IN" ? "India" : countryCode === "US" ? "United States" : "Global",
+            countryCode,
+            workMode: "unknown",
+            salaryMin: null,
+            salaryMax: null,
+            salaryCurrency: "",
+            salaryInterval: "",
+            salaryText: "",
+            jobType: "",
+            experienceRange: "",
+            vacancyCount: null,
+            bodyText: item.description || item.title,
+            matchedSearchTerm: q.label,
+            extractedEmails: [],
+            postedAt: Number.isFinite(ts) ? new Date(ts).toISOString() : null,
+            hiringManagerName: "",
+            hiringManagerHeadline: "",
+            hiringManagerProfileUrl: "",
+            hiringManagerAvatarUrl: "",
+            companyIndustry: "",
+            companyEmployeesLabel: "",
+            companyRevenueLabel: "",
+            companyRating: null,
+            companyLogoUrl: "",
+            companyDomain: "",
+            rawPayload: { source: item.source, query: q.label, window: mod },
+          });
+        }
+      } catch (err) {
+        errors.push(`GoogleNews(${q.label}): ${err instanceof Error ? err.message : String(err)}`);
       }
-    } catch (err) {
-      errors.push(`GoogleNews(${q.label}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -514,120 +539,194 @@ export async function collectGoogleNewsAndCommunity(
 
 export async function collectSerperJobsAndX(
   deps?: FreeBoardCollectorDeps,
-  options?: { timeBox?: "qdr:d" | "qdr:w" | "qdr:m"; numPerQuery?: number },
+  options?: { timeBox?: "qdr:d" | "qdr:w" | "qdr:m" | "qdr:y"; numPerQuery?: number; pages?: number },
 ): Promise<{ candidates: RawHiringCandidate[]; errors: string[] }> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
   if (!apiKey) return { candidates: [], errors: [] };
 
   const fetcher = deps?.fetchFn ?? fetch;
   const timeBox = options?.timeBox ?? "qdr:w";
-  const numPerQuery = Math.min(20, Math.max(5, options?.numPerQuery ?? 10));
+  // Serper free tier rejects num > 10 with HTTP 400; paginate via page: 1..N instead.
+  const numPerQuery = Math.min(10, Math.max(5, options?.numPerQuery ?? 10));
+  const pages = Math.min(3, Math.max(1, options?.pages ?? 1));
   const out: RawHiringCandidate[] = [];
   const errors: string[] = [];
 
   for (const dork of SERPER_JOB_DORK_QUERIES) {
-    try {
-      const res = await fetcher("https://google.serper.dev/search", {
-        method: "POST",
-        headers: {
-          "X-API-KEY": apiKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          q: dork.query,
-          num: numPerQuery,
-          tbs: timeBox,
-        }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!res.ok) {
-        errors.push(`Serper(${dork.label}): HTTP ${res.status}`);
-        continue;
-      }
-      const data = asObj(await res.json());
-      const organic = Array.isArray(data.organic) ? (data.organic as unknown[]) : [];
-      for (const raw of organic) {
-        const item = asObj(raw);
-        const title = str(item.title);
-        const snippet = str(item.snippet);
-        const url = canonicalizeJobUrl(str(item.link));
-        if (!title || !url) continue;
-
-        const parsedUrl = new URL(url);
-        const host = parsedUrl.hostname.toLowerCase();
-        // Skip opaque Google redirect wrappers that hide the real ATS destination
-        if (host.endsWith("google.com") && parsedUrl.pathname === "/goto") continue;
-
-        const isX = /(?:^|\.)(x\.com|twitter\.com)$/i.test(host);
-        const signalKind = isX ? "x_hiring_post" : url.includes("myworkdayjobs.com") || url.includes("greenhouse.io") || url.includes("lever.co") || url.includes("ashbyhq.com") ? "career_page_job" : "job_listing";
-        if (!matchHiringRole(title, snippet, signalKind).matched) continue;
-
-        const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
-        const atsSlug =
-          host.includes("greenhouse.io") || host.endsWith("lever.co") || host.endsWith("ashbyhq.com")
-            ? (pathParts[0] || "")
-            : host.endsWith(".myworkdayjobs.com")
-              ? (host.split(".")[0].length > 2 ? host.split(".")[0] : (pathParts[1] || host.split(".")[0]))
-              : "";
-        const appForMatch = /^job application for\s+(.+?)\s+at\s+(.+?)(?:\s*[-|].*)?$/i.exec(title);
-        const titleParts = title
-          .split(/\s+[-|@]\s+|\s*:\s+/)
-          .map((part) => part.trim())
-          .filter((part) => part.length > 0 && !GENERIC_JOB_BOARD_SUFFIX_RE.test(part));
-        const firstPartIsRole = titleParts.length > 1 ? matchHiringRole(titleParts[0], "", signalKind).matched : true;
-        const lastPartIsRole = titleParts.length > 1 ? matchHiringRole(titleParts[titleParts.length - 1], "", signalKind).matched : false;
-        const swappedOrder = titleParts.length > 1 && !firstPartIsRole && lastPartIsRole;
-        const companyFromTitle =
-          appForMatch?.[2]?.trim() ||
-          (titleParts.length > 1 ? (swappedOrder ? titleParts[0] : titleParts[titleParts.length - 1]) : "");
-        const companyGuess =
-          atsSlug && atsSlug.length >= 2
-            ? atsSlug
-            : companyFromTitle || "Discovered via Web";
-        const cleanRawTitle =
-          appForMatch?.[1]?.trim() ||
-          (swappedOrder ? titleParts[titleParts.length - 1] : titleParts[0]) ||
-          title;
-
-        out.push({
-          externalId: url,
-          sourceId: isX ? "serper-x-hiring" : "serper-workday-ats",
-          platform: isX ? "x_twitter" : host.includes("workday") ? "workday" : host.includes("greenhouse") ? "greenhouse" : host.includes("lever.co") ? "lever" : host.includes("ashbyhq") ? "ashby" : host.includes("wellfound") ? "wellfound" : "web_search",
-          signalKind,
-          companyName: companyGuess.replace(/\s+(careers|jobs)$/i, "").slice(0, 120),
-          rawTitle: cleanRawTitle,
-          canonicalUrl: url,
-          directApplyUrl: url,
-          locationRaw: snippet,
-          countryCode: normalizeCountryCode(snippet, dork.country ?? "GLOBAL"),
-          workMode: inferWorkMode(snippet, false, title),
-          salaryMin: null,
-          salaryMax: null,
-          salaryCurrency: "",
-          salaryInterval: "",
-          salaryText: "",
-          jobType: "",
-          experienceRange: "",
-          vacancyCount: null,
-          bodyText: snippet,
-          matchedSearchTerm: dork.label,
-          extractedEmails: extractEmailsFromText(snippet),
-          postedAt: null,
-          hiringManagerName: isX ? title.replace(/\s+on\s+X.*$/i, "").slice(0, 100) : "",
-          hiringManagerHeadline: isX ? "X / Twitter Poster" : "",
-          hiringManagerProfileUrl: isX ? url.split("/status/")[0] : "",
-          hiringManagerAvatarUrl: "",
-          companyIndustry: "",
-          companyEmployeesLabel: "",
-          companyRevenueLabel: "",
-          companyRating: null,
-          companyLogoUrl: "",
-          companyDomain: extractDomainFromUrl(url),
-          rawPayload: item,
+    for (let page = 1; page <= pages; page++) {
+      try {
+        const res = await fetcher("https://google.serper.dev/search", {
+          method: "POST",
+          headers: {
+            "X-API-KEY": apiKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            q: dork.query,
+            num: numPerQuery,
+            tbs: timeBox,
+            ...(page > 1 ? { page } : {}),
+          }),
+          signal: AbortSignal.timeout(15_000),
         });
+        if (!res.ok) {
+          errors.push(`Serper(${dork.label}): HTTP ${res.status}`);
+          break;
+        }
+        const data = asObj(await res.json());
+        const organic = Array.isArray(data.organic) ? (data.organic as unknown[]) : [];
+        if (organic.length === 0) break;
+        for (const raw of organic) {
+          const item = asObj(raw);
+          const title = str(item.title);
+          const snippet = str(item.snippet);
+          const url = canonicalizeJobUrl(str(item.link));
+          if (!title || !url) continue;
+
+          const parsedUrl = new URL(url);
+          const host = parsedUrl.hostname.toLowerCase();
+          // Skip opaque Google redirect wrappers that hide the real ATS destination
+          if (host.endsWith("google.com") && parsedUrl.pathname === "/goto") continue;
+
+          const isX = /(?:^|\.)(x\.com|twitter\.com)$/i.test(host);
+          const isLinkedInPost = host.includes("linkedin.com") && (/\/(?:posts|pulse)\//i.test(parsedUrl.pathname) || /\/feed\/update\//i.test(parsedUrl.pathname));
+          if (
+            (isX || isLinkedInPost) &&
+            !/\b(hiring|looking\s+for|open\s+role|join\s+(?:my|our)\s+team|we'?re\s+hiring|we\s+are\s+hiring|apply|jobs\.|careers|seeking\s+a|appointed|joined\s+as|joins\s+as)\b/i.test(
+              `${title} ${snippet}`,
+            )
+          ) {
+            continue;
+          }
+
+          const isAts =
+            url.includes("myworkdayjobs.com") ||
+            url.includes("greenhouse.io") ||
+            url.includes("lever.co") ||
+            url.includes("ashbyhq.com") ||
+            url.includes("smartrecruiters.com") ||
+            url.includes("apply.workable.com");
+          const signalKind = isX ? "x_hiring_post" : isLinkedInPost ? "linkedin_hiring_post" : isAts ? "career_page_job" : "job_listing";
+          const roleMatch = matchHiringRole(title, snippet, signalKind);
+          if (!roleMatch.matched) continue;
+
+          const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
+          const atsSlug =
+            host.includes("greenhouse.io") ||
+            host.endsWith("lever.co") ||
+            host.endsWith("ashbyhq.com") ||
+            host.includes("smartrecruiters.com") ||
+            host === "apply.workable.com"
+              ? (pathParts[0] || "")
+              : host.endsWith(".myworkdayjobs.com")
+                ? (host.split(".")[0].length > 2 ? host.split(".")[0] : (pathParts[1] || host.split(".")[0]))
+                : "";
+          const liHiringMatch = /^(.+?)\s+hiring\s+(.+?)(?:\s+in\s+[^|]+)?(?:\s*[|-].*)?$/i.exec(title);
+          const liSlugMatch = host.includes("linkedin.com")
+            ? /-at-([a-z0-9-]+?)(?:-\d+)?$/i.exec(pathParts[pathParts.length - 1] || "")
+            : null;
+          const liSlugCompany = liSlugMatch?.[1]
+            ? liSlugMatch[1].replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase())
+            : "";
+          const appForMatch = /^job application for\s+(.+?)\s+at\s+(.+?)(?:\s*[-|].*)?$/i.exec(title);
+          const titleParts = title
+            .split(/\s+[-|@]\s+|\s*:\s+/)
+            .map((part) => part.trim())
+            .filter((part) => part.length > 0 && !GENERIC_JOB_BOARD_SUFFIX_RE.test(part));
+          const firstPartIsRole = titleParts.length > 0 ? matchHiringRole(titleParts[0], "", signalKind).matched : false;
+          const lastPartIsRole = titleParts.length > 1 ? matchHiringRole(titleParts[titleParts.length - 1], "", signalKind).matched : false;
+          const singlePartIsXAuthor = (isX || isLinkedInPost) && titleParts.length === 1 && !firstPartIsRole;
+          const swappedOrder = titleParts.length > 1 && !firstPartIsRole && lastPartIsRole;
+          const xHandle = isX && pathParts[0] ? pathParts[0] : "";
+          const companyFromTitle =
+            liHiringMatch?.[1]?.trim() ||
+            appForMatch?.[2]?.trim() ||
+            (singlePartIsXAuthor ? titleParts[0].replace(/'s Post$/i, "") : "") ||
+            (titleParts.length > 1 ? (swappedOrder ? titleParts[0] : titleParts[titleParts.length - 1]) : "") ||
+            liSlugCompany;
+          const companyGuess =
+            atsSlug && atsSlug.length >= 2
+              ? atsSlug
+              : companyFromTitle || (xHandle ? `@${xHandle}` : "Discovered via Web");
+          let cleanRawTitle =
+            liHiringMatch?.[2]?.trim() ||
+            appForMatch?.[1]?.trim() ||
+            (singlePartIsXAuthor ? roleMatch.canonicalTitle : "") ||
+            (swappedOrder ? titleParts[titleParts.length - 1] : titleParts[0]) ||
+            roleMatch.canonicalTitle ||
+            title;
+          if ((isX || isLinkedInPost) && (!cleanRawTitle || GENERIC_JOB_BOARD_SUFFIX_RE.test(cleanRawTitle) || cleanRawTitle.toLowerCase() === companyGuess.toLowerCase())) {
+            cleanRawTitle = roleMatch.canonicalTitle || title;
+          }
+
+          const platform = isX
+            ? "x_twitter"
+            : isLinkedInPost
+              ? "linkedin_post"
+              : host.includes("linkedin.com")
+                ? "linkedin"
+              : host.includes("indeed.com")
+                ? "indeed"
+                : host.includes("naukri.com")
+                  ? "naukri"
+                  : host.includes("workday")
+                    ? "workday"
+                    : host.includes("greenhouse")
+                      ? "greenhouse"
+                      : host.includes("lever.co")
+                        ? "lever"
+                        : host.includes("ashbyhq")
+                          ? "ashby"
+                          : host.includes("smartrecruiters")
+                            ? "smartrecruiters"
+                            : host.includes("workable")
+                              ? "workable"
+                              : host.includes("wellfound")
+                                ? "wellfound"
+                                : "web_search";
+
+          out.push({
+            externalId: url,
+            sourceId: isX ? "serper-x-hiring" : "serper-workday-ats",
+            platform,
+            signalKind,
+            companyName: companyGuess.replace(/\s+(careers|jobs)$/i, "").slice(0, 120),
+            rawTitle: cleanRawTitle,
+            canonicalUrl: url,
+            directApplyUrl: isAts ? url : "",
+            locationRaw: snippet,
+            countryCode: normalizeCountryCode(`${title} ${snippet}`, host.includes("naukri.com") ? "IN" : (dork.country ?? "GLOBAL")),
+            workMode: inferWorkMode(snippet, false, title),
+            salaryMin: null,
+            salaryMax: null,
+            salaryCurrency: "",
+            salaryInterval: "",
+            salaryText: "",
+            jobType: "",
+            experienceRange: "",
+            vacancyCount: null,
+            bodyText: snippet,
+            matchedSearchTerm: dork.label,
+            extractedEmails: extractEmailsFromText(snippet),
+            postedAt: null,
+            hiringManagerName: isX ? title.replace(/\s+on\s+X.*$/i, "").slice(0, 100) : "",
+            hiringManagerHeadline: isX ? "X / Twitter Poster" : "",
+            hiringManagerProfileUrl: isX ? url.split("/status/")[0] : "",
+            hiringManagerAvatarUrl: "",
+            companyIndustry: "",
+            companyEmployeesLabel: "",
+            companyRevenueLabel: "",
+            companyRating: null,
+            companyLogoUrl: "",
+            companyDomain: extractDomainFromUrl(url),
+            rawPayload: item,
+          });
+        }
+        if (organic.length < numPerQuery) break;
+      } catch (err) {
+        errors.push(`Serper(${dork.label}): ${err instanceof Error ? err.message : String(err)}`);
+        break;
       }
-    } catch (err) {
-      errors.push(`Serper(${dork.label}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

@@ -270,7 +270,10 @@ const PARTIAL_IT_OPS_RE =
   /\b(?:24\s*[x×]\s*7\s+(?:monitoring|soc|noc|support|operations)|siem|soar|mdr|edr|xdr|noc|soc\b|telemetry|syslog|snmp|integration\s+with\s+(?:siem|soc|itsm|cmdb|existing)|managed\s+(?:security|services)|sla\s+(?:monitoring|uptime|reporting)|availability\s+(?:99|monitoring)|cmdb|asset\s+discovery|vulnerability\s+remediation|maintenance\s+and\s+support)\b/i;
 
 const ADJACENT_IT_RE =
-  /\b(?:software\s+(?:subscription|licensing|deployment)|authorization\s+and\s+assessment|ato\b|nist\s+800|iso\s*27001|fedramp|cmmc|penetration\s+test|vapt|varonis|data\s+governance|cybersecurity\s+assessment|cloud\s+(?:infrastructure|security|migration))\b/i;
+  /\b(?:software\s+(?:subscription|licensing|deployment)|authorization\s+and\s+assessment|ato\b|nist\s+800|iso\s*27001|fedramp|cmmc|penetration\s+test|vapt|varonis|data\s+governance|cybersecurity\s+assessment|cloud\s+(?:infrastructure|security|migration)|data\s+cent(?:er|re)|co-?location|root\s+ca|pki|websites?\s+and\s+mobile|management\s+information\s+system|intelligent\s+transportation|keamanan\s+siber|keamanan\s+informasi|pusat\s+data|pemeliharaan\s+server|sistem\s+informasi|perangkat\s+lunak|lisensi\s+(?:aplikasi|software)|alat\s+pengolah\s+data)\b/i;
+
+const BROAD_IT_SOFTWARE_RE =
+  /\b(?:software|cyber|network|server|storage|backup|disaster\s+recovery|database|virtuali[sz]ation|firewall|endpoint|cloud|soc|siem|monitoring|application|system\s+integration|managed\s+services?|empanelment|pelayanan\s+ti|jaringan\s+komputer|komputer)\b/i;
 
 const ELIGIBILITY_CLAUSE_RE =
   /\b(?:cert-?in|empanel|oem\s+authori|maf\b|manufacturer\s+authorization|make\s+in\s+india|local\s+(?:entity|presence|content|office)|tkdn|\bnib\b|sikap|turnover|net\s*worth|past\s+performance|security\s+clearance|\bemd\b|earnest\s+money|bid\s+bond)\b/i;
@@ -495,7 +498,11 @@ export function deterministicExtractProposalClauses(opts: {
       const normKey = unit.toLowerCase().slice(0, 90);
       if (seenReqs.has(normKey)) continue;
 
-      const hasTech = DIRECT_RESILIENCE_OBS_RE.test(unit) || PARTIAL_IT_OPS_RE.test(unit) || ADJACENT_IT_RE.test(unit);
+      const hasTech =
+        DIRECT_RESILIENCE_OBS_RE.test(unit) ||
+        PARTIAL_IT_OPS_RE.test(unit) ||
+        ADJACENT_IT_RE.test(unit) ||
+        BROAD_IT_SOFTWARE_RE.test(unit);
       const hasHw = PHYSICAL_HARDWARE_BOX_RE.test(unit);
       const hasElig = ELIGIBILITY_CLAUSE_RE.test(unit);
       const hasNonIt = NON_IT_FALSE_POSITIVE_RE.test(unit);
@@ -544,7 +551,7 @@ export function deterministicExtractProposalClauses(opts: {
         howFits =
           "Supports IT/SOC monitoring & operations by correlating infrastructure, backup, and security telemetry to isolate operational bottlenecks and speed up resilience triage.";
         gap = "Confirm whether buyer expects full L1/L2 SOC analyst staffing (partner-led) vs visibility software.";
-      } else if (ADJACENT_IT_RE.test(unit)) {
+      } else if (ADJACENT_IT_RE.test(unit) || BROAD_IT_SOFTWARE_RE.test(unit)) {
         fitStatus = "adjacent_discovery";
         category = "compliance_governance";
         matchedCaps = ["Critical Service Mapping (Crown Jewels / MVC)", "Recovery Readiness Assessment"];
@@ -667,7 +674,7 @@ async function invokeGroqClauseBatch(input: {
   const enrichModels = resolveGroqEnrichModels();
   const mdl = enrichModels[0] || modelFor("fast");
   const fallbackModels = enrichModels.slice(1);
-  try {
+  const invokePoolOnce = async () => {
     const rawText = await runWithGroqPool(
       { model: mdl, fallbackModels },
       async (cfg) => {
@@ -691,7 +698,22 @@ async function invokeGroqClauseBatch(input: {
     );
     const cleaned = stripReasoningBlocks(rawText);
     const obj = parseGroqJsonObjectPayload(cleaned);
-    const parsed = LlmClauseBatchSchema.parse(obj);
+    return LlmClauseBatchSchema.parse(obj);
+  };
+
+  try {
+    let parsed;
+    try {
+      parsed = await invokePoolOnce();
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr ?? "");
+      if (/per-minute|TPM|429|temporarily busy/i.test(msg)) {
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+        parsed = await invokePoolOnce();
+      } else {
+        throw firstErr;
+      }
+    }
     return { clauses: parsed.clauses, warning: null };
   } catch (err) {
     return {

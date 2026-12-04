@@ -265,13 +265,13 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
         <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
             <ShieldCheck size={12} />
             Admin Console
           </div>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-1.5 text-[22px] font-semibold tracking-tight text-slate-900">
             MeshDefend Team & Access Control
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
@@ -283,7 +283,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
           type="button"
           onClick={() => void loadData()}
           disabled={loading}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60"
         >
           <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
           Refresh
@@ -292,21 +292,21 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="rounded-xl border border-slate-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="text-[11px] font-medium text-slate-500">Active Members</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{activeCount}</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-900">{activeCount}</div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="rounded-xl border border-slate-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="text-[11px] font-medium text-slate-500">Workspace Admins</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{adminCount}</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-900">{adminCount}</div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="rounded-xl border border-slate-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="text-[11px] font-medium text-slate-500">Active Approvers</div>
-          <div className="mt-1 text-2xl font-bold text-orange-600">{approverCount}</div>
+          <div className="mt-1 text-2xl font-semibold text-[#4F46E5]">{approverCount}</div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="rounded-xl border border-slate-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="text-[11px] font-medium text-slate-500">Allowlist Rules</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{allowlist.length}</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-900">{allowlist.length}</div>
         </div>
       </div>
 
@@ -323,12 +323,12 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
 
       {/* Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-semibold">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-medium shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
           <button
             type="button"
             onClick={() => setTab("members")}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
-              tab === "members" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              tab === "members" ? "bg-[#EEF2FF] text-[#4F46E5]" : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Users size={14} />
@@ -338,7 +338,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
             type="button"
             onClick={() => setTab("allowlist")}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
-              tab === "allowlist" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              tab === "allowlist" ? "bg-[#EEF2FF] text-[#4F46E5]" : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <KeyRound size={14} />
@@ -348,7 +348,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
             type="button"
             onClick={() => setTab("usage")}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
-              tab === "usage" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              tab === "usage" ? "bg-[#EEF2FF] text-[#4F46E5]" : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Activity size={14} />
@@ -358,7 +358,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
             type="button"
             onClick={() => setTab("deleted")}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
-              tab === "deleted" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              tab === "deleted" ? "bg-[#EEF2FF] text-[#4F46E5]" : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Trash2 size={14} />
@@ -372,7 +372,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by name, email, department..."
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-orange-500 sm:w-64"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 sm:w-64"
           />
         )}
       </div>
@@ -432,7 +432,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
                       onChange={(e) =>
                         void patchUser(u.oid, { department: e.target.value }, `Updated department for ${u.displayName}.`)
                       }
-                      className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 outline-none focus:border-orange-500"
+                      className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
                     >
                       {DEPARTMENTS.map((d) => (
                         <option key={d} value={d}>
@@ -493,10 +493,10 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
                         className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
                           checked
                             ? role === "admin"
-                              ? "border-slate-900 bg-slate-900 text-white"
+                              ? "border-slate-950 bg-slate-950 text-white"
                               : role === "approver"
-                                ? "border-orange-500 bg-orange-500 text-white"
-                                : "border-slate-700 bg-slate-100 text-slate-900"
+                                ? "border-indigo-300 bg-[#EEF2FF] text-[#4F46E5]"
+                                : "border-slate-300 bg-slate-100 text-slate-900"
                             : "border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-800"
                         } disabled:cursor-not-allowed disabled:opacity-60`}
                       >
@@ -513,7 +513,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
         <div className="grid gap-6 lg:grid-cols-12">
           <form
             onSubmit={addAllowlist}
-            className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-5"
+            className="space-y-3.5 rounded-xl border border-slate-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:col-span-5"
           >
             <h2 className="text-sm font-semibold text-slate-900">
               Pre-Assign Role or Allow External Email
@@ -529,7 +529,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
                 placeholder="teammate@meshdefend.ai or advisor@partner.com"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -538,7 +538,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
                 <select
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value as AppRole)}
-                  className="h-10 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-orange-500"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-indigo-500"
                 >
                   {ALL_ROLES.map((r) => (
                     <option key={r.role} value={r.role}>
@@ -552,7 +552,7 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
                 <select
                   value={inviteDept}
                   onChange={(e) => setInviteDept(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-orange-500"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-indigo-500"
                 >
                   {DEPARTMENTS.map((d) => (
                     <option key={d} value={d}>
@@ -569,13 +569,13 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
                 placeholder="Reason / team role note"
                 value={inviteNote}
                 onChange={(e) => setInviteNote(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
               />
             </div>
             <button
               type="submit"
               disabled={busyId === "allowlist-add"}
-              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-950 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
               <Plus size={14} />
               Save Allowlist Entry
@@ -584,19 +584,19 @@ export function TeamAdminClient({ currentOid }: { currentOid: string }) {
 
           <div className="space-y-2.5 lg:col-span-7">
             {allowlist.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+              <div className="rounded-xl border border-dashed border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
                 No pre-assigned allowlist rules yet.
               </div>
             ) : (
               allowlist.map((entry) => (
                 <div
                   key={entry.email}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/85 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-xs font-semibold text-slate-900">{entry.email}</span>
-                      <span className="rounded-md bg-orange-50 px-2 py-0.5 text-[10.5px] font-semibold text-orange-700">
+                      <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#4F46E5]">
                         {entry.defaultRole}
                       </span>
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10.5px] text-slate-600">

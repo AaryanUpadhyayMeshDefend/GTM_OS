@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import {
   AlertTriangle,
   ArrowDown,
@@ -920,13 +921,16 @@ export function CompanyManagerClient({
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700">
-            <Building2 size={12} />
-            Public Website CMS · meshdefend.ai
+          <div className="flex flex-wrap items-center gap-2">
+            <CreatePublishBackLink />
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
+              <Building2 size={12} />
+              Public Website CMS · meshdefend.ai
+            </div>
           </div>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="mt-2 text-[22px] font-semibold tracking-tight text-slate-900">
             Company &amp; Careers Manager
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
@@ -948,7 +952,7 @@ export function CompanyManagerClient({
             href="/api/company/public"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 hover:bg-slate-50"
           >
             <ExternalLink size={12} />
             Live JSON Feed
@@ -966,7 +970,7 @@ export function CompanyManagerClient({
               <Button
                 size="sm"
                 onClick={() => openCreateJobModal()}
-                className="bg-orange-600 text-white hover:bg-orange-700"
+                className="bg-slate-950 text-white hover:bg-slate-800"
               >
                 <Plus size={13} />
                 Add Role
@@ -977,18 +981,18 @@ export function CompanyManagerClient({
       </div>
 
       {previewMode && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
           Preview mode is read-only. Sign in with a workspace account to modify departments, roles, or company copy.
         </div>
       )}
 
       {errorMsg && (
-        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+        <div role="alert" className="rounded-xl border border-rose-200/80 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
           {errorMsg}
         </div>
       )}
       {noticeMsg && (
-        <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
           <CheckCircle2 size={14} className="shrink-0" />
           <span>{noticeMsg}</span>
         </div>
@@ -996,28 +1000,28 @@ export function CompanyManagerClient({
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Live Active Roles</div>
           <div className="mt-1 text-2xl font-semibold text-emerald-600">
             {summary.activeJobs}
           </div>
         </Card>
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Active Departments</div>
-          <div className="mt-1 text-2xl font-semibold text-orange-600">
+          <div className="mt-1 text-2xl font-semibold text-[#4F46E5]">
             {summary.activeDepartments}
             <span className="ml-1.5 text-xs font-normal text-slate-400">
               / {summary.totalDepartments}
             </span>
           </div>
         </Card>
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Paused / Draft / Closed</div>
           <div className="mt-1 text-2xl font-semibold text-slate-700">
             {summary.inactiveJobs}
           </div>
         </Card>
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Published Story Chapters</div>
           <div className="mt-1 text-2xl font-semibold text-slate-900">
             {summary.publishedMilestones}
@@ -1026,13 +1030,13 @@ export function CompanyManagerClient({
       </div>
 
       {/* Mode Switcher */}
-      <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-1">
+      <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
         <button
           type="button"
           onClick={() => setActiveTab("jobs")}
-          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
             activeTab === "jobs"
-              ? "bg-slate-900 text-white"
+              ? "bg-[#EEF2FF] text-[#4F46E5]"
               : "text-slate-600 hover:text-slate-950"
           }`}
         >
@@ -1042,9 +1046,9 @@ export function CompanyManagerClient({
         <button
           type="button"
           onClick={() => setActiveTab("departments")}
-          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
             activeTab === "departments"
-              ? "bg-slate-900 text-white"
+              ? "bg-[#EEF2FF] text-[#4F46E5]"
               : "text-slate-600 hover:text-slate-950"
           }`}
         >
@@ -1054,9 +1058,9 @@ export function CompanyManagerClient({
         <button
           type="button"
           onClick={() => setActiveTab("copy")}
-          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
             activeTab === "copy"
-              ? "bg-slate-900 text-white"
+              ? "bg-[#EEF2FF] text-[#4F46E5]"
               : "text-slate-600 hover:text-slate-950"
           }`}
         >
@@ -1080,19 +1084,19 @@ export function CompanyManagerClient({
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search title, slug, department, location..."
-                  className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.02)] placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
-              <div className="inline-flex flex-wrap rounded-md border border-slate-200 bg-white p-0.5">
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
                 {(["all", "active", "paused", "draft", "closed"] as const).map((status) => (
                   <button
                     key={status}
                     type="button"
                     onClick={() => setStatusFilter(status)}
-                    className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
                       statusFilter === status
-                        ? "bg-orange-50 text-orange-700"
+                        ? "bg-[#EEF2FF] text-[#4F46E5]"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -1110,7 +1114,7 @@ export function CompanyManagerClient({
                   onClick={() => setDepartmentFilter("all")}
                   className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                     departmentFilter === "all"
-                      ? "border-slate-900 bg-slate-900 text-white"
+                      ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
                       : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
                   }`}
                 >
@@ -1123,7 +1127,7 @@ export function CompanyManagerClient({
                     onClick={() => setDepartmentFilter(dept.id)}
                     className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                       departmentFilter === dept.id
-                        ? "border-orange-600 bg-orange-600 text-white"
+                        ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
                         : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
                     }`}
                   >
@@ -1136,16 +1140,16 @@ export function CompanyManagerClient({
           </div>
 
           {/* Open Positions Table */}
-          <Card className="overflow-hidden shadow-sm">
+          <Card className="overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                    <th className="px-3 py-2.5">Order</th>
-                    <th className="px-3 py-2.5">Role &amp; Metadata</th>
-                    <th className="px-3 py-2.5">Apply Target</th>
-                    <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5 text-right">Actions</th>
+                  <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="px-4 py-3">Order</th>
+                    <th className="px-4 py-3">Role &amp; Metadata</th>
+                    <th className="px-4 py-3">Apply Target</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1153,7 +1157,7 @@ export function CompanyManagerClient({
                     <tr>
                       <td colSpan={5} className="px-3 py-10 text-center text-xs text-slate-500">
                         <span className="inline-flex items-center gap-2">
-                          <LoaderCircle size={14} className="animate-spin text-orange-600" />
+                          <LoaderCircle size={14} className="animate-spin text-[#4F46E5]" />
                           Loading positions...
                         </span>
                       </td>
@@ -1239,7 +1243,7 @@ export function CompanyManagerClient({
                                 {job.employment_type}
                               </span>
                               {job.experience_range && (
-                                <span className="rounded bg-orange-50 px-1.5 py-0.5 text-orange-700">
+                                <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[#4F46E5]">
                                   {job.experience_range}
                                 </span>
                               )}
@@ -1401,7 +1405,7 @@ export function CompanyManagerClient({
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     <th className="px-3 py-2.5">Tab Order</th>
                     <th className="px-3 py-2.5">Department &amp; Slug</th>
                     <th className="px-3 py-2.5">Linked Roles</th>
@@ -1415,7 +1419,7 @@ export function CompanyManagerClient({
                     <tr>
                       <td colSpan={6} className="px-3 py-10 text-center text-xs text-slate-500">
                         <span className="inline-flex items-center gap-2">
-                          <LoaderCircle size={14} className="animate-spin text-orange-600" />
+                          <LoaderCircle size={14} className="animate-spin text-[#4F46E5]" />
                           Loading departments...
                         </span>
                       </td>
@@ -1509,7 +1513,7 @@ export function CompanyManagerClient({
                               }
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                 dept.show_when_empty
-                                  ? "border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100"
+                                  ? "border-indigo-200/80 bg-[#EEF2FF] text-[#4F46E5] hover:bg-indigo-100/70"
                                   : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                               } disabled:cursor-not-allowed disabled:opacity-60`}
                             >
@@ -1630,7 +1634,7 @@ export function CompanyManagerClient({
                   value={profile.careers_heading}
                   onChange={(e) => setProfile({ ...profile, careers_heading: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1642,7 +1646,7 @@ export function CompanyManagerClient({
                   value={profile.recruiting_email}
                   onChange={(e) => setProfile({ ...profile, recruiting_email: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -1654,7 +1658,7 @@ export function CompanyManagerClient({
                   value={profile.careers_subtitle}
                   onChange={(e) => setProfile({ ...profile, careers_subtitle: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1666,7 +1670,7 @@ export function CompanyManagerClient({
                   value={profile.linkedin_jobs_url}
                   onChange={(e) => setProfile({ ...profile, linkedin_jobs_url: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1678,7 +1682,7 @@ export function CompanyManagerClient({
                   value={profile.careers_note}
                   onChange={(e) => setProfile({ ...profile, careers_note: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -1692,7 +1696,7 @@ export function CompanyManagerClient({
                     setProfile({ ...profile, careers_empty_message: e.target.value })
                   }
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
             </div>
@@ -1720,7 +1724,7 @@ export function CompanyManagerClient({
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     <th className="px-3 py-2.5">Order</th>
                     <th className="px-3 py-2.5">Era / Date</th>
                     <th className="px-3 py-2.5">Chapter Title</th>
@@ -1740,7 +1744,7 @@ export function CompanyManagerClient({
                         <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
                           {item.sort_order}
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-orange-700">
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-[#4F46E5]">
                           {item.date_label}
                         </td>
                         <td className="px-3 py-2.5">
@@ -1863,7 +1867,7 @@ export function CompanyManagerClient({
                   value={profile.about_hero_title}
                   onChange={(e) => setProfile({ ...profile, about_hero_title: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1875,7 +1879,7 @@ export function CompanyManagerClient({
                   value={profile.story_heading}
                   onChange={(e) => setProfile({ ...profile, story_heading: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -1889,7 +1893,7 @@ export function CompanyManagerClient({
                     setProfile({ ...profile, about_hero_subtitle: e.target.value })
                   }
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1899,7 +1903,7 @@ export function CompanyManagerClient({
                   value={profile.mission_text}
                   onChange={(e) => setProfile({ ...profile, mission_text: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1909,7 +1913,7 @@ export function CompanyManagerClient({
                   value={profile.vision_text}
                   onChange={(e) => setProfile({ ...profile, vision_text: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -1921,7 +1925,7 @@ export function CompanyManagerClient({
                   value={profile.story_lead}
                   onChange={(e) => setProfile({ ...profile, story_lead: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -1933,7 +1937,7 @@ export function CompanyManagerClient({
                   value={paragraphsText}
                   onChange={(e) => setParagraphsText(e.target.value)}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs leading-relaxed focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1945,7 +1949,7 @@ export function CompanyManagerClient({
                   value={profile.why_name_title}
                   onChange={(e) => setProfile({ ...profile, why_name_title: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
@@ -1959,7 +1963,7 @@ export function CompanyManagerClient({
                     setProfile({ ...profile, linkedin_company_url: e.target.value })
                   }
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -1971,7 +1975,7 @@ export function CompanyManagerClient({
                   value={profile.why_name_body}
                   onChange={(e) => setProfile({ ...profile, why_name_body: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
             </div>
@@ -2031,7 +2035,7 @@ export function CompanyManagerClient({
                         value={jobDraft.title}
                         onChange={(e) => setJobDraft({ ...jobDraft, title: e.target.value })}
                         placeholder="e.g., Staff AI Systems Engineer"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2043,7 +2047,7 @@ export function CompanyManagerClient({
                         value={jobDraft.slug}
                         onChange={(e) => setJobDraft({ ...jobDraft, slug: e.target.value })}
                         placeholder={autoJobSlugPreview}
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                       {!jobDraft.slug.trim() && (
                         <p className="mt-1 text-[10.5px] text-slate-400">
@@ -2064,7 +2068,7 @@ export function CompanyManagerClient({
                         onChange={(e) =>
                           setJobDraft({ ...jobDraft, department_id: e.target.value })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         <option value="" disabled>
                           Select a department...
@@ -2089,7 +2093,7 @@ export function CompanyManagerClient({
                         onChange={(e) =>
                           setJobDraft({ ...jobDraft, sort_order: Number(e.target.value) || 0 })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2125,7 +2129,7 @@ export function CompanyManagerClient({
                         value={jobDraft.location}
                         onChange={(e) => setJobDraft({ ...jobDraft, location: e.target.value })}
                         placeholder="Bengaluru / Remote (US)"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2140,7 +2144,7 @@ export function CompanyManagerClient({
                             work_mode: e.target.value as CompanyWorkMode,
                           })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         {WORK_MODES.map((mode) => (
                           <option key={mode} value={mode}>
@@ -2161,7 +2165,7 @@ export function CompanyManagerClient({
                             employment_type: e.target.value as CompanyEmploymentType,
                           })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         {EMPLOYMENT_TYPES.map((type) => (
                           <option key={type} value={type}>
@@ -2184,7 +2188,7 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, experience_range: e.target.value })
                         }
                         placeholder="e.g., 3–6 years"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2198,7 +2202,7 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, compensation_text: e.target.value })
                         }
                         placeholder="e.g., Competitive + equity"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2223,7 +2227,7 @@ export function CompanyManagerClient({
                       value={jobDraft.summary}
                       onChange={(e) => setJobDraft({ ...jobDraft, summary: e.target.value })}
                       placeholder="Concise overview of scope and mission..."
-                      className="w-full rounded-md border border-slate-200 bg-white p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                      className="w-full rounded-md border border-slate-200 bg-white p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                     />
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -2238,7 +2242,7 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, responsibilitiesText: e.target.value })
                         }
                         placeholder={"Design Agent Mesh orchestration\nPartner with enterprise CISOs"}
-                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-orange-500 focus:outline-none"
+                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2252,7 +2256,7 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, requirementsText: e.target.value })
                         }
                         placeholder={"4+ years distributed systems\nStrong TypeScript or Python"}
-                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-orange-500 focus:outline-none"
+                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2266,7 +2270,7 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, niceToHaveText: e.target.value })
                         }
                         placeholder={"Backup/DR or SIEM background\nLLM eval experience"}
-                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-orange-500 focus:outline-none"
+                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2290,7 +2294,7 @@ export function CompanyManagerClient({
                             status: e.target.value as CompanyJobStatus,
                           })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         <option value="active">Active (live on website)</option>
                         <option value="paused">Paused (hidden)</option>
@@ -2309,7 +2313,7 @@ export function CompanyManagerClient({
                           onChange={(e) =>
                             setJobDraft({ ...jobDraft, application_deadline: e.target.value })
                           }
-                          className="h-9 flex-1 rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                          className="h-9 flex-1 rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                         />
                         {jobDraft.application_deadline && (
                           <Button
@@ -2371,7 +2375,7 @@ export function CompanyManagerClient({
                         value={jobDraft.apply_url}
                         onChange={(e) => setJobDraft({ ...jobDraft, apply_url: e.target.value })}
                         placeholder="https://www.linkedin.com/jobs/..."
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2386,7 +2390,7 @@ export function CompanyManagerClient({
                         value={jobDraft.apply_email}
                         onChange={(e) => setJobDraft({ ...jobDraft, apply_email: e.target.value })}
                         placeholder="careers@meshdefend.ai"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-orange-500 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2401,7 +2405,7 @@ export function CompanyManagerClient({
                   type="submit"
                   size="sm"
                   disabled={savingJob}
-                  className="bg-orange-600 text-white hover:bg-orange-700"
+                  className="bg-slate-950 text-white hover:bg-slate-800"
                 >
                   {savingJob && <LoaderCircle size={13} className="animate-spin" />}
                   {jobDraft.id ? "Save Changes" : "Create Position"}
@@ -2457,7 +2461,7 @@ export function CompanyManagerClient({
                       setDepartmentDraft({ ...departmentDraft, name: e.target.value })
                     }
                     placeholder="e.g., Security Research"
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                   {departmentDraft.id && (
                     <p className="mt-1 text-[10.5px] text-slate-400">
@@ -2474,7 +2478,7 @@ export function CompanyManagerClient({
                       setDepartmentDraft({ ...departmentDraft, slug: e.target.value })
                     }
                     placeholder={autoDeptSlugPreview}
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 font-mono text-xs focus:border-orange-500 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 px-3 font-mono text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>
@@ -2490,7 +2494,7 @@ export function CompanyManagerClient({
                     setDepartmentDraft({ ...departmentDraft, description: e.target.value })
                   }
                   placeholder="Optional internal or public department subtitle..."
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
@@ -2533,7 +2537,7 @@ export function CompanyManagerClient({
                         sort_order: Number(e.target.value) || 0,
                       })
                     }
-                    className="h-8 w-full rounded-md border border-slate-200 px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                    className="h-8 w-full rounded-md border border-slate-200 px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>
@@ -2550,7 +2554,7 @@ export function CompanyManagerClient({
                   type="submit"
                   size="sm"
                   disabled={savingDepartment}
-                  className="bg-orange-600 text-white hover:bg-orange-700"
+                  className="bg-slate-950 text-white hover:bg-slate-800"
                 >
                   {savingDepartment && <LoaderCircle size={13} className="animate-spin" />}
                   {departmentDraft.id ? "Save Department" : "Create Department"}
@@ -2612,7 +2616,7 @@ export function CompanyManagerClient({
                     <select
                       value={reassignTargetId}
                       onChange={(e) => setReassignTargetId(e.target.value)}
-                      className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                      className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                     >
                       {otherDepartmentsForReassign.map((dept) => (
                         <option key={dept.id} value={dept.id}>
@@ -2695,7 +2699,7 @@ export function CompanyManagerClient({
                       setMilestoneDraft({ ...milestoneDraft, chapter_label: e.target.value })
                     }
                     placeholder="Chapter 06"
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -2710,7 +2714,7 @@ export function CompanyManagerClient({
                       setMilestoneDraft({ ...milestoneDraft, date_label: e.target.value })
                     }
                     placeholder="Late 2026"
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>
@@ -2726,7 +2730,7 @@ export function CompanyManagerClient({
                   onChange={(e) =>
                     setMilestoneDraft({ ...milestoneDraft, title: e.target.value })
                   }
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-orange-500 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
@@ -2741,7 +2745,7 @@ export function CompanyManagerClient({
                   onChange={(e) =>
                     setMilestoneDraft({ ...milestoneDraft, description: e.target.value })
                   }
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
@@ -2781,7 +2785,7 @@ export function CompanyManagerClient({
                         sort_order: Number(e.target.value) || 0,
                       })
                     }
-                    className="h-8 w-full rounded-md border border-slate-200 px-2.5 text-xs focus:border-orange-500 focus:outline-none"
+                    className="h-8 w-full rounded-md border border-slate-200 px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import {
   CheckCircle2,
   Download,
@@ -209,13 +210,16 @@ export function NewsletterSubscribersClient({
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700">
-            <Mail size={12} />
-            What The Resilience (WTR)
+          <div className="flex flex-wrap items-center gap-2">
+            <CreatePublishBackLink />
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
+              <Mail size={12} />
+              What The Resilience (WTR)
+            </div>
           </div>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="mt-2 text-[22px] font-semibold tracking-tight text-slate-900">
             Newsletter Subscribers
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
@@ -237,7 +241,7 @@ export function NewsletterSubscribersClient({
             size="sm"
             onClick={() => void handleExportCsv()}
             disabled={exporting || loading}
-            className="bg-orange-600 text-white hover:bg-orange-700"
+            className="bg-slate-950 text-white hover:bg-slate-800"
           >
             {exporting ? <LoaderCircle size={13} className="animate-spin" /> : <Download size={13} />}
             Export CSV
@@ -247,19 +251,19 @@ export function NewsletterSubscribersClient({
 
       {/* Preview Mode Notice */}
       {previewMode && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
           Preview mode is read-only. Sign in with a workspace account to change subscriber status or delete records.
         </div>
       )}
 
       {/* Alerts */}
       {errorMsg && (
-        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+        <div role="alert" className="rounded-xl border border-rose-200/80 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
           {errorMsg}
         </div>
       )}
       {noticeMsg && (
-        <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
           <CheckCircle2 size={14} className="shrink-0" />
           <span>{noticeMsg}</span>
         </div>
@@ -267,27 +271,27 @@ export function NewsletterSubscribersClient({
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Total Subscribers</div>
           <div className="mt-1 text-2xl font-semibold text-slate-900">
             {summary.total.toLocaleString()}
           </div>
         </Card>
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Active</div>
           <div className="mt-1 text-2xl font-semibold text-emerald-600">
             {summary.active.toLocaleString()}
           </div>
         </Card>
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">Unsubscribed</div>
           <div className="mt-1 text-2xl font-semibold text-slate-700">
             {summary.unsubscribed.toLocaleString()}
           </div>
         </Card>
-        <Card className="p-3.5 shadow-sm">
+        <Card className="p-4">
           <div className="text-[11px] font-medium text-slate-500">New in Last 7 Days</div>
-          <div className="mt-1 text-2xl font-semibold text-orange-600">
+          <div className="mt-1 text-2xl font-semibold text-[#4F46E5]">
             {summary.last7Days.toLocaleString()}
           </div>
         </Card>
@@ -305,11 +309,11 @@ export function NewsletterSubscribersClient({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search by email or source page..."
-            className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.02)] placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
           />
         </div>
 
-        <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
           {(
             [
               { id: "all", label: "All" },
@@ -323,9 +327,9 @@ export function NewsletterSubscribersClient({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? "bg-orange-50 text-orange-700"
+                    ? "bg-[#EEF2FF] text-[#4F46E5]"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -337,33 +341,33 @@ export function NewsletterSubscribersClient({
       </div>
 
       {/* Subscribers Table */}
-      <Card className="overflow-hidden shadow-sm">
+      <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-3 py-2.5">Email</th>
-                <th className="px-3 py-2.5">Status</th>
-                <th className="px-3 py-2.5">Source Page</th>
-                <th className="px-3 py-2.5 text-right">Submissions</th>
-                <th className="px-3 py-2.5">Subscribed At</th>
-                <th className="px-3 py-2.5">Last Activity</th>
-                <th className="px-3 py-2.5 text-right">Actions</th>
+              <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <th className="px-4 py-3">Email</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Source Page</th>
+                <th className="px-4 py-3 text-right">Submissions</th>
+                <th className="px-4 py-3">Subscribed At</th>
+                <th className="px-4 py-3">Last Activity</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-10 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
                     <span className="inline-flex items-center gap-2">
-                      <LoaderCircle size={14} className="animate-spin text-orange-600" />
+                      <LoaderCircle size={14} className="animate-spin text-[#4F46E5]" />
                       Loading subscribers...
                     </span>
                   </td>
                 </tr>
               ) : subscribers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-10 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
                     {debouncedSearch || statusFilter !== "all"
                       ? "No subscribers match your search or status filter."
                       : "No newsletter subscribers yet."}
@@ -376,29 +380,35 @@ export function NewsletterSubscribersClient({
                   return (
                     <tr
                       key={row.id}
-                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50/70"
+                      className="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/70"
                     >
-                      <td className="px-3 py-2.5 font-medium text-slate-900">{row.email}</td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-4 py-3 font-medium text-slate-900">{row.email}</td>
+                      <td className="px-4 py-3">
                         {row.status === "active" ? (
-                          <Badge variant="success">Active</Badge>
+                          <Badge variant="success">
+                            <span className="size-1.5 rounded-full bg-emerald-500" />
+                            Active
+                          </Badge>
                         ) : (
-                          <Badge variant="secondary">Unsubscribed</Badge>
+                          <Badge variant="secondary">
+                            <span className="size-1.5 rounded-full bg-slate-400" />
+                            Unsubscribed
+                          </Badge>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600">
+                      <td className="px-4 py-3 font-mono text-[11px] text-slate-600">
                         {row.source_page || "/"}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-700">
                         {row.submission_count}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-500">
                         {formatDateTime(row.subscribed_at)}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-500">
                         {formatDateTime(row.last_subscribed_at)}
                       </td>
-                      <td className="px-3 py-2.5 text-right">
+                      <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {canEdit && (
                             <Button

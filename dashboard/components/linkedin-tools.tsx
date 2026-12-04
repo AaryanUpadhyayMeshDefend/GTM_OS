@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -477,11 +478,12 @@ export function LinkedInTools() {
     : [];
 
   return (
-    <section className="min-h-screen bg-slate-50 px-4 py-5 text-[13px] text-slate-900 sm:px-6 lg:px-8">
+    <section className="min-h-screen bg-[#F9FAFB] px-4 py-5 text-[13px] text-slate-900 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1440px] space-y-4">
-        <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+            <CreatePublishBackLink className="mb-2" />
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
               {companyLabel} Content Workspace
             </h1>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -492,12 +494,12 @@ export function LinkedInTools() {
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href="/writing-knowledge"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
             >
-              <BookOpen size={13} className="text-slate-500" />
+              <BookOpen size={13} className="text-slate-400" />
               Writing Knowledge
             </Link>
-            <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
               {(
                 [
                   ["workspace", "Tools"],
@@ -510,7 +512,7 @@ export function LinkedInTools() {
                   variant={view === tabKey ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => setView(tabKey)}
-                  className={`h-7 text-xs ${view === tabKey ? "bg-slate-900 text-white hover:bg-slate-800 hover:text-white" : "text-slate-600"}`}
+                  className={`h-7 text-xs ${view === tabKey ? "bg-[#EEF2FF] text-[#4F46E5] hover:bg-indigo-100/80 hover:text-[#4F46E5]" : "text-slate-600"}`}
                 >
                   {tabLabel}
                 </Button>
@@ -520,14 +522,14 @@ export function LinkedInTools() {
         </header>
 
         {error && (
-          <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
             {error}
           </p>
         )}
         {notice && (
           <p
             role="status"
-            className="flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+            className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
           >
             <span>{notice}</span>
             <button type="button" onClick={() => setNotice("")} aria-label="Dismiss" className="text-emerald-700 hover:text-emerald-950">
@@ -540,7 +542,7 @@ export function LinkedInTools() {
           <div className="grid gap-4 lg:h-[calc(100vh-148px)] lg:min-h-[600px] lg:grid-cols-[296px_minmax(0,1fr)]">
             {/* Left Rail: Organized Tools + Recent Sessions */}
             <aside className="flex min-h-0 flex-col gap-3">
-              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 space-y-3">
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200/85 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
                 {catalogLoading && !catalog && (
                   <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-slate-400">
                     <LoaderCircle size={12} className="animate-spin" /> Syncing workspace assistants…
@@ -587,20 +589,20 @@ export function LinkedInTools() {
                                 setText("");
                                 setAttachments([]);
                               }}
-                              className={`flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors ${
+                              className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
                                 active
-                                  ? "bg-slate-900 text-white shadow-2xs"
-                                  : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                                  ? "bg-[#EEF2FF] text-[#4F46E5]"
+                                  : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-900"
                               }`}
                             >
                               <Icon
                                 size={14}
-                                className={`mt-0.5 shrink-0 ${active ? "text-emerald-300" : "text-slate-400"}`}
+                                className={`mt-0.5 shrink-0 ${active ? "text-[#4F46E5]" : "text-slate-400"}`}
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-xs font-medium">{item.name}</div>
                                 {active && (
-                                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
+                                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-indigo-600/80">
                                     {item.description}
                                   </p>
                                 )}
@@ -614,7 +616,7 @@ export function LinkedInTools() {
               </div>
 
               {/* Recent Sessions */}
-              <div className="shrink-0 rounded-lg border border-slate-200 bg-white p-3">
+              <div className="shrink-0 rounded-xl border border-slate-200/85 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                     <History size={13} className="text-slate-400" />

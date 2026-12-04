@@ -81,7 +81,15 @@ async function runApifyActorAndFetchDataset(
     signal: AbortSignal.timeout(30_000),
   });
   if (!startRes.ok) {
-    throw new Error(`Apify actor ${actorId} failed to start (HTTP ${startRes.status}).`);
+    const errText = await startRes.text().catch(() => "");
+    let reason = "";
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string } };
+      if (parsed?.error?.message) reason = `: ${parsed.error.message.slice(0, 180)}`;
+    } catch {
+      if (errText.trim()) reason = `: ${errText.trim().slice(0, 140)}`;
+    }
+    throw new Error(`Apify actor ${actorId} failed to start (HTTP ${startRes.status}${reason}).`);
   }
   const started = record(record(await startRes.json()).data);
   const runId = firstString(started.id);
@@ -209,7 +217,7 @@ export async function collectOpenClawAiJobs(
     linkedinFetchDescription?: boolean;
   },
   deps?: ApifyCollectorDeps,
-): Promise<{ candidates: RawHiringCandidate[]; rawCount: number; estimatedCostUsd: number; errors: string[]; capped: boolean }> {
+): Promise<{ candidates: RawHiringCandidate[]; rawCount: number; estimatedCostUsd: number; errors: string[]; capped: boolean; succeededRuns: number }> {
   const token = resolveHiringApifyToken();
   if (!token) throw new Error("APIFY_API_TOKEN is not configured.");
 
@@ -229,6 +237,7 @@ export async function collectOpenClawAiJobs(
   const errors: string[] = [];
   let rawCount = 0;
   let capped = false;
+  let succeededRuns = 0;
 
   for (const country of countries) {
     for (const batch of batches) {
@@ -247,6 +256,7 @@ export async function collectOpenClawAiJobs(
 
       try {
         const res = await runApifyActorAndFetchDataset(actorId, runInput, token, remaining, deps);
+        succeededRuns += 1;
         rawCount += res.items.length;
         for (const item of res.items) {
           const norm = normalizeOpenClawRow(item, country);
@@ -265,6 +275,7 @@ export async function collectOpenClawAiJobs(
     estimatedCostUsd: Math.round(rawCount * 0.005 * 1000) / 1000,
     errors,
     capped,
+    succeededRuns,
   };
 }
 
@@ -280,13 +291,13 @@ function guessCompanyFromPost(authorCompany: string, headline: string, text: str
 export async function collectLinkedInHiringPosts(
   options: { maxPostsTotal?: number; lookbackDays?: number; incrementalStateKey?: string },
   deps?: ApifyCollectorDeps,
-): Promise<{ candidates: RawHiringCandidate[]; rawCount: number; estimatedCostUsd: number; errors: string[] }> {
+): Promise<{ candidates: RawHiringCandidate[]; rawCount: number; estimatedCostUsd: number; errors: string[]; succeededRuns: number }> {
   const token = resolveHiringApifyToken();
   if (!token) throw new Error("APIFY_API_TOKEN is not configured.");
 
   const actorId = process.env.HIRING_LINKEDIN_POSTS_ACTOR_ID?.trim() || DEFAULT_LINKEDIN_POSTS_ACTOR;
   const maxPostsTotal = Math.max(10, Math.min(250, options.maxPostsTotal ?? 80));
-  const lookbackDays = Math.max(1, Math.min(30, options.lookbackDays ?? 4));
+  const lookbackDays = Math.max(1, Math.min(365, options.lookbackDays ?? 4));
   const now = new Date();
   const after = new Date(now.getTime() - lookbackDays * 86_400_000).toISOString().slice(0, 10);
   const before = now.toISOString().slice(0, 10);
@@ -305,9 +316,11 @@ export async function collectLinkedInHiringPosts(
   const candidates: RawHiringCandidate[] = [];
   const errors: string[] = [];
   let rawCount = 0;
+  let succeededRuns = 0;
 
   try {
     const res = await runApifyActorAndFetchDataset(actorId, input, token, maxPostsTotal, deps);
+    succeededRuns += 1;
     rawCount = res.items.length;
     for (const raw of res.items) {
       const post = normalizePost(raw, "Hiring Radar");
@@ -370,5 +383,6 @@ export async function collectLinkedInHiringPosts(
     rawCount,
     estimatedCostUsd: Math.round((rawCount * 0.0015 + 0.00005) * 1000) / 1000,
     errors,
+    succeededRuns,
   };
 }

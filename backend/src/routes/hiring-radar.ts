@@ -112,7 +112,9 @@ export async function handleHiringRadarRoutes(params: {
       const p = addArg(platform);
       where.push(`(${p} = ANY(hs.platforms_seen) OR hs.primary_platform = ${p})`);
     }
-    if (signalKind && signalKind !== "all") {
+    if (signalKind === "active_openings") {
+      where.push(`hs.signal_kind IN ('job_listing', 'career_page_job', 'linkedin_hiring_post', 'x_hiring_post')`);
+    } else if (signalKind && signalKind !== "all") {
       where.push(`hs.signal_kind = ${addArg(signalKind)}`);
     }
     if (roleFamily && roleFamily !== "all") {
@@ -443,7 +445,8 @@ export async function handleHiringRadarRoutes(params: {
     if (!parsed.success) throw new ApiError(400, "Invalid sync options.");
     const mode: HiringSyncMode = parsed.data.mode;
     const isBackfill = mode === "one_time_backfill";
-    const usesApify = mode === "apify_jobs" || mode === "apify_posts" || mode === "apify_3day" || isBackfill || mode === "all";
+    const requiresApifyOnly = mode === "apify_jobs" || mode === "apify_posts" || mode === "apify_3day" || mode === "all";
+    const usesAsyncQueue = requiresApifyOnly || isBackfill;
 
     if (isBackfill) {
       const doneBackfill = await db.query<{ status: string }>(
@@ -456,11 +459,11 @@ export async function handleHiringRadarRoutes(params: {
       }
     }
 
-    if (usesApify && !resolveHiringApifyToken()) {
+    if (requiresApifyOnly && !resolveHiringApifyToken()) {
       throw new ApiError(503, "APIFY_API_TOKEN is required for Apify job/post collection.");
     }
 
-    if (usesApify && boss) {
+    if (usesAsyncQueue && boss) {
       const activeRun = await db.query(`SELECT id FROM hiring_pipeline_runs WHERE status IN ('QUEUED', 'RUNNING') LIMIT 1`);
       if (activeRun.rowCount) {
         throw new ApiError(409, "Another Hiring Radar collection is already running.");

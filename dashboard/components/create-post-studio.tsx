@@ -2,6 +2,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useAppShell } from "@/components/app-shell";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { DraftClaimChecks } from "@/components/draft-claim-checks";
 import { FounderHubPage } from "@/components/founder-hub-page";
 import { MarkdownMessage } from "@/components/markdown-message";
@@ -1050,8 +1051,9 @@ export function CreatePostStudio({
   if (viewMode === "voice") {
     return (
       <section className="mx-auto max-w-[1440px] space-y-4 px-4 py-5 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/85 bg-white px-5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div>
+            <CreatePublishBackLink className="mb-1.5" />
             <h1 className="text-base font-bold text-slate-900">Voice Corpus, Training &amp; Agent Trace</h1>
             <p className="text-xs text-slate-500">
               Sync founder LinkedIn posts, export JSONL fine-tuning examples, and inspect run traces.
@@ -1070,12 +1072,13 @@ export function CreatePostStudio({
   const progress = studioProgress(trace);
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         {/* Clean Editorial Studio Header */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+            <CreatePublishBackLink />
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
               LinkedIn Studio
             </h1>
             <span
@@ -1292,12 +1295,12 @@ export function CreatePostStudio({
           {/* Single Unified Minimalist Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2">
             <div className="flex flex-wrap items-center gap-1">
-              <div className="mr-1.5 inline-flex items-center rounded-md border border-slate-200 bg-white p-0.5 text-[11px] font-medium">
+              <div className="mr-1.5 inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-medium">
                 <button
                   type="button"
                   onClick={() => setPadMode("write")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
-                    padMode === "write" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
+                    padMode === "write" ? "bg-[#EEF2FF] text-[#4F46E5]" : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <PenLine size={11} />
@@ -1306,9 +1309,9 @@ export function CreatePostStudio({
                 <button
                   type="button"
                   onClick={() => setPadMode("preview")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
                     padMode === "preview"
-                      ? "bg-slate-900 text-white"
+                      ? "bg-[#EEF2FF] text-[#4F46E5]"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -621,18 +622,20 @@ function CreateBlogWorkspaceContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         {/* Top Studio Bar */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <CreatePublishBackLink />
+              <span className="text-slate-300">/</span>
               <Link
                 href="/blog-intelligence/draft"
                 className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 transition-colors"
               >
                 <ArrowLeft size={13} />
-                Back to Draft Studio
+                Draft Studio
               </Link>
               <span className="text-slate-300">/</span>
               <Link
@@ -646,7 +649,7 @@ function CreateBlogWorkspaceContent() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+              <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
                 Blog Writing Pad
               </h1>
               <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
@@ -749,13 +752,13 @@ function CreateBlogWorkspaceContent() {
             {/* Markdown Formatting & Mode Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
               <div className="flex flex-wrap items-center gap-1">
-                <div className="mr-2 inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-xs">
+                <div className="mr-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setPadMode("write")}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
                       padMode === "write"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[#EEF2FF] text-[#4F46E5]"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -765,9 +768,9 @@ function CreateBlogWorkspaceContent() {
                   <button
                     type="button"
                     onClick={() => setPadMode("preview")}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
                       padMode === "preview"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[#EEF2FF] text-[#4F46E5]"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >

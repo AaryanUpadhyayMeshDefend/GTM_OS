@@ -772,13 +772,13 @@ export function CyberIncidentsClient() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         {/* EXECUTIVE HEADER (Preserves Cyber Incidents name, Export, Refresh & Config) */}
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/75 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">Cyber Incidents</h1>
-            <p className="mt-1 text-xs text-slate-600">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Cyber Incidents</h1>
+            <p className="mt-1 text-xs text-slate-500">
               Evidence-backed cyber disruption &amp; resilience GTM work queue.
             </p>
           </div>
@@ -892,7 +892,7 @@ export function CyberIncidentsClient() {
               size="sm"
               onClick={handleSyncLast24h}
               disabled={syncing24h}
-              className="gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
+              className="gap-1.5 bg-slate-950 text-xs text-white hover:bg-slate-800"
             >
               {syncing24h ? <LoaderCircle size={14} className="animate-spin" /> : <Clock size={14} />}
               Last 24h Sync
@@ -1422,7 +1422,7 @@ export function CyberIncidentsClient() {
             ) : (
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
                 {/* Pagination Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
                   <div>
                     Showing <strong className="text-slate-900">{pageStart.toLocaleString()}–{pageEnd.toLocaleString()}</strong> of{" "}
                     <strong className="text-slate-900">{totalCount.toLocaleString()}</strong>
@@ -1433,7 +1433,7 @@ export function CyberIncidentsClient() {
                       onClick={() => goToPage(safePage - 1)}
                       disabled={safePage <= 1}
                       aria-label="Previous page"
-                      className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                      className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
                     >
                       <ChevronLeft size={13} />
                     </button>
@@ -1445,10 +1445,10 @@ export function CyberIncidentsClient() {
                           key={item}
                           type="button"
                           onClick={() => goToPage(item)}
-                          className={`grid h-7 min-w-7 place-items-center rounded px-1.5 text-[11px] font-medium ${
+                          className={`grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-medium ${
                             item === safePage
-                              ? "bg-slate-900 text-white"
-                              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                              ? "bg-[#EEF2FF] text-[#4F46E5] font-semibold"
+                              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                           }`}
                         >
                           {item}
@@ -1460,7 +1460,7 @@ export function CyberIncidentsClient() {
                       onClick={() => goToPage(safePage + 1)}
                       disabled={safePage >= totalPages}
                       aria-label="Next page"
-                      className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                      className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
                     >
                       <ChevronRight size={13} />
                     </button>
@@ -1470,7 +1470,7 @@ export function CyberIncidentsClient() {
                 {/* Bounded Horizontal Scroll Table */}
                 <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
                   <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50/95 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                    <thead className="border-b border-slate-100 bg-[#FAFAFB] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
                       <tr>
                         <th className="w-[54px] px-2.5 py-2.5 text-center">
                           <input

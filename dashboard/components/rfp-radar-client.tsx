@@ -54,6 +54,8 @@ import {
   type RfpKpis,
   type RfpListResponse,
   type RfpOpportunity,
+  type RfpReReadJobResponse,
+  type RfpReReadJobState,
   type RfpRegistrySource,
   type RfpRequirementClause,
   type RfpTrackUrlResponse,
@@ -390,6 +392,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
   // Header & Modal controls
   const [syncing, setSyncing] = useState(false);
+  const [rereadJob, setRereadJob] = useState<RfpReReadJobState | null>(null);
+  const [startingReread, setStartingReread] = useState(false);
   const [importingXlsx, setImportingXlsx] = useState(false);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [trackUrl, setTrackUrl] = useState("");
@@ -815,6 +819,73 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       });
     } finally {
       setSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkStatus = async () => {
+      try {
+        const res = await apiFetch<RfpReReadJobResponse>("/api/rfps/re-read-status");
+        if (!cancelled && res.job?.running) {
+          setRereadJob(res.job);
+        }
+      } catch {
+        // Silent background status check
+      }
+    };
+    void checkStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!rereadJob?.running) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch<RfpReReadJobResponse>("/api/rfps/re-read-status");
+        setRereadJob(res.job);
+        if (!res.job.running) {
+          window.clearInterval(timer);
+          await loadOpportunities(offset, { silent: true });
+          setNotice({
+            kind: res.job.failed > 0 && res.job.succeeded === 0 ? "error" : "success",
+            text: `Re-read completed across ${res.job.processed} open RFP proposals (${res.job.succeeded} updated${res.job.failed > 0 ? `, ${res.job.failed} warnings` : ""}).`,
+          });
+        }
+      } catch {
+        // Keep polling while job may still be active
+      }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [rereadJob?.running, loadOpportunities, offset]);
+
+  const handleReReadAllProposals = async () => {
+    if (!canEdit || startingReread || rereadJob?.running) return;
+    setStartingReread(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch<RfpReReadJobResponse>("/api/rfps/re-read-all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: "all_open",
+          country: filters.country,
+          force: true,
+        }),
+      });
+      setRereadJob(res.job);
+      if (res.job.total === 0) {
+        setNotice({ kind: "info", text: "No open RFP proposals matched the current country filter." });
+      }
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not start bulk proposal re-read.",
+      });
+    } finally {
+      setStartingReread(false);
     }
   };
 
@@ -2248,7 +2319,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         <input
           ref={xlsxInputRef}
@@ -2266,10 +2337,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         />
 
         {/* EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/75 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">RFP Radar</h1>
-            <p className="mt-1 text-xs text-slate-600">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">RFP Radar</h1>
+            <p className="mt-1 text-xs text-slate-500">
               Verified government &amp; enterprise IT opportunities across US, India &amp; Indonesia.
             </p>
           </div>
@@ -2314,6 +2385,23 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               <Plus size={14} /> Track URL
             </Button>
             <Button
+              variant="outline"
+              size="sm"
+              disabled={!canEdit || startingReread || Boolean(rereadJob?.running)}
+              onClick={() => void handleReReadAllProposals()}
+              className="gap-1.5 bg-white text-xs"
+              title="Re-read all open RFP proposals, attachments, and clause fit scores"
+            >
+              {startingReread || rereadJob?.running ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Sparkles size={14} />
+              )}
+              {rereadJob?.running
+                ? `Re-reading ${rereadJob.processed}/${rereadJob.total}`
+                : "Re-read Proposals"}
+            </Button>
+            <Button
               size="sm"
               disabled={!canEdit || syncing}
               onClick={() => void handleSync()}
@@ -2332,6 +2420,21 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         {isPreview && (
           <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600">
             Preview mode — sign in to sync portals, bookmark, or edit opportunities.
+          </div>
+        )}
+
+        {rereadJob?.running && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-900">
+            <div className="flex min-w-0 items-center gap-2">
+              <Loader2 size={14} className="shrink-0 animate-spin text-indigo-600" />
+              <span className="truncate">
+                Re-reading open RFP proposals ({rereadJob.processed}/{rereadJob.total})
+                {rereadJob.currentTitle ? ` · ${rereadJob.currentTitle}` : ""}
+              </span>
+            </div>
+            <span className="shrink-0 font-medium text-indigo-700">
+              {rereadJob.total > 0 ? `${Math.round((rereadJob.processed / rereadJob.total) * 100)}%` : "0%"}
+            </span>
           </div>
         )}
 
@@ -2580,7 +2683,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
             ) : (
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 {/* Pagination Header Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
                   <div>
                     Showing{" "}
                     <span className="font-semibold text-slate-900">
@@ -2595,7 +2698,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         onClick={() => setOffset(Math.max(0, offset - PAGE_LIMIT))}
                         disabled={currentPage <= 1}
                         aria-label="Previous page"
-                        className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
                       >
                         <ChevronLeft size={13} />
                       </button>
@@ -2609,10 +2712,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                             key={item}
                             type="button"
                             onClick={() => setOffset((item - 1) * PAGE_LIMIT)}
-                            className={`grid h-7 min-w-7 place-items-center rounded px-1.5 text-[11px] font-medium ${
+                            className={`grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-medium ${
                               item === currentPage
-                                ? "bg-slate-900 text-white"
-                                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                                ? "bg-[#EEF2FF] text-[#4F46E5] font-semibold"
+                                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                             }`}
                           >
                             {item}
@@ -2624,7 +2727,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         onClick={() => setOffset(offset + PAGE_LIMIT)}
                         disabled={currentPage >= totalPages}
                         aria-label="Next page"
-                        className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
                       >
                         <ChevronRight size={13} />
                       </button>
@@ -2635,7 +2738,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 {/* Bounded Horizontal Scroll Table with Wide Opportunity & Scope Column */}
                 <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
                   <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50/95 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                    <thead className="border-b border-slate-100 bg-[#FAFAFB] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
                         <th className="w-[230px] xl:w-[255px] px-3 py-2.5">Buyer &amp; Portal</th>

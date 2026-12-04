@@ -410,6 +410,27 @@ export type RfpHarvestResponse = {
   message?: string;
 };
 
+export type RfpReReadJobState = {
+  running: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  scope: "all_open" | "incomplete";
+  country: "ALL" | "US" | "IN" | "ID";
+  total: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  currentTitle: string | null;
+  lastError: string | null;
+};
+
+export type RfpReReadJobResponse = {
+  ok?: boolean;
+  started?: boolean;
+  alreadyRunning?: boolean;
+  job: RfpReReadJobState;
+};
+
 export type RfpTeamComment = {
   id: string;
   authorName: string;

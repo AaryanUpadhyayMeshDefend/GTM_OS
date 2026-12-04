@@ -36,14 +36,18 @@ import {
   harvestIndiaRailtelTenders,
   harvestIndiaRbiTenders,
   harvestIndiaSbiTenders,
+  harvestIndiaSebiTenders,
+  harvestIndiaTendersPlus,
   harvestIndonesiaInaproc,
   harvestIndonesiaPengadaanInfo,
   harvestManualUrl,
   harvestUsApexOrHtml,
   harvestUsGrantsGov,
+  harvestUsNaspoValuePoint,
   harvestUsNycCityRecord,
   harvestUsSamGov,
   harvestUsSamPublic,
+  harvestWorldBankNotices,
   parseProcurementBudget,
   parseProcurementDateToUtc,
   probeIndiaGemCppp,
@@ -956,4 +960,127 @@ test("Real live harvesters strip nav chrome and parse SAM public, NYC City Recor
   assert.equal(railtelItems.length, 1);
   assert.equal(railtelItems[0].externalNoticeId, "GEM/2026/B/8337668");
   assert.match(railtelItems[0].sourceUrl, /railtel\.in/);
+
+  // SEBI doTender HTML (skips Drinking Water / Awarded contracts, keeps Microsoft Software Assurance + PDF)
+  const sebiHtml = `
+    <table>
+      <tr><td></td><td>30 Nov, 2026</td><td></td><td><a onclick="javascript: setIframeTender('https://www.sebi.gov.in/sebi_data/tenderfiles/nov-2026/award.pdf', 'List of awarded contracts');">List</a></td></tr>
+      <tr><td>GEM/2026/B/8289861</td><td>18 Nov, 2026</td><td>24 Dec, 2026</td><td><a onclick="javascript: setIframeTender('https://www.sebi.gov.in/sebi_data/tenderfiles/nov-2026/sw.pdf', 'Bid document for Renewal of Software Assurance for Microsoft Products');" title="Bid document for Renewal of Software Assurance for Microsoft Products">Bid</a></td></tr>
+    </table>
+  `;
+  const sebiItems = await harvestIndiaSebiTenders("https://www.sebi.gov.in/sebiweb/about/AboutAction.do?doTender=yes", {
+    dnsLookup: publicDnsMock,
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(sebiHtml, { status: 200 }),
+  });
+  assert.equal(sebiItems.length, 1);
+  assert.equal(sebiItems[0].externalNoticeId, "GEM/2026/B/8289861");
+  assert.equal(sebiItems[0].pdfUrls.length, 1);
+
+  // NASPO ValuePoint HTML (extracts IT/Storage portfolios, skips Office Furniture)
+  const naspoHtml = `
+    <div id="solicitations-open_opportunities">
+      <article class="card5">
+        <h3>Office Furniture & Related Services</h3>
+        <p><strong>Close Date:</strong> <time datetime="2027-01-07">Jan 7, 2027</time></p>
+      </article>
+      <article class="card5">
+        <h3>Computer and Storage Solutions</h3>
+        <p><strong>Close Date:</strong> <time datetime="2027-01-15">Jan 15, 2027</time></p>
+        <ul><li><strong>Lead State:</strong> Minnesota</li><li><strong>Solicitation Number:</strong> MN-2027-01</li></ul>
+        <a href="https://example.state.mn.us/rfp" class="button1">View RFP</a>
+      </article>
+    </div>
+  `;
+  const naspoItems = await harvestUsNaspoValuePoint("https://www.naspovaluepoint.org/solicitations/", {
+    dnsLookup: publicDnsMock,
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(naspoHtml, { status: 200 }),
+  });
+  assert.equal(naspoItems.length, 1);
+  assert.equal(naspoItems[0].externalNoticeId, "MN-2027-01");
+  assert.match(naspoItems[0].buyerOrg ?? "", /Minnesota/);
+
+  // World Bank Procurement Notices API (excludes Contract Awards, civil works, and KAP surveys; keeps Digital/DC)
+  const wbJson = {
+    procnotices: [
+      { id: "OP00485185", notice_type: "Contract Award", bid_description: "Procurement of Bitumen Sprayer", submission_deadline_date: "2027-01-01T00:00:00Z" },
+      { id: "OP00482342", notice_type: "Request for Expression of Interest", bid_description: "Knowledge Attitude and Practice (KAP) Assessment for SBCC", notice_text: "health system behavioral survey", submission_deadline_date: "2027-01-05T00:00:00Z" },
+      { id: "OP00483086", notice_type: "Invitation for Bids", project_id: "P180001", project_name: "State Digital Program", bid_description: "Setting up of State Data Centre 2.0 (SDC 2.0)", submission_deadline_date: "2027-01-07T00:00:00Z", noticedate: "02-Dec-2026" },
+    ],
+  };
+  const wbItems = await harvestWorldBankNotices("https://search.worldbank.org/api/v2/procnotices?format=json&project_ctry_code=IN", {
+    dnsLookup: publicDnsMock,
+    country: "IN",
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(JSON.stringify(wbJson), { status: 200 }),
+  });
+  assert.equal(wbItems.length, 1);
+  assert.equal(wbItems[0].country, "IN");
+  assert.match(wbItems[0].title, /State Data Centre/);
+
+  // TendersPlus active feed Angular SSR JSON + HTML fallback (keeps IT/PKI/NICSI, skips Spares/Toners, strictly AGGREGATOR_ONLY)
+  const tpSsrHtml = `
+    <script id="ng-state" type="application/json">${JSON.stringify({
+      'tender-{"page":"meity"}': {
+        data: {
+          tpsTenderTables: {
+            content: [
+              {
+                tenderId: "GEM/2026/B/8350780",
+                uuid: "34fdf1f4-8f2f-4f58-817f-5537c8775779",
+                organization_name: "Controller of Certifying Authorities",
+                ministry: "MeitY",
+                state: "Delhi",
+                external_source: "GEM",
+                startDate: "04 Dec 2026",
+                endDate: "25 Dec 2026",
+                summary: "Root CA and Internal CA Software with Migration and Support",
+                product_category: "Root CA Software",
+                estimated_bid_value: "75.00 Lacs",
+              },
+              {
+                tenderId: "GEM/2026/B/8240905",
+                uuid: "c3c7b722-9c2d-49f9-adc5-2b89e24a266d",
+                organization_name: "National Informatics Centre",
+                ministry: "MeitY",
+                state: "Delhi",
+                external_source: "GEM",
+                endDate: "25 Dec 2026",
+                summary: "Toner Cartridges / Ink Cartridges / Consumables for Printers",
+              },
+            ],
+          },
+        },
+      },
+    })}</script>
+  `;
+  const tpSsrItems = await harvestIndiaTendersPlus("https://tendersplus.com/India-tenders/meity-tenders/active", {
+    dnsLookup: publicDnsMock,
+    maxPages: 1,
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(tpSsrHtml, { status: 200 }),
+  });
+  assert.equal(tpSsrItems.length, 1);
+  assert.equal(tpSsrItems[0].externalNoticeId, "GEM/2026/B/8350780");
+  assert.equal(tpSsrItems[0].verificationTier, "AGGREGATOR_ONLY");
+  assert.match(tpSsrItems[0].sourceUrl, /td-GEM-34fdf1f4/);
+
+  const tpHtml = `
+    <a class="card-left" data-href="https://tendersplus.com/delhi/nic/td-epr-111111">
+      <span class="heading-text">NIC Tender</span> PROCUREMENT OF RANSOMWARE BACKUP &amp; SOC MONITORING Closing Date 24 Dec 2026
+    </a>
+    <a class="card-left" data-href="https://tendersplus.com/delhi/pwd/td-epr-222222">
+      <span class="heading-text">PWD Tender</span> ROAD ASPHALT PAVING WORKS Closing Date 24 Dec 2026
+    </a>
+  `;
+  const tpItems = await harvestIndiaTendersPlus("https://tendersplus.com/active-tender", {
+    dnsLookup: publicDnsMock,
+    maxPages: 1,
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(tpHtml, { status: 200 }),
+  });
+  assert.equal(tpItems.length, 1);
+  assert.equal(tpItems[0].verificationTier, "AGGREGATOR_ONLY");
+  assert.equal(tpItems[0].buyerOrg, "NIC");
 });

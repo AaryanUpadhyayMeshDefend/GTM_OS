@@ -200,6 +200,47 @@ function detectDocumentBinaryFormat(
   return null;
 }
 
+export type RfpReReadJobState = {
+  running: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  scope: "all_open" | "incomplete";
+  country: "ALL" | "US" | "IN" | "ID";
+  total: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  currentTitle: string | null;
+  lastError: string | null;
+};
+
+const rereadAllJobState: RfpReReadJobState = {
+  running: false,
+  startedAt: null,
+  finishedAt: null,
+  scope: "all_open",
+  country: "ALL",
+  total: 0,
+  processed: 0,
+  succeeded: 0,
+  failed: 0,
+  currentTitle: null,
+  lastError: null,
+};
+
+function resolvePortalDownloadUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.toLowerCase() === "sebi.gov.in" && /^\/sebi_data\//i.test(parsed.pathname)) {
+      parsed.hostname = "www.sebi.gov.in";
+      return parsed.toString();
+    }
+  } catch {
+    // Keep original string if invalid
+  }
+  return rawUrl;
+}
+
 function formatCachedPagesAsText(pagesJson: unknown): string {
   if (!Array.isArray(pagesJson)) return "";
   const blocks: string[] = [];
@@ -276,15 +317,16 @@ async function serveRfpDocumentDownload(input: {
   }
 
   let fetchRes;
+  const effectiveFetchUrl = resolvePortalDownloadUrl(sourceUrl);
   try {
-    fetchRes = await ssrfSafeFetch(sourceUrl, {
+    fetchRes = await ssrfSafeFetch(effectiveFetchUrl, {
       fetchFn: deps?.fetchFn,
       dnsLookup: deps?.dnsLookup,
       timeoutMs: 25_000,
       maxBytes: RFP_MAX_PDF_BYTES,
       headers: {
         Accept: "application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/html,*/*",
-        "User-Agent": "Mozilla/5.0 (compatible; MeshDefend-RFP-Bot/1.0)",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       },
     });
   } catch (err) {
@@ -1135,7 +1177,7 @@ export async function handleRfpRoutes(input: {
         parsed.data.deepRead !== false &&
         res.opportunity.deep_analysis_status !== "completed" &&
         (hasAttachment || res.opportunity.fit_score >= 35) &&
-        deepReadCandidates.length < 25
+        deepReadCandidates.length < 60
       ) {
         deepReadCandidates.push(res.opportunity.id);
       }
@@ -1179,6 +1221,137 @@ export async function handleRfpRoutes(input: {
       deepQueuedCount: deepReadCandidates.length,
       opportunities,
     });
+    return true;
+  }
+
+  // 6b. GET /api/rfps/re-read-status — Live progress for background bulk proposal re-read
+  if (method === "GET" && path === "/api/rfps/re-read-status") {
+    sendJson(response, 200, { ok: true, job: { ...rereadAllJobState } });
+    return true;
+  }
+
+  // 6c. POST /api/rfps/re-read-all — Re-read all open/incomplete RFP proposals in the background (or inline when sync:true)
+  if (method === "POST" && path === "/api/rfps/re-read-all") {
+    assertCanWrite(actor);
+    const db = requirePool(pool);
+    const body = await readOptionalJson(request, 32_000);
+    const parsed = z
+      .object({
+        scope: z.enum(["all_open", "incomplete"]).optional().default("all_open"),
+        country: RfpCountrySchema.or(z.literal("ALL")).optional().default("ALL"),
+        force: z.boolean().optional(),
+        mockLlm: z.boolean().optional(),
+        sync: z.boolean().optional().default(false),
+      })
+      .strict()
+      .safeParse(body);
+
+    if (!parsed.success) {
+      throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid re-read-all payload.");
+    }
+
+    if (rereadAllJobState.running) {
+      sendJson(response, 202, { ok: true, alreadyRunning: true, job: { ...rereadAllJobState } });
+      return true;
+    }
+
+    const filterClauses = [
+      `o.archived_at IS NULL`,
+      `${effectivePortalStatusSql("o")} NOT IN ('deadline_passed', 'cancelled')`,
+    ];
+    const queryParams: unknown[] = [];
+    if (parsed.data.country !== "ALL") {
+      queryParams.push(parsed.data.country);
+      filterClauses.push(`o.country = $${queryParams.length}`);
+    }
+    if (parsed.data.scope === "incomplete") {
+      filterClauses.push(`COALESCE(o.deep_analysis_status, 'not_started') <> 'completed'`);
+    }
+
+    const targetsRes = await db.query<{ id: string; opportunity_title: string }>(
+      `SELECT o.id::text AS id, o.opportunity_title
+         FROM rfp_opportunities o
+        WHERE ${filterClauses.join(" AND ")}
+        ORDER BY o.fit_score DESC, o.bid_deadline_utc ASC NULLS LAST, o.updated_at DESC`,
+      queryParams,
+    );
+
+    const targets = targetsRes.rows;
+    const forceReread = parsed.data.force ?? parsed.data.scope === "all_open";
+    const useMock = typeof parsed.data.mockLlm === "boolean" ? parsed.data.mockLlm : deps?.mockLlm;
+
+    rereadAllJobState.running = targets.length > 0;
+    rereadAllJobState.startedAt = new Date().toISOString();
+    rereadAllJobState.finishedAt = targets.length === 0 ? new Date().toISOString() : null;
+    rereadAllJobState.scope = parsed.data.scope;
+    rereadAllJobState.country = parsed.data.country;
+    rereadAllJobState.total = targets.length;
+    rereadAllJobState.processed = 0;
+    rereadAllJobState.succeeded = 0;
+    rereadAllJobState.failed = 0;
+    rereadAllJobState.currentTitle = targets[0]?.opportunity_title ?? null;
+    rereadAllJobState.lastError = null;
+
+    const runBatchLoop = async () => {
+      try {
+        const concurrency = 2;
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < targets.length) {
+            const idx = cursor++;
+            const row = targets[idx];
+            rereadAllJobState.currentTitle = row.opportunity_title;
+            try {
+              await analyzeProposalFn(db, row.id, {
+                force: forceReread,
+                mockLlm: useMock,
+                fetchFn: deps?.fetchFn,
+                dnsLookup: deps?.dnsLookup,
+                ownerOid: actor.oid,
+              });
+              rereadAllJobState.succeeded += 1;
+            } catch (err) {
+              rereadAllJobState.failed += 1;
+              rereadAllJobState.lastError = err instanceof Error ? err.message : String(err);
+            } finally {
+              rereadAllJobState.processed += 1;
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, targets.length)) }, () => worker()));
+      } finally {
+        rereadAllJobState.running = false;
+        rereadAllJobState.finishedAt = new Date().toISOString();
+        rereadAllJobState.currentTitle = null;
+      }
+    };
+
+    if (parsed.data.sync || targets.length === 0) {
+      if (targets.length > 0) await runBatchLoop();
+      await recordAuditEvent(db, {
+        actorOid: actor.oid,
+        action: "rfp.proposals_reread_all",
+        entityType: "rfp_pipeline",
+        entityId: parsed.data.country,
+        details: { ...rereadAllJobState },
+      });
+      sendJson(response, 200, { ok: true, started: false, job: { ...rereadAllJobState } });
+      return true;
+    }
+
+    setImmediate(() => {
+      void runBatchLoop().then(() =>
+        recordAuditEvent(db, {
+          actorOid: actor.oid,
+          action: "rfp.proposals_reread_all",
+          entityType: "rfp_pipeline",
+          entityId: parsed.data.country,
+          details: { ...rereadAllJobState },
+        }).catch(() => {}),
+      );
+    });
+
+    sendJson(response, 202, { ok: true, started: true, job: { ...rereadAllJobState } });
     return true;
   }
 

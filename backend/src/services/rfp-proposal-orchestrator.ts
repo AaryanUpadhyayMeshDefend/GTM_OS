@@ -163,6 +163,119 @@ async function fetchSamGovPackage(
   };
 }
 
+function resolvePortalFetchUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.toLowerCase() === "sebi.gov.in" && /^\/sebi_data\//i.test(parsed.pathname)) {
+      parsed.hostname = "www.sebi.gov.in";
+      return parsed.toString();
+    }
+  } catch {
+    // Fall through cleanly
+  }
+  return rawUrl;
+}
+
+function parseWorldBankNoticeId(url: string): string | null {
+  const m = /projects\.worldbank\.org\/.*\/procurement-detail\/(OP\d{4,12})/i.exec(url);
+  return m?.[1]?.toUpperCase() ?? null;
+}
+
+async function fetchWorldBankNoticePackage(
+  wbId: string,
+  opts: { fetchFn?: typeof fetch; dnsLookup?: DnsLookupFn },
+): Promise<{ descriptionText: string; noticeMetaText: string }> {
+  const apiUrl = `https://search.worldbank.org/api/v2/procnotices?format=json&id=${encodeURIComponent(wbId)}`;
+  const res = await ssrfSafeFetch(apiUrl, {
+    fetchFn: opts.fetchFn,
+    dnsLookup: opts.dnsLookup,
+    timeoutMs: 12_000,
+    maxBytes: 2 * 1024 * 1024,
+    headers: { "User-Agent": DEFAULT_UA, Accept: "application/json,*/*" },
+  });
+  if (!res.ok) {
+    throw new Error(`World Bank API HTTP ${res.status}`);
+  }
+  const payload = JSON.parse(res.body.toString("utf8")) as { procnotices?: Array<Record<string, unknown>> };
+  const notice = Array.isArray(payload?.procnotices) ? payload.procnotices[0] : null;
+  if (!notice) {
+    return { descriptionText: "", noticeMetaText: "" };
+  }
+
+  const parts: string[] = [];
+  const bidDesc = String(notice.bid_description ?? "").trim();
+  const projectName = String(notice.project_name ?? "").trim();
+  const refNo = String(notice.bid_reference_no ?? wbId).trim();
+  if (bidDesc || projectName) {
+    parts.push(`Notice Title: ${bidDesc || projectName} (${refNo})`);
+  }
+  if (projectName) parts.push(`Project: ${projectName} (${String(notice.project_id ?? "").trim()})`);
+  if (notice.notice_type || notice.procurement_method_name) {
+    parts.push(`Procurement Method: ${String(notice.notice_type ?? "")} · ${String(notice.procurement_method_name ?? "")}`);
+  }
+  if (notice.submission_deadline_date) {
+    parts.push(`Submission Deadline: ${String(notice.submission_deadline_date).slice(0, 10)} ${String(notice.submission_deadline_time ?? "").trim()}`);
+  }
+
+  const rawBody = String(notice.notice_text ?? "").trim();
+  if (rawBody) {
+    const cleanBody = rawBody
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    if (cleanBody) parts.push(cleanBody);
+  }
+
+  const contactBits = [
+    notice.contact_organization,
+    notice.contact_name,
+    notice.contact_email,
+    notice.contact_phone_no,
+    notice.contact_address,
+  ]
+    .map((x) => String(x ?? "").trim())
+    .filter(Boolean);
+  const contactText = contactBits.join(" · ");
+  if (contactText) parts.push(`Contact: ${contactText}`);
+
+  return { descriptionText: parts.join("\n\n").trim(), noticeMetaText: contactText };
+}
+
+function extractTendersPlusDetailText(html: string): string | null {
+  const ngMatch = /<script[^>]+id=["']ng-state["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (!ngMatch) return null;
+  try {
+    const state = JSON.parse(ngMatch[1]) as Record<string, any>;
+    for (const k of Object.keys(state)) {
+      const body = state[k]?.body;
+      if (body && typeof body === "object" && (body.tenderId || body.summary)) {
+        const lines = [
+          body.tenderId ? `Tender ID: ${body.tenderId}` : "",
+          body.organization_chain ? `Organization: ${body.organization_chain}` : body.organization_name ? `Organization: ${body.organization_name}` : "",
+          body.ministry ? `Ministry: ${body.ministry}` : "",
+          body.authority_address ? `Authority Address: ${body.authority_address}` : "",
+          body.summary ? `Scope & Summary: ${String(body.summary).trim()}` : "",
+          body.product_category ? `Product / Category: ${body.product_category}` : "",
+          body.tender_type ? `Bid Type: ${body.tender_type}` : "",
+          body.general_technical_evaluation_allowed ? `Evaluation: ${body.general_technical_evaluation_allowed}` : "",
+          body.startDate || body.endDate ? `Dates: Opening ${body.startDate || "N/A"} · Closing ${body.endDate || "N/A"}` : "",
+          body.estimated_bid_value ? `Estimated Bid Value (Aggregator Hint): ${body.estimated_bid_value}` : "",
+          body.tender_url ? `Portal Reference: ${body.tender_url}` : "",
+        ].filter(Boolean);
+        return lines.length >= 2 ? lines.join("\n") : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /**
  * Persists or updates a parsed document inside `rfp_documents` cleanly.
  */
@@ -369,8 +482,13 @@ export async function analyzeOpportunityProposal(
     const isStaleHtmlOnPdf =
       /\.pdf(?:$|[?#])/i.test(cachedDoc.source_url) &&
       String(cachedDoc.mime_type ?? "").toLowerCase().includes("html");
+    const isUploadedDoc = cachedDoc.doc_role === "uploaded" || cachedDoc.source_url.startsWith("upload://");
+    const isBinaryDoc =
+      /\.(?:pdf|docx?|xlsx?)(?:$|[?#])/i.test(cachedDoc.source_url) ||
+      /application\/(?:pdf|vnd\.openxml|msword|vnd\.ms-excel)/i.test(String(cachedDoc.mime_type ?? ""));
+    const skipCachedWhenForced = Boolean(opts.force && !isUploadedDoc && (!isBinaryDoc || /sebi\.gov\.in/i.test(cachedDoc.source_url)));
     const cachedPages = Array.isArray(cachedDoc.pages_json) ? cachedDoc.pages_json : [];
-    if (cachedDoc.fetch_status === "fetched" && cachedPages.length > 0 && !isStaleHtmlOnPdf) {
+    if (cachedDoc.fetch_status === "fetched" && cachedPages.length > 0 && !isStaleHtmlOnPdf && !skipCachedWhenForced) {
       extractedDocsInRun.push({
         docName: cachedDoc.filename || filenameFromUrl(cachedDoc.source_url),
         sourceUrl: cachedDoc.source_url,
@@ -382,7 +500,7 @@ export async function analyzeOpportunityProposal(
     }
   }
 
-  // Fetch uncached / refreshed remote URLs (and expand SAM.gov API resourceLinks!)
+  // Fetch uncached / refreshed remote URLs (and expand SAM.gov / World Bank APIs!)
   const queuedUrls = [...prioritizedUrls];
   const processedUrls = new Set<string>(extractedDocsInRun.map((d) => d.sourceUrl));
 
@@ -402,14 +520,66 @@ export async function analyzeOpportunityProposal(
       continue;
     }
 
+    const fetchTargetUrl = resolvePortalFetchUrl(targetUrl);
+
     try {
-      await validatePublicUrlWithDns(targetUrl, opts.dnsLookup);
+      await validatePublicUrlWithDns(fetchTargetUrl, opts.dnsLookup);
     } catch (err) {
       if (err instanceof SsrfBlockedError) {
-        warnings.push(`Blocked URL ${targetUrl}: ${err.message}`);
+        warnings.push(`Blocked URL ${fetchTargetUrl}: ${err.message}`);
         continue;
       }
       continue;
+    }
+
+    // Special rich handling for World Bank /procurement-detail/OP... links
+    const wbNoticeId = parseWorldBankNoticeId(targetUrl);
+    if (wbNoticeId) {
+      try {
+        const wbPkg = await fetchWorldBankNoticePackage(wbNoticeId, {
+          fetchFn: opts.fetchFn,
+          dnsLookup: opts.dnsLookup,
+        });
+        if (wbPkg.descriptionText.length >= 60) {
+          const wbPages = paginateLogicalText(wbPkg.descriptionText, 3_600, 30);
+          const wbSha = createHash("sha256").update(wbPkg.descriptionText).digest("hex");
+          const wbSections = splitProposalIntoSections(wbPages, {
+            docName: `WorldBank-${wbNoticeId}-Notice`,
+            sourceUrl: targetUrl,
+          });
+          await upsertRfpDocumentRow(db, {
+            opportunityId,
+            sourceUrl: targetUrl,
+            filename: `WB-${wbNoticeId}-Notice.txt`,
+            docRole: "notice",
+            mimeType: "text/plain",
+            docSha256: wbSha,
+            pageCount: wbPages.length,
+            ocrNeeded: false,
+            fetchStatus: "fetched",
+            pagesJson: wbPages,
+            sectionsJson: wbSections.map((s) => ({
+              section_id: s.section_id,
+              section_ref: s.section_ref,
+              section_type: s.section_type,
+              page_start: s.page_start,
+              page_end: s.page_end,
+              char_count: s.char_count,
+            })),
+          });
+          extractedDocsInRun.push({
+            docName: `WB-${wbNoticeId}-Notice`,
+            sourceUrl: targetUrl,
+            docRole: "notice",
+            docSha256: wbSha,
+            pages: wbPages,
+            ocrNeeded: false,
+          });
+          continue;
+        }
+      } catch (err) {
+        warnings.push(`World Bank API fetch failed (${wbNoticeId}): ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
 
     // Special rich handling for SAM.gov /opp/<id>/view SPA links
@@ -469,7 +639,7 @@ export async function analyzeOpportunityProposal(
     }
 
     try {
-      const fetchRes = await ssrfSafeFetch(targetUrl, {
+      const fetchRes = await ssrfSafeFetch(fetchTargetUrl, {
         fetchFn: opts.fetchFn,
         dnsLookup: opts.dnsLookup,
         timeoutMs: 18_000,
@@ -533,6 +703,16 @@ export async function analyzeOpportunityProposal(
         url: targetUrl,
         maxPages: 180,
       });
+
+      if (/tendersplus\.com/i.test(targetUrl) && parsedDoc.docFormat === "html") {
+        const tpDetailText = extractTendersPlusDetailText(fetchRes.body.toString("utf8"));
+        if (tpDetailText && tpDetailText.length >= 60) {
+          const tpPages = paginateLogicalText(tpDetailText, 3_600, 12);
+          parsedDoc.extractedPages = tpPages;
+          parsedDoc.totalPages = tpPages.length;
+          parsedDoc.ocrNeeded = false;
+        }
+      }
 
       if (parsedDoc.docSha256 && !prevShaSet.has(parsedDoc.docSha256)) {
         newlyDiscoveredShas.push(`${filename} (${parsedDoc.docRole})`);

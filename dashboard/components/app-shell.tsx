@@ -7,15 +7,13 @@ import { signOut } from "next-auth/react";
 import {
   Activity,
   BarChart3,
-  BookOpen,
   BriefcaseBusiness,
-  Building2,
   ChevronLeft,
   ChevronRight,
   FolderKanban,
+  Layers,
   LoaderCircle,
   LogOut,
-  Mail,
   Menu,
   Radar,
   Radio,
@@ -25,9 +23,6 @@ import {
   ShieldCheck,
   Sparkles,
   UsersRound,
-  PenSquare,
-  PenLine,
-  Wrench,
   X,
 } from "lucide-react";
 import { SuperIntelDrawer } from "@/components/super-intelligence-client";
@@ -122,52 +117,24 @@ const navSections: Array<{ label: string; items: NavItem[] }> = [
     ],
   },
   {
-    label: "Create & Publish",
+    label: "Studio",
     items: [
       {
-        id: "workspace-tools",
-        label: "Content Workspace",
-        icon: Wrench,
-        href: "/social-intelligence/tools",
-        match: (p) => p.startsWith("/social-intelligence/tools"),
-      },
-      {
-        id: "linkedin-studio",
-        label: "LinkedIn Studio",
-        icon: PenLine,
-        href: "/social-intelligence/create-post",
-        match: (p) => p.startsWith("/social-intelligence/create-post") || p.startsWith("/founder-hub"),
-      },
-      {
-        id: "draft-studio",
-        label: "Draft Studio",
-        icon: PenSquare,
-        href: "/blog-intelligence/draft",
+        id: "create-publish",
+        label: "Create & Publish",
+        icon: Layers,
+        href: "/create-publish",
         match: (p) =>
+          p.startsWith("/create-publish") ||
+          p.startsWith("/social-intelligence/tools") ||
+          p.startsWith("/social-intelligence/create-post") ||
+          p.startsWith("/founder-hub") ||
           p.startsWith("/blog-intelligence/draft") ||
           p.startsWith("/blog-intelligence/create-blog") ||
-          p.startsWith("/blog-intelligence/create-newsletter"),
-      },
-      {
-        id: "writing-knowledge",
-        label: "Writing Knowledge",
-        icon: BookOpen,
-        href: "/writing-knowledge",
-        match: (p) => p.startsWith("/writing-knowledge"),
-      },
-      {
-        id: "wtr-subscribers",
-        label: "WTR Subscribers",
-        icon: Mail,
-        href: "/subscribers",
-        match: (p) => p.startsWith("/subscribers"),
-      },
-      {
-        id: "company-manager",
-        label: "Company & Careers",
-        icon: Building2,
-        href: "/company",
-        match: (p) => p.startsWith("/company"),
+          p.startsWith("/blog-intelligence/create-newsletter") ||
+          p.startsWith("/writing-knowledge") ||
+          p.startsWith("/subscribers") ||
+          p.startsWith("/company"),
       },
     ],
   },
@@ -396,28 +363,28 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         aria-label={item.label}
         aria-current={routeActive ? "page" : undefined}
         title={collapsed ? item.label : undefined}
-        className={`group relative flex h-8.5 w-full items-center rounded-lg px-3 text-left text-[12.5px] font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none ${
+        className={`group relative flex h-9 w-full items-center rounded-lg px-3 text-left text-[13px] font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 motion-reduce:transition-none ${
           collapsed ? "justify-center gap-0 lg:px-0" : "justify-between"
         } ${
           active
-            ? "bg-slate-900 text-white shadow-sm"
-            : "text-slate-600 hover:bg-slate-100/90 hover:text-slate-900"
+            ? "bg-[#EEF2FF] text-[#4F46E5]"
+            : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <Icon
             size={16}
-            strokeWidth={active ? 2.1 : 1.75}
+            strokeWidth={active ? 2 : 1.75}
             className={`shrink-0 transition-colors ${
-              active ? "text-white" : "text-slate-500 group-hover:text-slate-800"
+              active ? "text-[#4F46E5]" : "text-slate-400 group-hover:text-slate-700"
             }`}
           />
-          <span className={collapsed ? "lg:sr-only" : "truncate text-[12.5px] tracking-tight"}>
+          <span className={collapsed ? "lg:sr-only" : "truncate text-[13px] tracking-tight"}>
             {item.label}
           </span>
         </div>
         {isNavigatingTo && !collapsed && (
-          <LoaderCircle size={13} className="shrink-0 animate-spin text-orange-400" />
+          <LoaderCircle size={13} className="shrink-0 animate-spin text-[#4F46E5]" />
         )}
       </Link>
     );
@@ -441,7 +408,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
       type="button"
       onClick={() => void handleSignOut()}
       disabled={signingOut}
-      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
+      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-rose-600 transition-colors hover:border-rose-200/80 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
       aria-label="Sign out"
       title="Log out"
     >
@@ -454,16 +421,16 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
 
   return (
     <ShellContext.Provider value={context}>
-      <div className="min-h-screen bg-slate-50 text-slate-900">
+      <div className="min-h-screen bg-[#F9FAFB] text-slate-900">
         {/* Desktop and Mobile Sidebar */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/90 bg-white text-slate-900 transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/80 bg-white text-slate-900 transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:translate-x-0 ${
             collapsed ? "w-64 lg:w-16" : "w-60 lg:w-60"
           } ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
         >
           {/* Brand Header */}
           <div
-            className={`flex shrink-0 items-center border-b border-slate-200/80 ${
+            className={`flex shrink-0 items-center border-b border-slate-100 ${
               collapsed
                 ? "justify-between gap-2 px-3 py-3 lg:flex-col lg:justify-center lg:gap-2 lg:px-2 lg:py-3"
                 : "h-14 justify-between gap-2 px-3.5"
@@ -540,7 +507,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           </nav>
 
           {/* User Footer */}
-          <footer className="shrink-0 border-t border-slate-200/80 bg-white px-2.5 py-2.5">
+          <footer className="shrink-0 border-t border-slate-100 bg-white px-2.5 py-2.5">
             {collapsed ? (
               <div className="flex flex-col items-center gap-2">
                 <NotificationBell compact placement="sidebar" />
@@ -548,7 +515,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                   type="button"
                   onClick={openProfileModal}
                   title={`${displayUserName} (${displayUserSubtitle}) — Profile settings`}
-                  className="grid size-8 cursor-pointer place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white hover:bg-orange-600"
+                  className="grid size-8 cursor-pointer place-items-center rounded-lg bg-[#EEF2FF] text-[11px] font-semibold text-[#4F46E5] hover:bg-indigo-100"
                 >
                   {initials(displayUserName)}
                 </button>
@@ -557,9 +524,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             ) : (
               <div className="space-y-2">
                 <NotificationBell placement="sidebar" />
-                <div className="space-y-2 rounded-lg border border-slate-200/90 bg-slate-50/75 p-2">
+                <div className="space-y-2 rounded-xl border border-slate-200/80 bg-[#FAFAFB] p-2">
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-900 text-[11px] font-semibold text-white shadow-2xs">
+                    <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#EEF2FF] text-[11px] font-semibold text-[#4F46E5]">
                       {initials(displayUserName)}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -568,7 +535,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                           {displayUserName}
                         </span>
                         {user?.roles?.[0] && (
-                          <span className="shrink-0 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-semibold uppercase text-orange-700">
+                          <span className="shrink-0 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#4F46E5]">
                             {user.roles[0]}
                           </span>
                         )}
@@ -583,7 +550,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                         onClick={openProfileModal}
                         aria-label="Profile & Password Settings"
                         title="Profile & Password"
-                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-900"
+                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-900"
                       >
                         <Settings2 size={14} />
                       </button>
@@ -594,14 +561,14 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     onClick={() => void handleSignOut()}
                     disabled={signingOut}
                     aria-label="Sign out"
-                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60"
+                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 transition-colors hover:border-rose-200/80 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60"
                   >
                     {signingOut ? (
                       <LoaderCircle size={13} className="animate-spin" />
                     ) : (
                       <LogOut size={13} strokeWidth={1.75} />
                     )}
-                    <span>{signingOut ? "Logging out…" : "Log out"}</span>
+                    <span>{signingOut ? "Logging out…" : "Logout"}</span>
                   </button>
                 </div>
               </div>
@@ -628,11 +595,11 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             {pendingHref && (
               <div
                 aria-hidden="true"
-                className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-orange-100/80 ${
+                className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-indigo-100/80 ${
                   collapsed ? "lg:left-16" : "lg:left-60"
                 }`}
               >
-                <div className="nav-progress-bar h-full w-1/2 bg-orange-600" />
+                <div className="nav-progress-bar h-full w-1/2 bg-[#4F46E5]" />
               </div>
             )}
             {/* Mobile Top Header */}
@@ -709,7 +676,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                   minLength={2}
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
-                  className="h-9.5 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                  className="h-9.5 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
                 />
               </div>
 
@@ -718,7 +685,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 <select
                   value={profileDepartment}
                   onChange={(e) => setProfileDepartment(e.target.value)}
-                  className="h-9.5 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-orange-500"
+                  className="h-9.5 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
                 >
                   <option value="GTM / Sales">GTM / Sales</option>
                   <option value="Security Intel">Security Intel</option>
@@ -737,7 +704,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     placeholder="Current password"
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
                   />
                   <input
                     type="password"
@@ -745,7 +712,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     placeholder="New password (10+)"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-orange-500"
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
                   />
                 </div>
               </div>
@@ -768,7 +735,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 <button
                   type="submit"
                   disabled={profileSaving}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-950 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
                 >
                   {profileSaving && <LoaderCircle size={13} className="animate-spin" />}
                   Save Changes

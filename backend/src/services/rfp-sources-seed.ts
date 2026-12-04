@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
-export const RFP_SOURCES_SEED_VERSION = 5;
+export const RFP_SOURCES_SEED_VERSION = 6;
 
 export type RfpCountryCode = "US" | "IN" | "ID";
 export type RfpRecordKind = "ACTIVE_TENDER" | "PLAN_RUP";
@@ -11,6 +11,7 @@ export type RfpSourceType =
   | "us_sam_public"
   | "us_nyc_cityrecord"
   | "us_grants_gov"
+  | "us_naspo"
   | "us_apex_html"
   | "us_state_feed"
   | "in_sbi_procurement"
@@ -18,8 +19,11 @@ export type RfpSourceType =
   | "in_bob_tenders"
   | "in_cdac_tenders"
   | "in_railtel_tenders"
+  | "in_sebi_tenders"
+  | "in_tendersplus"
   | "in_aggregator"
   | "in_gem_cppp_probe"
+  | "worldbank_procnotices"
   | "id_pengadaan_info"
   | "id_inaproc"
   | "id_lpse"
@@ -114,6 +118,17 @@ export function getDefaultRfpSources(env: NodeJS.ProcessEnv = process.env): RfpS
       notes: "Legacy NYSCR RSS endpoint currently returns HTTP 404.",
     },
     {
+      name: "NASPO ValuePoint (50-State IT/Cyber Cooperatives)",
+      country: "US",
+      source_type: "us_naspo",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://www.naspovaluepoint.org/solicitations/",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "NASPO ValuePoint multi-state master cooperative IT, Storage, Public Safety & Emerging Tech solicitations.",
+    },
+    {
       name: "US State & Municipal Cyber Resilience RFPs (Public Feed)",
       country: "US",
       source_type: "us_state_feed",
@@ -182,6 +197,39 @@ export function getDefaultRfpSources(env: NodeJS.ProcessEnv = process.env): RfpS
       notes: "RailTel India public PSU telecom, router supply, optical fiber, and network operations GeM bids.",
     },
     {
+      name: "SEBI Official Tenders (ITD & GeM)",
+      country: "IN",
+      source_type: "in_sebi_tenders",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://www.sebi.gov.in/sebiweb/about/AboutAction.do?doTender=yes",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "Securities and Exchange Board of India software licensing, ITD infrastructure, and GeM-routed tenders with PDFs.",
+    },
+    {
+      name: "TendersPlus India Active Feed",
+      country: "IN",
+      source_type: "in_tendersplus",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://tendersplus.com/active-tender",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "Public Indian eProcure/GeM tender aggregator for IT, security, and telecom solicitations.",
+    },
+    {
+      name: "World Bank ICB & Digital Tenders (India)",
+      country: "IN",
+      source_type: "worldbank_procnotices",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://search.worldbank.org/api/v2/procnotices?format=json&rows=60&project_ctry_code=IN&notice_status=Published",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "World Bank International Competitive Bidding (IFB/REOI) digital, State Data Centre, MIS & ICT tenders in India.",
+    },
+    {
       name: "India GeM BidPlus Public Portal (Probe)",
       country: "IN",
       source_type: "in_gem_cppp_probe",
@@ -226,6 +274,17 @@ export function getDefaultRfpSources(env: NodeJS.ProcessEnv = process.env): RfpS
       seed_version: RFP_SOURCES_SEED_VERSION,
       lang: "id",
       notes: "Live Indonesian LPSE procurement tender aggregator linking lpse.*.go.id packets & IDR HPS budgets.",
+    },
+    {
+      name: "World Bank ICB & Digital Tenders (Indonesia)",
+      country: "ID",
+      source_type: "worldbank_procnotices",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://search.worldbank.org/api/v2/procnotices?format=json&rows=60&project_ctry_code=ID&notice_status=Published",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "World Bank International Competitive Bidding (IFB/REOI) DC Co-Location, ICT Data Center & ITS tenders in Indonesia.",
     },
     {
       name: "INAPROC Pengadaan Nasional",

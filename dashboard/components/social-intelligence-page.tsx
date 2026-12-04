@@ -171,7 +171,7 @@ function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded
             onClick={() => setCollabOpen((v) => !v)}
             className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-[var(--social-radius-control)] border px-2.5 text-xs font-medium transition ${
               collabOpen
-                ? "border-orange-300 bg-orange-50 text-orange-700"
+                ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
                 : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
           >
@@ -458,7 +458,7 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
     }
   }
 
-  return <section style={designTokens} className="min-h-screen bg-slate-50 px-4 py-5 text-slate-900 sm:px-6">
+  return <section style={designTokens} className="min-h-screen bg-[#F9FAFB] px-4 py-5 text-slate-900 sm:px-6">
     <div className="mx-auto max-w-[1440px]">
       <header className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div>
@@ -467,13 +467,13 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
             <span>/</span>
             <span className="text-slate-600">LinkedIn Signals</span>
           </div>
-          <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Social Intelligence</h1>
+          <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-slate-900">Social Intelligence</h1>
           <p className="mt-0.5 text-xs text-slate-500">{showSaved ? "Your saved LinkedIn posts and notes." : "Browse collected public LinkedIn posts and monitor engagement signals."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/social-intelligence/create-post" className="inline-flex h-8.5 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-xs font-medium text-white transition-colors hover:bg-slate-800 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 motion-reduce:transition-none"><PenLine size={13} aria-hidden="true" />Create Post</Link>
-          <Link href="/social-intelligence/tools" className="inline-flex h-8.5 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 shadow-2xs">Content Workspace</Link>
-          <Link href="/social-intelligence/people-tracker" className="inline-flex h-8.5 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 motion-reduce:transition-none"><UsersRound size={13} aria-hidden="true" className="text-slate-500" />People Tracker</Link>
+          <Link href="/social-intelligence/create-post" className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-slate-950 px-3 text-xs font-medium text-white transition-colors hover:bg-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-2 motion-reduce:transition-none"><PenLine size={13} aria-hidden="true" />Create Post</Link>
+          <Link href="/social-intelligence/tools" className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">Content Workspace</Link>
+          <Link href="/social-intelligence/people-tracker" className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.02)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-2 motion-reduce:transition-none"><UsersRound size={13} aria-hidden="true" className="text-slate-400" />People Tracker</Link>
           <Button variant="outline" onClick={() => { setShowSaved((current) => !current); setPageNumber(1); }} className={"h-8.5 rounded-md border-slate-200 bg-white px-3 text-xs shadow-2xs " + focusClass}>
             {showSaved ? <ArrowLeft size={13} strokeWidth={1.6} /> : <Bookmark size={13} strokeWidth={1.6} className="text-slate-500" />}{showSaved ? "Back to feed" : "Saved posts"}<span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-700 font-mono">{savedPosts.length}</span>
           </Button>

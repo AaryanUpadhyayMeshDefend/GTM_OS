@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import {
   AlertCircle,
   BookOpen,
@@ -748,12 +749,13 @@ export function KnowledgeBrainStudio({
   const presets = brain?.frameworks.filter((f) => f.kind === "preset") ?? [];
 
   return (
-    <div className={embedded ? "space-y-4" : "min-h-screen bg-slate-50 p-4 text-[13px] text-slate-900 sm:p-6 lg:p-8"}>
+    <div className={embedded ? "space-y-4" : "min-h-screen bg-[#F9FAFB] p-4 text-[13px] text-slate-900 sm:p-6 lg:p-8"}>
       <div className={embedded ? "space-y-4" : "mx-auto max-w-[1440px] space-y-5"}>
         {!embedded && (
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-4">
+          <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-4">
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              <CreatePublishBackLink className="mb-2" />
+              <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
                 {brain?.brand.companyName || "Workspace"} Writing Knowledge
               </h1>
               <p className="mt-0.5 text-xs text-slate-500">
@@ -764,20 +766,20 @@ export function KnowledgeBrainStudio({
         )}
 
         {error && (
-          <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+          <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
             <span className="flex items-center gap-1.5"><AlertCircle size={14} /> {error}</span>
             <button type="button" onClick={() => setError("")}><X size={13} /></button>
           </div>
         )}
         {notice && (
-          <div role="status" className="flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
             <span className="flex items-center gap-1.5"><Check size={14} /> {notice}</span>
             <button type="button" onClick={() => setNotice("")}><X size={13} /></button>
           </div>
         )}
 
         {/* Single-Line Navigation Sub-Tabs */}
-        <nav className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 pb-2.5">
+        <nav className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200/80 pb-2.5">
           {[
             { id: "docs", label: `Documents (${docs.length})`, icon: BookOpen },
             { id: "chunks", label: "Files & Chunks", icon: Database },
@@ -792,8 +794,8 @@ export function KnowledgeBrainStudio({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id as typeof tab)}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active ? "bg-slate-900 text-white shadow-2xs" : "bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  active ? "bg-[#EEF2FF] text-[#4F46E5]" : "bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50"
                 }`}
               >
                 <Icon size={13} /> {item.label}
@@ -805,10 +807,10 @@ export function KnowledgeBrainStudio({
         {/* TAB 1: KNOWLEDGE LIBRARY */}
         {tab === "docs" && (
           <div className="grid gap-4 lg:grid-cols-[310px_minmax(0,1fr)]">
-            <aside className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
+            <aside className="rounded-xl border border-slate-200/85 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-800">All Documents</span>
-                <Button size="sm" onClick={() => setShowNewDocModal(true)} className="h-7 bg-slate-900 px-2.5 text-[11px] text-white hover:bg-slate-800 gap-1">
+                <Button size="sm" onClick={() => setShowNewDocModal(true)} className="h-7 bg-slate-950 px-2.5 text-[11px] text-white hover:bg-slate-800 gap-1">
                   <Plus size={12} /> Create Doc
                 </Button>
               </div>

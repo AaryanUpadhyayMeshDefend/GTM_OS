@@ -401,12 +401,17 @@ export const SERPER_JOB_DORK_QUERIES: Array<{ label: string; query: string; coun
   },
   {
     label: "Workday CISO & Cyber Risk",
-    query: 'site:myworkdayjobs.com ("Chief Information Security Officer" OR "Chief Resilience Officer" OR "Chief Cyber Risk Officer" OR "VP of Cyber Risk" OR "Head of Technology Risk")',
+    query: 'site:myworkdayjobs.com ("Chief Information Security Officer" OR "Chief Resilience Officer" OR "Technology Risk" OR "Cyber Risk" OR "IT Risk")',
     country: "GLOBAL",
   },
   {
-    label: "Greenhouse/Lever/Ashby Resilience & Risk",
-    query: '(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) ("Cyber Resilience" OR "Business Resilience" OR "IT Resilience" OR "Cyber Risk" OR "CISO")',
+    label: "Greenhouse Active Resilience & Risk",
+    query: '(site:boards.greenhouse.io OR site:job-boards.greenhouse.io) ("Cyber Resilience" OR "Business Continuity" OR "Technology Risk" OR "IT Risk" OR "Cyber Risk" OR "CISO")',
+    country: "GLOBAL",
+  },
+  {
+    label: "Lever & Ashby Active Resilience & Risk",
+    query: '(site:jobs.lever.co OR site:jobs.ashbyhq.com) ("Cyber Resilience" OR "Business Continuity" OR "Technology Risk" OR "Cyber Risk" OR "IT Risk" OR "CISO")',
     country: "GLOBAL",
   },
   {
@@ -415,26 +420,56 @@ export const SERPER_JOB_DORK_QUERIES: Array<{ label: string; query: string; coun
     country: "US",
   },
   {
+    label: "LinkedIn Cyber Resilience & CISO Jobs",
+    query: 'site:linkedin.com/jobs/view ("Cyber Resilience" OR "Business Resilience" OR "Technology Resilience" OR "IT Resilience" OR "Business Continuity" OR "Chief Information Security Officer")',
+    country: "GLOBAL",
+  },
+  {
+    label: "LinkedIn Tech Risk & Operational Resilience",
+    query: 'site:linkedin.com/jobs/view ("Technology Risk" OR "IT Risk" OR "Cyber Risk" OR "Operational Resilience") ("Head" OR "Director" OR "VP" OR "Lead" OR "Manager")',
+    country: "GLOBAL",
+  },
+  {
+    label: "Indeed Resilience & CISO Jobs",
+    query: '(site:indeed.com/viewjob OR site:in.indeed.com/viewjob) ("Cyber Resilience" OR "Business Continuity" OR "Technology Risk" OR "IT Risk" OR "CISO")',
+    country: "GLOBAL",
+  },
+  {
+    label: "Naukri & Global ATS Resilience Jobs",
+    query: '(site:naukri.com/job-listings OR site:jobs.smartrecruiters.com OR site:apply.workable.com) ("Cyber Resilience" OR "Business Continuity" OR "Technology Risk" OR "IT Risk" OR "CISO")',
+    country: "GLOBAL",
+  },
+  {
+    label: "LinkedIn Public Hiring & Appointment Posts",
+    query: '(site:linkedin.com/posts OR site:linkedin.com/pulse) ("hiring" OR "looking for" OR "joined as" OR "appointed") ("CISO" OR "Chief Resilience Officer" OR "Cyber Resilience" OR "Business Continuity" OR "Technology Risk")',
+    country: "GLOBAL",
+  },
+  {
     label: "X Hiring Posts",
     query: 'site:x.com ("hiring" OR "looking for") ("Cyber Resilience" OR "Business Resilience" OR "CISO" OR "Chief Resilience Officer" OR "Technology Risk")',
     country: "GLOBAL",
   },
 ];
 
-export const GOOGLE_NEWS_HIRING_QUERIES: Array<{ label: string; query: string; country: "US" | "IN" | "GLOBAL" }> = [
+export const GOOGLE_NEWS_HIRING_QUERIES: Array<{ label: string; query: string; country?: "US" | "IN" | "GLOBAL" }> = [
   {
     label: "Exec CISO & Resilience Appointments (Global)",
-    query: '"appointed" ("Chief Information Security Officer" OR "Chief Resilience Officer" OR "Chief Cyber Risk Officer" OR "Head of Cyber Resilience")',
+    query: '("appointed" OR "named" OR "joins as") ("Chief Information Security Officer" OR "Chief Resilience Officer" OR "Chief Cyber Risk Officer" OR "Head of Cyber Resilience")',
+    country: "GLOBAL",
+  },
+  {
+    label: "Executive Continuity, Risk & CIO Appointments",
+    query: '("appointed" OR "named" OR "joins as" OR "hired") ("Chief Information Risk Officer" OR "Head of Business Continuity" OR "VP of Business Continuity" OR "Head of Technology Risk" OR "Chief Risk Officer" cyber)',
     country: "GLOBAL",
   },
   {
     label: "India CISO & Technology Resilience Hiring",
-    query: 'India ("CISO" OR "Chief Information Security Officer" OR "Head of Cyber Resilience" OR "Business Continuity") ("appointed" OR "hiring" OR "joins as")',
+    query: 'India ("CISO" OR "Chief Information Security Officer" OR "Head of Cyber Resilience" OR "Business Continuity") ("appointed" OR "hiring" OR "joins as" OR "takes charge")',
     country: "IN",
   },
   {
     label: "US Cyber & Operational Resilience Hiring",
-    query: '("Chief Resilience Officer" OR "VP of Cyber Resilience" OR "Chief Information Risk Officer") ("hiring" OR "named" OR "appointed")',
+    query: '("Chief Resilience Officer" OR "VP of Cyber Resilience" OR "Chief Information Risk Officer" OR "Head of Business Continuity") ("hiring" OR "named" OR "appointed" OR "joins as")',
     country: "US",
   },
 ];

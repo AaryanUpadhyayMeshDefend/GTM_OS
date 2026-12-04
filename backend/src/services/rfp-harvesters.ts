@@ -1775,6 +1775,549 @@ export async function harvestIndiaRailtelTenders(
 }
 
 /**
+ * Harvests live active tenders from SEBI (`sebi.gov.in/sebiweb/about/AboutAction.do?doTender=yes`).
+ */
+export async function harvestIndiaSebiTenders(
+  sourceUrl = "https://www.sebi.gov.in/sebiweb/about/AboutAction.do?doTender=yes",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,*/*" },
+  });
+  if (!res.ok) throw new Error(`SEBI Tenders HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const seen = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+
+  for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const rawRow = m[1];
+    const tdCells = [...rawRow.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((x) => x[1]);
+    if (tdCells.length < 4) continue;
+
+    const noticeCol = stripHtml(tdCells[0], 120);
+    const issuedRaw = stripHtml(tdCells[1], 60);
+    const endRaw = stripHtml(tdCells[2], 60);
+    const detailsHtml = tdCells[3];
+
+    if (/(?:awarded\s+contracts|contracts\s+awarded|list\s+of\s+empanelled|probable\s+newspapers)/i.test(detailsHtml)) {
+      continue;
+    }
+
+    const pdfUrls = [...detailsHtml.matchAll(/setIframeTender\(\s*['"]([^'"]+)['"]/gi)]
+      .map((x) => toSafePublicHttpUrl(x[1], "https://www.sebi.gov.in"))
+      .filter((u): u is string => typeof u === "string");
+
+    const iframeTitleMatch = /setIframeTender\(\s*['"][^'"]+['"]\s*,\s*['"]([^'"]+)['"]/i.exec(detailsHtml);
+    const titleAttrMatch = /\btitle=["']([^"']{15,260})["']/i.exec(detailsHtml);
+    const rawTitle = (iframeTitleMatch?.[1] || titleAttrMatch?.[1] || stripHtml(detailsHtml, 260))
+      .replace(/\[(?:Advertisment|Advertisement|Event Details|Minutes of Pre-Bid Meeting|Intimation of pre-bid meeting venue)\]/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 220);
+
+    if (rawTitle.length < 15 || PHYSICAL_NOISE_EXCLUDE_RE.test(rawTitle)) continue;
+    if (
+      !IT_CYBER_INCLUDE_RE.test(rawTitle) &&
+      !/\b(?:software\s+assurance|microsoft|itd|licen[cs]e|firewall|vapt|soc|cyber|network|server|storage|audit)\b/i.test(
+        rawTitle,
+      )
+    ) {
+      continue;
+    }
+
+    const deadlineAt = endRaw ? parseProcurementDateToUtc(`${endRaw} 17:00 IST`, "IN") : null;
+    if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+    const gemMatch = /\b(GEM\/20\d{2}\/[A-Z0-9]+\/\d+)\b/i.exec(noticeCol);
+    const cleanNoticeId = gemMatch
+      ? gemMatch[1].toUpperCase()
+      : noticeCol.replace(/\[.*$/, "").trim() || `SEBI-${computePayloadHashHex(rawTitle)}`;
+    if (seen.has(cleanNoticeId.toLowerCase())) continue;
+    seen.add(cleanNoticeId.toLowerCase());
+
+    out.push({
+      sourceName: opts?.sourceName ?? "SEBI Official Tenders (ITD & GeM)",
+      sourceType: "in_sebi_tenders",
+      country: "IN",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: cleanNoticeId,
+      title: rawTitle,
+      buyerOrg: "Securities and Exchange Board of India (SEBI)",
+      summary: `${cleanNoticeId}: ${rawTitle}${endRaw ? ` (Closes ${endRaw})` : ""}`,
+      sourceUrl: pdfUrls[0] || sourceUrl,
+      pdfUrls,
+      postedAt: issuedRaw ? parseProcurementDateToUtc(`${issuedRaw} 09:00 IST`, "IN") : null,
+      deadlineAt,
+      deadlineRaw: endRaw ? `${endRaw} 17:00 IST` : null,
+      budgetAmount: null,
+      budgetCurrency: "INR",
+      budgetRaw: "See SEBI RFP PDF",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_PORTAL",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: [],
+      naicsOrCategory: "Regulatory IT / Software / Security",
+      rawPayload: {
+        portalUrl: sourceUrl,
+        docSha256: computePayloadHashHex(`${cleanNoticeId}|${rawTitle}|${endRaw}`),
+        buyerDomain: "sebi.gov.in",
+      },
+      fetchedAt,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Extracts `tpsTenderTables.content` rows from TendersPlus Angular SSR `<script id="ng-state">`,
+ * or falls back to `.card-left` anchor blocks when testing/parsing simpler HTML.
+ */
+function parseTendersPlusJsonRecords(html: string): Array<Record<string, any>> {
+  const ngMatch = /<script[^>]+id=["']ng-state["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (!ngMatch) return [];
+  try {
+    const state = JSON.parse(ngMatch[1]) as Record<string, any>;
+    const rows: Array<Record<string, any>> = [];
+    for (const k of Object.keys(state)) {
+      const content = state[k]?.data?.tpsTenderTables?.content;
+      if (Array.isArray(content)) rows.push(...content);
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+function slugifyTendersPlusSegment(value: string, fallback: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || fallback;
+}
+
+/**
+ * Harvests public active Indian IT/Cyber tenders from TendersPlus SSR ministry/state feeds
+ * (`tendersplus.com/India-tenders/meity-tenders/active`, `/active-tender`, etc.).
+ */
+export async function harvestIndiaTendersPlus(
+  sourceUrl = "https://tendersplus.com/active-tender",
+  opts?: HarvesterNetworkOpts & { sourceName?: string; maxPages?: number },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+  const seenUrls = new Set<string>();
+  const seenNoticeIds = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+
+  const tpIncludeRe = new RegExp(
+    `${IT_CYBER_INCLUDE_RE.source}|\\b(?:root\\s+ca|internal\\s+ca|pki|websites?\\s+and\\s+mobile|e-?governance|data\\s+processing|nvr|vms)\\b`,
+    "i",
+  );
+  const tpNoiseRe =
+    /\b(?:(?:toner|ink)\s+cartridges?|photocopier|stationary|stationery|water\s+vending|tea\s+stall|catering\s+stall|scrap\s+furniture|bundle\s+counting|spares\s+for\s+mig|amisp\s+for\s+smart\s+(?:prepaid|distribution\s+transformer)\s+metering|rf\s+power\s+meter|gafchromic|thermocouple|water\s+purification|construction\s+of\s+power\s*house|pumped\s+storage\s+(?:project|plant|scheme)|hydro[\s-]*electric|civil\s+works|pcb\b.*selection\s+of\s+partner)\b/i;
+
+  const targetUrls =
+    opts?.fetchFn || opts?.maxPages === 1 || !/tendersplus\.com\/active-tender/i.test(sourceUrl)
+      ? [sourceUrl]
+      : [
+          "https://tendersplus.com/India-tenders/meity-tenders/active",
+          "https://tendersplus.com/India-tenders/department-of-space-tenders/active",
+          "https://tendersplus.com/India-tenders/ministry-of-finance-tenders/active",
+          "https://tendersplus.com/India-tenders/ministry-of-home-affairs-tenders/active",
+          "https://tendersplus.com/India-tenders/ministry-of-science-and-technology-tenders/active",
+          "https://tendersplus.com/India-tenders/ministry-of-power-tenders/active",
+          "https://tendersplus.com/karnataka-tenders/active",
+          "https://tendersplus.com/delhi-tenders/active",
+          sourceUrl,
+        ];
+
+  const htmlPages: Array<{ url: string; html: string }> = [];
+  for (let i = 0; i < targetUrls.length; i += 4) {
+    const batch = targetUrls.slice(i, i + 4);
+    const settled = await Promise.all(
+      batch.map(async (pageUrl) => {
+        try {
+          const res = await ssrfSafeFetch(pageUrl, {
+            fetchFn: opts?.fetchFn,
+            dnsLookup: opts?.dnsLookup,
+            timeoutMs: opts?.timeoutMs ?? 12_000,
+            headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,*/*" },
+          });
+          return res.ok ? { url: pageUrl, html: res.body.toString("utf8") } : null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const item of settled) {
+      if (item) htmlPages.push(item);
+    }
+  }
+
+  for (const { html } of htmlPages) {
+    // 1. Prefer structured Angular SSR `ng-state` JSON records when present.
+    const ngRecords = parseTendersPlusJsonRecords(html);
+    for (const row of ngRecords) {
+      const uuid = String(row.uuid ?? "").trim();
+      const rawSummary = stripHtml(String(row.summary || row.highlighted_summary || row.product_category || ""), 360);
+      const rawOrg = stripHtml(String(row.organization_name || row.authority_name || ""), 140) || "Indian Govt Agency";
+      const noticeId = String(row.tenderId ?? "").trim() || `TP-${(uuid || computePayloadHashHex(rawSummary)).slice(0, 16).toUpperCase()}`;
+      if (!rawSummary || rawSummary.length < 15) continue;
+      if (seenNoticeIds.has(noticeId.toLowerCase())) continue;
+
+      const subjectText = `${rawSummary} ${row.product_category ?? ""}`;
+      const combined = `${subjectText} ${rawOrg}`;
+      if (PHYSICAL_NOISE_EXCLUDE_RE.test(combined) || tpNoiseRe.test(combined)) continue;
+      if (!tpIncludeRe.test(subjectText)) continue;
+
+      const closeRaw = typeof row.endDate === "string" ? row.endDate.trim() : null;
+      const deadlineAt = closeRaw ? parseProcurementDateToUtc(`${closeRaw} 17:00 IST`, "IN") : null;
+      if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+      const stateSlug = slugifyTendersPlusSegment(String(row.state ?? ""), "india");
+      const orgSlug = slugifyTendersPlusSegment(rawOrg, "govt");
+      const extSource = String(row.external_source || "eproc").replace(/[^a-zA-Z0-9_-]/g, "");
+      const candidateUrl = uuid
+        ? `https://tendersplus.com/${stateSlug}/${orgSlug}/td-${extSource}-${uuid}`
+        : `https://tendersplus.com/active-tender#${encodeURIComponent(noticeId)}`;
+      const cardUrl = toSafePublicHttpUrl(candidateUrl, "https://tendersplus.com");
+      if (!cardUrl || seenUrls.has(cardUrl)) continue;
+      seenUrls.add(cardUrl);
+      seenNoticeIds.add(noticeId.toLowerCase());
+
+      const rawVal = typeof row.estimated_bid_value === "string" ? row.estimated_bid_value.trim() : "";
+      const budgetHint =
+        rawVal && !/^(?:0\.00|refer\s+documents?)$/i.test(rawVal)
+          ? `${rawVal} (unverified aggregator hint)`
+          : "See TendersPlus notice (verify official portal)";
+
+      out.push({
+        sourceName: opts?.sourceName ?? "TendersPlus India Active Feed",
+        sourceType: "in_tendersplus",
+        country: "IN",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: noticeId,
+        title: rawSummary.slice(0, 220),
+        buyerOrg: rawOrg,
+        summary: `${noticeId}: ${rawSummary}${row.ministry ? ` [${row.ministry}]` : ""}`.slice(0, 500),
+        sourceUrl: cardUrl,
+        pdfUrls: [],
+        postedAt: row.startDate ? parseProcurementDateToUtc(`${String(row.startDate).trim()} 09:00 IST`, "IN") : null,
+        deadlineAt,
+        deadlineRaw: closeRaw ? `${closeRaw} 17:00 IST` : null,
+        budgetAmount: null,
+        budgetCurrency: "INR",
+        budgetRaw: budgetHint,
+        budgetVerified: false,
+        verificationTier: "AGGREGATOR_ONLY",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: [],
+        naicsOrCategory: "Indian IT / Cyber Aggregator",
+        rawPayload: {
+          aggregatorUrl: cardUrl,
+          docSha256: computePayloadHashHex(`${noticeId}|${cardUrl}|${closeRaw ?? ""}`),
+        },
+        fetchedAt,
+      });
+    }
+
+    // 2. Fallback HTML `.card-left` parser only when SSR `ng-state` JSON is absent (e.g., unit fixtures).
+    if (ngRecords.length > 0) continue;
+    const chunks = html.split(/<a[^>]+(?:data-href|href)=["'](https:\/\/tendersplus\.com\/[a-z0-9-]+\/[a-z0-9-]+\/td-[^"']+)["'][^>]*>/gi);
+    if (chunks.length < 3) continue;
+
+    for (let i = 1; i + 1 < chunks.length; i += 2) {
+      const cardUrl = toSafePublicHttpUrl(chunks[i], "https://tendersplus.com");
+      const rawChunk = chunks[i + 1] || "";
+      const closeAnchorIdx = rawChunk.search(/<\/a>/i);
+      const bodySlice = (closeAnchorIdx >= 0 ? rawChunk.slice(0, closeAnchorIdx) : rawChunk).slice(0, 2500);
+      if (!cardUrl || seenUrls.has(cardUrl)) continue;
+
+      const text = stripHtml(bodySlice, 900);
+      if (!text || text.length < 25 || /^tender\s+details\b/i.test(text) || PHYSICAL_NOISE_EXCLUDE_RE.test(text) || tpNoiseRe.test(text)) {
+        continue;
+      }
+      if (!tpIncludeRe.test(text)) continue;
+
+      const closeMatch = /Closing\s+Date\s+(\d{1,2}\s+[A-Za-z]{3}\s+20\d{2})/i.exec(text);
+      const closeRaw = closeMatch?.[1] ?? null;
+      const deadlineAt = closeRaw ? parseProcurementDateToUtc(`${closeRaw} 17:00 IST`, "IN") : null;
+      if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+      seenUrls.add(cardUrl);
+      const agencyMatch = /<span[^>]*class=["']heading-text["'][^>]*>([\s\S]*?)<\/span>/i.exec(bodySlice);
+      const buyerOrg = (agencyMatch ? stripHtml(agencyMatch[1], 140) : "").replace(/\s+Tender$/i, "").trim() || "Indian Govt Agency";
+      const slug = new URL(cardUrl).pathname.split("/").filter(Boolean).pop() ?? "";
+      const noticeId = `TP-${(slug.replace(/^td-/i, "").slice(0, 20) || computePayloadHashHex(cardUrl)).toUpperCase()}`;
+
+      out.push({
+        sourceName: opts?.sourceName ?? "TendersPlus India Active Feed",
+        sourceType: "in_tendersplus",
+        country: "IN",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: noticeId,
+        title: text.slice(0, 220),
+        buyerOrg,
+        summary: text.slice(0, 500),
+        sourceUrl: cardUrl,
+        pdfUrls: [],
+        postedAt: null,
+        deadlineAt,
+        deadlineRaw: closeRaw ? `${closeRaw} 17:00 IST` : null,
+        budgetAmount: null,
+        budgetCurrency: "INR",
+        budgetRaw: "See TendersPlus notice (verify official portal)",
+        budgetVerified: false,
+        verificationTier: "AGGREGATOR_ONLY",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: [],
+        naicsOrCategory: "Indian IT / Cyber Aggregator",
+        rawPayload: {
+          aggregatorUrl: cardUrl,
+          docSha256: computePayloadHashHex(`${cardUrl}|${closeRaw ?? ""}`),
+        },
+        fetchedAt,
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Harvests active US 50-state cooperative IT/Cyber/Storage solicitations from NASPO ValuePoint.
+ */
+export async function harvestUsNaspoValuePoint(
+  sourceUrl = "https://www.naspovaluepoint.org/solicitations/",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,*/*" },
+  });
+  if (!res.ok) throw new Error(`NASPO ValuePoint HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const openStart = html.search(/id=["']solicitations-open_opportunities["']/i);
+  const inProgStart = html.search(/id=["']solicitations-in_progress["']/i);
+  const upcomingStart = html.search(/id=["']solicitations-upcoming["']/i);
+
+  const blocks: Array<{ isUpcoming: boolean; slice: string }> = [];
+  if (openStart >= 0) {
+    const end = inProgStart > openStart ? inProgStart : upcomingStart > openStart ? upcomingStart : html.length;
+    blocks.push({ isUpcoming: false, slice: html.slice(openStart, end) });
+  }
+  if (upcomingStart >= 0) {
+    const end = openStart > upcomingStart ? openStart : inProgStart > upcomingStart ? inProgStart : html.length;
+    blocks.push({ isUpcoming: true, slice: html.slice(upcomingStart, end) });
+  }
+  if (blocks.length === 0) {
+    blocks.push({ isUpcoming: false, slice: html });
+  }
+
+  const seen = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+  const naspoItRe =
+    /\b(?:computer\s+and\s+storage|emerging\s+technologies|public\s+safety\s+communications|public\s+safety\s+video|isp\s+and\s+broadband|cyber|software|cloud|network|security|it\s+solutions|disaster\s+recovery)\b/i;
+
+  for (const { isUpcoming, slice } of blocks) {
+    for (const m of slice.matchAll(/<article[^>]*class=["'][^"']*(?:card5|entry1)[^"']*["'][^>]*>([\s\S]*?)<\/article>/gi)) {
+      const art = m[1];
+      const titleMatch = /<h3[^>]*>([\s\S]*?)<\/h3>/i.exec(art);
+      const title = titleMatch ? stripHtml(titleMatch[1], 220) : "";
+      if (!title || seen.has(title.toLowerCase())) continue;
+      if (PHYSICAL_NOISE_EXCLUDE_RE.test(title)) continue;
+      if (!IT_CYBER_INCLUDE_RE.test(title) && !naspoItRe.test(title)) continue;
+      seen.add(title.toLowerCase());
+
+      const text = stripHtml(art, 900);
+      const leadMatch = /Lead\s+State\s*:\s*([A-Za-z\s]{2,30})/i.exec(text);
+      const leadState = leadMatch?.[1]?.trim() || "NASPO Multi-State";
+      const solMatch = /Solicitation\s+Number\s*:\s*([A-Za-z0-9._-]{3,40})/i.exec(text);
+      const solNum = solMatch?.[1]?.trim() || `NASPO-${computePayloadHashHex(title).slice(0, 10).toUpperCase()}`;
+
+      const closeMatch = !isUpcoming
+        ? /Close\s+Date\s*:[\s\S]{0,60}?datetime=["'](\d{4}-\d{2}-\d{2})["']/i.exec(art)
+        : null;
+      const deadlineIso = closeMatch ? parseProcurementDateToUtc(`${closeMatch[1]} 17:00 EST`, "US") : null;
+      if (deadlineIso && new Date(deadlineIso).getTime() < now.getTime()) continue;
+
+      const relMatch = /Release\s+Date\s*:[\s\S]{0,60}?datetime=["'](\d{4}-\d{2}-\d{2})["']/i.exec(art);
+      const linkMatch = /href=["'](https?:\/\/[^"']+)["']/i.exec(art);
+      const extUrl = (linkMatch ? toSafePublicHttpUrl(linkMatch[1], "https://www.naspovaluepoint.org") : null) || sourceUrl;
+
+      out.push({
+        sourceName: opts?.sourceName ?? "NASPO ValuePoint (50-State IT/Cyber Cooperatives)",
+        sourceType: "us_naspo",
+        country: "US",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: solNum,
+        title: `NASPO ValuePoint: ${title}`,
+        buyerOrg: `NASPO ValuePoint — State of ${leadState}`,
+        summary: text.slice(0, 500),
+        sourceUrl: extUrl,
+        pdfUrls: [],
+        postedAt: relMatch ? parseProcurementDateToUtc(`${relMatch[1]} 09:00 EST`, "US") : null,
+        deadlineAt: deadlineIso,
+        deadlineRaw: closeMatch ? `${closeMatch[1]} EST` : isUpcoming ? "Upcoming 50-State Solicitation" : null,
+        budgetAmount: null,
+        budgetCurrency: "USD",
+        budgetRaw: "50-State Cooperative Master Agreement",
+        budgetVerified: false,
+        verificationTier: "OFFICIAL_PORTAL",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: [],
+        naicsOrCategory: "50-State Cooperative IT / Cyber",
+        rawPayload: {
+          portalUrl: sourceUrl,
+          docSha256: computePayloadHashHex(`${solNum}|${title}|${isUpcoming ? "upcoming" : "open"}`),
+          buyerDomain: "naspovaluepoint.org",
+        },
+        fetchedAt,
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live open World Bank Procurement Notices (IFB / REOI / RFP) for India or Indonesia,
+ * filtering out Contract Awards and civil/infrastructure works to capture high-value Digital/Cyber ICB bids.
+ */
+export async function harvestWorldBankNotices(
+  sourceUrl: string,
+  opts?: HarvesterNetworkOpts & { sourceName?: string; country?: "IN" | "ID" },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+  const inferredCountry: "IN" | "ID" =
+    opts?.country ?? (/project_ctry_code=ID\b/i.test(sourceUrl) ? "ID" : "IN");
+  const isCustomOrMock = Boolean(opts?.fetchFn);
+
+  const queryUrls = isCustomOrMock
+    ? [sourceUrl]
+    : [
+        `https://search.worldbank.org/api/v2/procnotices?format=json&rows=100&srt=submission_deadline_date&order=desc&project_ctry_code=${inferredCountry}&notice_status=Published&notice_type=Invitation%20for%20Bids`,
+        `https://search.worldbank.org/api/v2/procnotices?format=json&rows=100&srt=submission_deadline_date&order=desc&project_ctry_code=${inferredCountry}&notice_status=Published&notice_type=Request%20for%20Expression%20of%20Interest`,
+        `https://search.worldbank.org/api/v2/procnotices?format=json&rows=60&srt=submission_deadline_date&order=desc&project_ctry_code=${inferredCountry}&notice_status=Published&notice_type=Request%20for%20Proposals`,
+        `https://search.worldbank.org/api/v2/procnotices?format=json&rows=50&srt=submission_deadline_date&order=desc&project_ctry_code=${inferredCountry}&notice_status=Published&qterm=cyber`,
+        `https://search.worldbank.org/api/v2/procnotices?format=json&rows=50&srt=submission_deadline_date&order=desc&project_ctry_code=${inferredCountry}&notice_status=Published&qterm=software`,
+        `https://search.worldbank.org/api/v2/procnotices?format=json&rows=50&srt=submission_deadline_date&order=desc&project_ctry_code=${inferredCountry}&notice_status=Published&qterm=security`,
+      ];
+
+  const wbCivilNoiseRe =
+    /\b(?:civil\s+works|dam\s+rehabilitation|canal|bridge|culvert|bitumen|skid\s+steer|trolley\s+mounted|highway|road\s+widening|hospital\s+building|drinking\s+water|sewerage|pesticide|fertilizer|hydrology|hydrometeorological|chemistry\s+analyzer|ambulance|medical\s+equipment|solar\s+pumping|light\s+commercial\s+vehicle|knowledge\s+attitude\s+and\s+practice|kap\s+assessment|social\s+and\s+behavior\s+change|ncd\s+risk\s+factor|steps\s+survey)\b/i;
+  const wbItRe =
+    /\b(?:data\s+cent(?:er|re)|sdc\s*2\.0|ict\s+infrastructure|e-?mobility\s+portal|management\s+information\s+system|\bmis\b|\berp\b|intelligent\s+transportation|network\s+infrastructure|co-?location|digital\s+platform|call\s+cent(?:er|re)|portal\s+and\s+app)\b/i;
+
+  const seenIds = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+
+  for (const apiUrl of queryUrls) {
+    let res;
+    try {
+      res = await ssrfSafeFetch(apiUrl, {
+        fetchFn: opts?.fetchFn,
+        dnsLookup: opts?.dnsLookup,
+        timeoutMs: opts?.timeoutMs ?? 12_000,
+        headers: { "User-Agent": DEFAULT_UA, Accept: "application/json" },
+      });
+    } catch {
+      continue;
+    }
+    if (!res.ok) continue;
+
+    let notices: Array<Record<string, any>> = [];
+    try {
+      const json = JSON.parse(res.body.toString("utf8"));
+      notices = Array.isArray(json?.procnotices) ? json.procnotices : [];
+    } catch {
+      continue;
+    }
+
+    for (const n of notices) {
+      const id = String(n.id ?? "").trim();
+      if (!id || seenIds.has(id)) continue;
+      const noticeType = String(n.notice_type ?? "").trim();
+      if (/contract\s+award/i.test(noticeType)) continue;
+
+      const deadlineRaw = typeof n.submission_deadline_date === "string" ? n.submission_deadline_date.trim() : null;
+      const parsedDeadline = deadlineRaw && !Number.isNaN(Date.parse(deadlineRaw)) ? new Date(deadlineRaw) : null;
+      if (parsedDeadline && parsedDeadline.getTime() < now.getTime()) continue;
+      if (!parsedDeadline && !/general\s+procurement/i.test(noticeType)) continue;
+
+      const title = stripHtml(String(n.bid_description || n.project_name || ""), 220);
+      const noticeBody = stripHtml(String(n.notice_text || ""), 1200);
+      const combined = `${title} ${n.project_name ?? ""} ${noticeBody}`;
+      if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined) || wbCivilNoiseRe.test(title)) continue;
+      if (!IT_CYBER_INCLUDE_RE.test(combined) && !wbItRe.test(combined)) continue;
+
+      seenIds.add(id);
+      const detailUrl =
+        toSafePublicHttpUrl(String(n.url ?? ""), "https://projects.worldbank.org") ||
+        `https://projects.worldbank.org/en/projects-operations/procurement-detail/${encodeURIComponent(id)}`;
+      const projectTitle = stripHtml(String(n.project_name ?? ""), 120);
+      const refNo = String(n.bid_reference_no ?? id).trim();
+
+      out.push({
+        sourceName: opts?.sourceName ?? `World Bank ICB & Digital Tenders (${inferredCountry === "ID" ? "Indonesia" : "India"})`,
+        sourceType: "worldbank_procnotices",
+        country: inferredCountry,
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: refNo || id,
+        title,
+        buyerOrg: `World Bank / ${projectTitle || (inferredCountry === "ID" ? "Indonesia Digital Project" : "India Digital Project")}`,
+        summary: `${noticeType} (${n.procurement_method_name || "ICB"}): ${noticeBody || title}`.slice(0, 700),
+        sourceUrl: detailUrl,
+        pdfUrls: [],
+        postedAt: n.noticedate ? parseProcurementDateToUtc(String(n.noticedate), inferredCountry) : null,
+        deadlineAt: parsedDeadline ? parsedDeadline.toISOString() : null,
+        deadlineRaw: deadlineRaw ? deadlineRaw.slice(0, 10) : null,
+        budgetAmount: null,
+        budgetCurrency: "USD",
+        budgetRaw: `World Bank ${n.procurement_method_name || "ICB"} Project (${n.project_id || ""})`,
+        budgetVerified: false,
+        verificationTier: "OFFICIAL_API",
+        portalStatus: "verified",
+        language: inferredCountry === "ID" && /\bpengadaan|sistem|jaringan\b/i.test(title) ? "id" : "en",
+        contactEmails: extractEmailsFromText(noticeBody),
+        naicsOrCategory: `World Bank ${n.procurement_group || "ICB"} / Digital Systems`,
+        rawPayload: {
+          worldBankId: id,
+          projectId: n.project_id,
+          docSha256: computePayloadHashHex(`${id}|${title}|${deadlineRaw ?? ""}`),
+          buyerDomain: "worldbank.org",
+        },
+        fetchedAt,
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
  * Harvests live active Indonesian LPSE tenders from `pengadaan.info/lelang` and `/search?judul=...`
  * (strictly marking entries as `AGGREGATOR_ONLY` with `budgetVerified: false` while linking `.go.id` LPSE packets).
  */
@@ -2824,6 +3367,13 @@ export async function runCountryHarvest(
           });
           break;
 
+        case "us_naspo":
+          items = await harvestUsNaspoValuePoint(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
         case "us_apex_html":
         case "us_state_feed":
           items = await harvestUsApexOrHtml(src.url, {
@@ -2865,6 +3415,28 @@ export async function runCountryHarvest(
           items = await harvestIndiaRailtelTenders(src.url, {
             ...opts,
             sourceName: src.name,
+          });
+          break;
+
+        case "in_sebi_tenders":
+          items = await harvestIndiaSebiTenders(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "in_tendersplus":
+          items = await harvestIndiaTendersPlus(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "worldbank_procnotices":
+          items = await harvestWorldBankNotices(src.url, {
+            ...opts,
+            sourceName: src.name,
+            country: country === "ID" ? "ID" : "IN",
           });
           break;
 

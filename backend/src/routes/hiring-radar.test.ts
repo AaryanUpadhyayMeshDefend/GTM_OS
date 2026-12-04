@@ -189,3 +189,15 @@ test("getApifyScheduleStatus enforces >= 70h (3-day) cadence", async () => {
   const due = await getApifyScheduleStatus(makePoolWithHoursAgo(72));
   assert.equal(due.due, true);
 });
+
+test("GET /api/hiring-radar?signalKind=active_openings filters out historical exec news", async () => {
+  const { pool, queries } = makeMockPool();
+  const { req, url } = makeReq("GET", "/api/hiring-radar?signalKind=active_openings&windowDays=14");
+  const { res, getStatus } = makeRes();
+
+  await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+  assert.equal(getStatus(), 200);
+  const feedQ = queries.find((q) => q.sql.includes("FROM hiring_signals hs"));
+  assert.ok(feedQ);
+  assert.ok(feedQ.sql.includes("hs.signal_kind IN ('job_listing', 'career_page_job', 'linkedin_hiring_post', 'x_hiring_post')"));
+});

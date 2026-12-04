@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
@@ -54,11 +55,12 @@ function DraftStudioChooserContent() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-6 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1440px] space-y-6">
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            <CreatePublishBackLink className="mb-2" />
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
               Draft Studio
             </h1>
             <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-slate-500">
@@ -68,20 +70,20 @@ function DraftStudioChooserContent() {
 
           <div className="flex flex-wrap items-center gap-2">
             {selectedIds.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-800 shadow-2xs">
-                <Sparkles size={12} className="text-slate-600" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#4F46E5]">
+                <Sparkles size={12} className="text-[#4F46E5]" />
                 {selectedIds.length} Selected Article{selectedIds.length > 1 ? "s" : ""} Attached
               </span>
             )}
             <Link
               href="/blog-intelligence"
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
             >
-              <Bookmark size={12} className="text-slate-500" />
+              <Bookmark size={12} className="text-slate-400" />
               {savedCount === null ? "Loading saved..." : `${savedCount} Saved Blogs`}
             </Link>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600">
-              <FileText size={12} className="text-slate-500" />
+              <FileText size={12} className="text-slate-400" />
               {draftCount === null ? "Loading drafts..." : `${draftCount} Blog Drafts`}
             </span>
           </div>
@@ -94,11 +96,11 @@ function DraftStudioChooserContent() {
           {/* Newsletter Option */}
           <Link
             href={`/blog-intelligence/create-newsletter${refQuery}`}
-            className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-7 shadow-2xs transition-all hover:border-slate-900 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+            className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/85 bg-white p-7 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
           >
             <div>
               <div className="flex items-start justify-between gap-4">
-                <div className="flex size-16 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-900 transition-colors group-hover:border-slate-900 group-hover:bg-slate-900 group-hover:text-white">
+                <div className="flex size-16 items-center justify-center rounded-2xl border border-indigo-100 bg-[#EEF2FF] text-[#4F46E5] transition-colors group-hover:border-[#4F46E5] group-hover:bg-[#4F46E5] group-hover:text-white">
                   <Mail size={30} strokeWidth={1.75} />
                 </div>
                 <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
@@ -106,7 +108,7 @@ function DraftStudioChooserContent() {
                 </span>
               </div>
 
-              <h2 className="mt-6 text-xl font-bold tracking-tight text-slate-900">
+              <h2 className="mt-6 text-xl font-semibold tracking-tight text-slate-900">
                 Newsletter
               </h2>
               <p className="mt-1 text-xs font-medium text-slate-500">
@@ -118,18 +120,18 @@ function DraftStudioChooserContent() {
 
               <ul className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
                 <li className="flex items-center gap-2">
-                  <span className="size-1.5 rounded-full bg-slate-400" />
+                  <span className="size-1.5 rounded-full bg-indigo-400" />
                   {draftCount !== null ? `Add any of your ${draftCount} created blogs straight into the newsletter pad` : "Add your created blogs straight into the newsletter pad"}
                 </li>
                 <li className="flex items-center gap-2">
-                  <span className="size-1.5 rounded-full bg-slate-400" />
+                  <span className="size-1.5 rounded-full bg-indigo-400" />
                   Live Email HTML preview + interactive AI writing assistant
                 </li>
               </ul>
             </div>
 
             <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-4">
-              <span className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors group-hover:bg-slate-800">
+              <span className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white transition-colors group-hover:bg-slate-800">
                 Open Newsletter Composer
                 <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
               </span>
@@ -140,20 +142,20 @@ function DraftStudioChooserContent() {
           {/* Blogs Option */}
           <Link
             href={`/blog-intelligence/create-blog${refQuery}`}
-            className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-7 shadow-2xs transition-all hover:border-slate-900 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+            className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/85 bg-white p-7 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
           >
             <div>
               <div className="flex items-start justify-between gap-4">
-                <div className="flex size-16 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-900 transition-colors group-hover:border-slate-900 group-hover:bg-slate-900 group-hover:text-white">
+                <div className="flex size-16 items-center justify-center rounded-2xl border border-indigo-100 bg-[#EEF2FF] text-[#4F46E5] transition-colors group-hover:border-[#4F46E5] group-hover:bg-[#4F46E5] group-hover:text-white">
                   <PenSquare size={30} strokeWidth={1.75} />
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
                   <MessageSquare size={11} />
                   Writing Pad + AI Chat
                 </span>
               </div>
 
-              <h2 className="mt-6 text-xl font-bold tracking-tight text-slate-900">
+              <h2 className="mt-6 text-xl font-semibold tracking-tight text-slate-900">
                 Blogs
               </h2>
               <p className="mt-1 text-xs font-medium text-slate-500">
@@ -165,18 +167,18 @@ function DraftStudioChooserContent() {
 
               <ul className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
                 <li className="flex items-center gap-2">
-                  <span className="size-1.5 rounded-full bg-slate-400" />
+                  <span className="size-1.5 rounded-full bg-indigo-400" />
                   Full-width manual editor + instant Markdown preview &amp; saved drafts
                 </li>
                 <li className="flex items-center gap-2">
-                  <span className="size-1.5 rounded-full bg-slate-400" />
+                  <span className="size-1.5 rounded-full bg-indigo-400" />
                   Interactive AI research chat (never overwrites your pad)
                 </li>
               </ul>
             </div>
 
             <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-4">
-              <span className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors group-hover:bg-slate-800">
+              <span className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white transition-colors group-hover:bg-slate-800">
                 Open Blog Writing Pad
                 <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
               </span>

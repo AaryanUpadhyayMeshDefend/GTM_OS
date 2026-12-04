@@ -414,17 +414,17 @@ export function PeopleTrackerPage({ user }: { user: CurrentUser }) {
 
   return <>
     <DialogPrimitive.Root open={targetsOpen} onOpenChange={setTargetsOpen}>
-    <section className="min-h-screen bg-slate-50 px-4 py-5 text-slate-900 sm:px-6">
+    <section className="min-h-screen bg-[#F9FAFB] px-4 py-5 text-slate-900 sm:px-6">
       <div className="mx-auto max-w-[1440px]">
         <header className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
           <div>
             <Link href="/social-intelligence" className={`inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 ${focusClass}`}><ArrowLeft size={13} aria-hidden="true" />Back to Social Intelligence</Link>
-            <h1 className="mt-1.5 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">People Tracker</h1>
+            <h1 className="mt-1.5 text-[22px] font-semibold tracking-tight text-slate-900">People Tracker</h1>
             <p className="mt-0.5 text-xs text-slate-500">Executive Activity Monitoring across selected public LinkedIn profiles.</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => setTargetsOpen(true)} className={`h-8.5 rounded-md border-slate-200 bg-white px-3 text-xs shadow-2xs ${focusClass}`}><UsersRound size={13} aria-hidden="true" className="text-slate-500" />Targets<span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-700">{targets.length}</span></Button>
-            <Button onClick={startBackfill} disabled={backfillStarting || collectionRunning || backfillExists || dataLoading || !trackerStatus?.llmConfigured} className="h-8.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800 disabled:opacity-50 shadow-2xs">
+            <Button variant="outline" onClick={() => setTargetsOpen(true)} className={`h-8.5 rounded-lg border-slate-200 bg-white px-3 text-xs ${focusClass}`}><UsersRound size={13} aria-hidden="true" className="text-slate-400" />Targets<span className="rounded-full bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-mono text-[#4F46E5]">{targets.length}</span></Button>
+            <Button onClick={startBackfill} disabled={backfillStarting || collectionRunning || backfillExists || dataLoading || !trackerStatus?.llmConfigured} className="h-8.5 rounded-lg bg-slate-950 px-3 text-xs text-white hover:bg-slate-800 disabled:opacity-50">
               {backfillStarting || trackerStatus?.backfillRun && ["QUEUED", "RUNNING"].includes(trackerStatus.backfillRun.status) ? "Importing…" : backfillLabel}
             </Button>
           </div>

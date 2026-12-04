@@ -698,7 +698,7 @@ export function SuperIntelligenceConsole({
     <div
       className={
         mode === "page"
-          ? "min-h-screen bg-slate-50 px-4 py-5 sm:px-6 lg:px-8"
+          ? "min-h-screen bg-[#F9FAFB] px-4 py-5 sm:px-6 lg:px-8"
           : "flex h-full flex-col bg-white"
       }
     >
@@ -714,12 +714,12 @@ export function SuperIntelligenceConsole({
                   <span className="font-medium text-slate-800">Super Intelligence</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                  <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
                     {companyName} Super Intelligence
                   </h1>
                   <span
                     title={telemetry?.ragSummary || "Groq Multi-Query FTS + pg_trgm + Full Dossier Hydration"}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700"
                   >
                     <Sparkles size={11} />
                     Groq Multi-Query RAG · {totalRecords.toLocaleString()} Indexed Records
@@ -731,13 +731,13 @@ export function SuperIntelligenceConsole({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-xs">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
                   <button
                     type="button"
                     onClick={() => setConsoleView("chat")}
-                    className={`rounded px-3 py-1 font-medium transition-colors ${
+                    className={`rounded-md px-3 py-1 font-medium transition-colors ${
                       consoleView === "chat"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[#EEF2FF] text-[#4F46E5]"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -746,9 +746,9 @@ export function SuperIntelligenceConsole({
                   <button
                     type="button"
                     onClick={() => setConsoleView("search")}
-                    className={`rounded px-3 py-1 font-medium transition-colors ${
+                    className={`rounded-md px-3 py-1 font-medium transition-colors ${
                       consoleView === "search"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[#EEF2FF] text-[#4F46E5]"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -759,7 +759,7 @@ export function SuperIntelligenceConsole({
                 <Button
                   size="sm"
                   onClick={() => void createNewSession(threadVisibility)}
-                  className="h-8 gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
+                  className="h-8 gap-1.5 bg-slate-950 text-xs text-white hover:bg-slate-800"
                 >
                   <Plus size={13} />
                   New Thread

@@ -229,10 +229,17 @@ export function computeSignalDedupeKey(input: {
   canonicalUrl: string;
 }): string {
   const companyKey = normalizeCompanyKey(input.companyName) || normalizeRoleText(input.companyName) || "unknown";
-  // Social/news posts stay keyed by canonical URL unless merged via post similarity
-  if (input.signalKind === "linkedin_hiring_post" || input.signalKind === "x_hiring_post" || input.signalKind === "exec_hire_news") {
+  const roleEquiv = canonicalRoleEquivalenceKey(input.canonicalRoleTitle || input.rawTitle) || normalizeRoleText(input.rawTitle);
+  // Group executive appointment news across outlets for the same company + role within a 30-day period
+  if (input.signalKind === "exec_hire_news") {
+    const monthBucket = input.postedAt && !Number.isNaN(Date.parse(input.postedAt))
+      ? new Date(input.postedAt).toISOString().slice(0, 7)
+      : "recent";
+    return hashStringSha256(`exec_hire_news|${companyKey}|${roleEquiv || "exec"}|${monthBucket}`);
+  }
+  // Social posts stay keyed by canonical URL unless merged via post similarity
+  if (input.signalKind === "linkedin_hiring_post" || input.signalKind === "x_hiring_post") {
     return hashStringSha256(`${input.signalKind}|${companyKey}|${input.canonicalUrl || normalizeRoleText(input.rawTitle)}`);
   }
-  const roleEquiv = canonicalRoleEquivalenceKey(input.canonicalRoleTitle || input.rawTitle) || normalizeRoleText(input.rawTitle);
   return hashStringSha256(`job|${companyKey}|${roleEquiv}|${input.countryCode || "GLOBAL"}`);
 }

@@ -34,6 +34,7 @@ import {
   type HiringCompanyRow,
   type HiringKpis,
   type HiringRunRow,
+  type HiringScheduleInfo,
   type HiringSignal,
   type HiringSourceRow,
   type HiringTriageStatus,
@@ -84,10 +85,18 @@ const PLATFORM_OPTIONS: Array<[string, string]> = [
   ["greenhouse", "Greenhouse"],
   ["lever", "Lever"],
   ["ashby", "Ashby"],
+  ["smartrecruiters", "SmartRecruiters"],
+  ["workable", "Workable"],
   ["workday", "Workday"],
   ["usajobs", "USAJOBS"],
+  ["arbeitnow", "Arbeitnow"],
+  ["remotive", "Remotive"],
+  ["jobicy", "Jobicy"],
+  ["hacker_news", "Hacker News"],
+  ["wellfound", "Wellfound"],
   ["google_news", "Exec News"],
   ["x_twitter", "X / Twitter"],
+  ["web_search", "Web / ATS"],
 ];
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -213,7 +222,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   const [seniority, setSeniority] = useState("all");
   const [country, setCountry] = useState("ALL");
   const [workMode, setWorkMode] = useState("all");
-  const [windowDays, setWindowDays] = useState("30");
+  const [windowDays, setWindowDays] = useState("365");
   const [sort, setSort] = useState("newest");
   const [companyKeyFilter, setCompanyKeyFilter] = useState("");
   const [offset, setOffset] = useState(0);
@@ -226,6 +235,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   const [apifyModalOpen, setApifyModalOpen] = useState(false);
   const [sources, setSources] = useState<HiringSourceRow[]>([]);
   const [runs, setRuns] = useState<HiringRunRow[]>([]);
+  const [schedule, setSchedule] = useState<HiringScheduleInfo | null>(null);
+  const [baselineRun, setBaselineRun] = useState<Partial<HiringRunRow> | null>(null);
 
   // Sync states
   const [syncingFree, setSyncingFree] = useState(false);
@@ -324,10 +335,12 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
     try {
       const [srcData, runsData] = await Promise.all([
         apiJson<{ sources: HiringSourceRow[] }>("/api/hiring-radar/sources"),
-        apiJson<{ runs: HiringRunRow[] }>("/api/hiring-radar/runs"),
+        apiJson<{ runs: HiringRunRow[]; schedule?: HiringScheduleInfo; backfillRun?: Partial<HiringRunRow> | null }>("/api/hiring-radar/runs"),
       ]);
       setSources(srcData.sources ?? []);
       setRuns(runsData.runs ?? []);
+      setSchedule(runsData.schedule ?? null);
+      setBaselineRun(runsData.backfillRun ?? null);
     } catch {
       // non-fatal
     }
@@ -372,15 +385,43 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
     setSyncingFree(true);
     setNotice(null);
     try {
-      await apiJson<{ saved: number }>("/api/hiring-radar/sync", {
+      const res = await apiJson<{ saved: number; deduped?: number; errors?: string[] }>("/api/hiring-radar/sync", {
         method: "POST",
         body: JSON.stringify({ mode: "free_all" }),
       });
+      if (res.errors?.length) {
+        setNotice({ kind: "error", text: `Free sync finished with warnings (${res.saved} saved): ${res.errors[0]}` });
+      } else {
+        setNotice({ kind: "info", text: `Free sync complete: ${res.saved} new, ${res.deduped ?? 0} merged.` });
+      }
       await Promise.all([loadFeed({ silent: true }), loadMeta(), activeTab === "companies" ? loadCompanies() : Promise.resolve()]);
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Sync failed." });
     } finally {
       setSyncingFree(false);
+    }
+  }
+
+  async function runOneTimeYearBaseline() {
+    setSyncingApify(true);
+    setNotice(null);
+    try {
+      const res = await apiJson<{ status: string; saved?: number }>("/api/hiring-radar/sync", {
+        method: "POST",
+        body: JSON.stringify({ mode: "one_time_backfill" }),
+      });
+      setNotice({
+        kind: "info",
+        text:
+          res.status === "QUEUED"
+            ? "One-time 1-Year History + Active Hiring scrape started; daily auto-sync handles new hiring afterward."
+            : `1-Year Baseline ${res.status}: ${res.saved ?? 0} saved.`,
+      });
+      await Promise.all([loadMeta(), loadFeed({ silent: true })]);
+    } catch (err) {
+      setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not start 1-year baseline." });
+    } finally {
+      setSyncingApify(false);
     }
   }
 
@@ -550,7 +591,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
           seniority !== "all" ||
           country !== "ALL" ||
           workMode !== "all" ||
-          windowDays !== "30" ||
+          windowDays !== "365" ||
           sort !== "newest" ||
           companyKeyFilter,
       ),
@@ -566,7 +607,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
     setSeniority("all");
     setCountry("ALL");
     setWorkMode("all");
-    setWindowDays("30");
+    setWindowDays("365");
     setSort("newest");
     setCompanyKeyFilter("");
     setOffset(0);
@@ -575,13 +616,13 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   const activeSourcesCount = useMemo(() => sources.filter((s) => s.is_active).length, [sources]);
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         {/* MINIMAL EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/75 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">Hiring Radar</h1>
-            <p className="mt-1 text-xs text-slate-600">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Hiring Radar</h1>
+            <p className="mt-1 text-xs text-slate-500">
               Cyber resilience &amp; executive security hiring signals across job boards, social posts, and company ATS.
             </p>
           </div>
@@ -610,7 +651,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 size="sm"
                 onClick={() => setApifyModalOpen(true)}
                 disabled={syncingApify || Boolean(activeRun)}
-                className="gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
+                className="gap-1.5 bg-slate-950 text-xs text-white hover:bg-slate-800"
               >
                 {activeRun ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
                 {activeRun ? `Scanning (${activeRun.status})…` : "Scan Job Boards"}
@@ -624,6 +665,44 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
             Preview mode — sign in to save signals or run scans.
           </div>
         )}
+
+        {/* COMPACT SCHEDULE & 1-YEAR BASELINE STRIP */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-slate-600">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`size-2 rounded-full ${schedule?.freeAutoEnabled !== false ? "bg-emerald-500" : "bg-slate-300"}`} />
+              <span>Daily Auto-Sync: <strong>{schedule?.freeDailyAt || "06:30 IST"}</strong> (new hiring saved daily)</span>
+            </span>
+            <span className="text-slate-300">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`size-2 rounded-full ${baselineRun?.status === "SUCCEEDED" ? "bg-emerald-500" : "bg-amber-400"}`} />
+              <span>
+                1Y History + Active Baseline:{" "}
+                <strong>{baselineRun?.status === "SUCCEEDED" ? "Done" : baselineRun?.status || "Not run yet"}</strong>
+              </span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {runs.slice(0, 3).some((r) => `${r.error || ""} ${r.warning || ""}`.includes("403")) && (
+              <span className="text-[11px] text-amber-800">
+                Apify paid boards paused ($5/mo limit) — Free ATS &amp; Search active
+              </span>
+            )}
+            {canEdit && (!baselineRun || baselineRun.status === "FAILED") && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void runOneTimeYearBaseline()}
+                disabled={syncingApify || Boolean(activeRun)}
+                className="h-7 gap-1 border-indigo-200 bg-indigo-50/70 px-2.5 text-[11px] font-medium text-indigo-800 hover:bg-indigo-100"
+              >
+                <Sparkles size={11} />
+                Run 1-Time 1Y + Active Sync
+              </Button>
+            )}
+          </div>
+        </div>
 
         {/* 4 CLEAN KPI SUMMARY CARDS (Consistent with Cyber Incidents & RFP Radar) */}
         <section aria-label="Hiring Summary Counters" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
@@ -758,7 +837,40 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         {activeTab === "feed" || activeTab === "saved" ? (
           <div className="space-y-3">
             {/* CLEAN CONTAINED FILTER BAR (Zero overflow) */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="mr-1 text-[11px] font-medium text-slate-500">View:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignalKind("all");
+                    setWindowDays("365");
+                    setOffset(0);
+                  }}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                    signalKind === "all" && windowDays === "365"
+                      ? "border-slate-900 bg-slate-900 text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  Active + Past 1Y History
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignalKind("active_openings");
+                    setWindowDays("14");
+                    setOffset(0);
+                  }}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                    signalKind === "active_openings"
+                      ? "border-emerald-700 bg-emerald-700 text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  Current Active Openings Only
+                </button>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[220px] flex-1">
                   <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -830,7 +942,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   }}
                   className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >
-                  <option value="all">All Signal Types</option>
+                  <option value="active_openings">Active Hiring Only</option>
+                  <option value="all">All (incl. Exec News)</option>
                   <option value="job_listing">Job Listings</option>
                   <option value="linkedin_hiring_post">LinkedIn Posts</option>
                   <option value="career_page_job">Company ATS</option>
@@ -884,8 +997,10 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 >
                   <option value="1">Last 24h</option>
                   <option value="7">Last 7d</option>
+                  <option value="14">Last 14d</option>
                   <option value="30">Last 30d</option>
                   <option value="90">Last 90d</option>
+                  <option value="365">Last 1 Year</option>
                   <option value="0">All Time</option>
                 </select>
 
@@ -934,8 +1049,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 )}
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
+              <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
                   <div>
                     Showing{" "}
                     <span className="font-semibold text-slate-900">
@@ -950,7 +1065,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         disabled={offset === 0}
                         onClick={() => setOffset(Math.max(0, offset - limit))}
                         aria-label="Previous page"
-                        className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
                       >
                         <ChevronLeft size={13} />
                       </button>
@@ -959,7 +1074,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         disabled={offset + limit >= total}
                         onClick={() => setOffset(offset + limit)}
                         aria-label="Next page"
-                        className="grid size-7 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
                       >
                         <ChevronRight size={13} />
                       </button>
@@ -969,7 +1084,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
                 <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
                   <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50/95 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                    <thead className="border-b border-slate-100 bg-[#FAFAFB] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
                         <th className="w-[225px] xl:w-[250px] px-3 py-2.5">Company</th>
@@ -1265,11 +1380,13 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     </td>
                     <td className="px-3 py-2.5">
                       {src.last_error ? (
-                        <span className="text-[11px] text-amber-700" title={src.last_error}>
-                          Warning
-                        </span>
+                        <div className="max-w-xs truncate text-[11px] text-amber-700" title={src.last_error}>
+                          Warning: {src.last_error}
+                        </div>
                       ) : (
-                        <span className="text-[11px] text-emerald-700">Healthy</span>
+                        <span className="text-[11px] text-emerald-700">
+                          {src.last_ok_at ? `Healthy (${formatDate(src.last_ok_at)})` : "Healthy"}
+                        </span>
                       )}
                     </td>
                     <td className="px-4 py-2.5 text-right">

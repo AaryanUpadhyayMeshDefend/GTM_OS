@@ -108,13 +108,13 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
             <BarChart3 size={12} />
             Team Intelligence Metrics
           </div>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-1.5 text-[22px] font-semibold tracking-tight text-slate-900">
             GTM Throughput & Digests
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
@@ -126,7 +126,7 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
           <select
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.02)] outline-none focus:border-indigo-500"
           >
             <option value={7}>Last 7 days</option>
             <option value={30}>Last 30 days</option>
@@ -136,7 +136,7 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
             type="button"
             onClick={() => void load()}
             disabled={loading}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 hover:bg-slate-50"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             Refresh
@@ -155,22 +155,22 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
           { label: "Incidents Detected", val: funnel?.incidentsDetected ?? 0 },
           { label: "Saved Incidents", val: funnel?.incidentsSaved ?? 0 },
           { label: "14d Outreach Claimed", val: funnel?.outreachClaimed ?? 0 },
-          { label: "Replied / Won", val: funnel?.repliedOrWon ?? 0, accent: "text-emerald-700" },
+          { label: "Replied / Won", val: funnel?.repliedOrWon ?? 0, accent: "text-emerald-600" },
           { label: "Blogs Saved", val: funnel?.blogsSaved ?? 0 },
-          { label: "Drafts Approved", val: funnel?.draftsApproved ?? 0, accent: "text-orange-600" },
+          { label: "Drafts Approved", val: funnel?.draftsApproved ?? 0, accent: "text-[#4F46E5]" },
         ].map((card) => (
-          <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-3.5">
+          <div key={card.label} className="rounded-xl border border-slate-200/85 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div className="text-[11px] font-medium text-slate-500">{card.label}</div>
-            <div className={`mt-1 text-2xl font-bold ${card.accent || "text-slate-900"}`}>{card.val}</div>
+            <div className={`mt-1 text-2xl font-semibold ${card.accent || "text-slate-900"}`}>{card.val}</div>
           </div>
         ))}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Leaderboard */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-7 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <Trophy size={15} className="text-orange-500" />
+        <div className="rounded-xl border border-slate-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:col-span-7 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <Trophy size={15} className="text-[#4F46E5]" />
             Team Contribution Leaderboard ({days}d)
           </div>
           {loading ? (
@@ -182,7 +182,7 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
           ) : (
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
                   <th className="py-2 pr-3 font-semibold">Member</th>
                   <th className="py-2 pr-3 font-semibold">Dept</th>
                   <th className="py-2 pr-3 font-semibold text-right">Saves</th>
@@ -193,13 +193,13 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data?.leaderboard.map((row) => (
-                  <tr key={row.oid}>
+                  <tr key={row.oid} className="hover:bg-slate-50/70">
                     <td className="py-2.5 pr-3 font-semibold text-slate-900">{row.displayName}</td>
                     <td className="py-2.5 pr-3 text-slate-500">{row.department}</td>
                     <td className="py-2.5 pr-3 text-right">{row.saves}</td>
                     <td className="py-2.5 pr-3 text-right">{row.comments}</td>
                     <td className="py-2.5 pr-3 text-right">{row.claims}</td>
-                    <td className="py-2.5 text-right font-bold text-orange-600">{row.total}</td>
+                    <td className="py-2.5 text-right font-bold text-[#4F46E5]">{row.total}</td>
                   </tr>
                 ))}
               </tbody>
@@ -209,9 +209,9 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
 
         {/* Signal Mix + Digest Preferences */}
         <div className="space-y-4 lg:col-span-5">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Flame size={15} className="text-orange-500" />
+          <div className="rounded-xl border border-slate-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Flame size={15} className="text-[#4F46E5]" />
               Team Signal Reactions
             </div>
             {(["useful", "outreach", "content", "urgent"] as const).map((key) => {
@@ -224,17 +224,17 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
                     <span className="font-mono">{val}</span>
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div className="h-full rounded-full bg-orange-500" style={{ width: `${pct}%` }} />
+                    <div className="h-full rounded-full bg-[#4F46E5]" style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="rounded-xl border border-slate-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <BellRing size={15} className="text-orange-500" />
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <BellRing size={15} className="text-[#4F46E5]" />
                 My Digest & Alert Preferences
               </div>
               {savingPrefs && <LoaderCircle size={13} className="animate-spin text-slate-400" />}
@@ -255,7 +255,7 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
                     type="checkbox"
                     checked={prefs[item.key]}
                     onChange={() => void togglePref(item.key)}
-                    className="size-4 accent-orange-600"
+                    className="size-4 accent-[#4F46E5]"
                   />
                 </label>
               ))}
@@ -266,7 +266,7 @@ export function TeamAnalyticsClient({ isAdmin }: { isAdmin: boolean }) {
                 <button
                   type="button"
                   onClick={() => void runDigestNow()}
-                  className="inline-flex h-8.5 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-orange-600"
+                  className="inline-flex h-8.5 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-950 px-3 text-xs font-semibold text-white hover:bg-slate-800"
                 >
                   <Sparkles size={13} />
                   Trigger Morning Digest & Follow-Up Sweep Now
