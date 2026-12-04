@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
-export const RFP_SOURCES_SEED_VERSION = 3;
+export const RFP_SOURCES_SEED_VERSION = 4;
 
 export type RfpCountryCode = "US" | "IN" | "ID";
 export type RfpRecordKind = "ACTIVE_TENDER" | "PLAN_RUP";
@@ -15,6 +15,7 @@ export type RfpSourceType =
   | "us_state_feed"
   | "in_sbi_procurement"
   | "in_rbi_tenders"
+  | "in_bob_tenders"
   | "in_aggregator"
   | "in_gem_cppp_probe"
   | "id_pengadaan_info"
@@ -144,6 +145,17 @@ export function getDefaultRfpSources(env: NodeJS.ProcessEnv = process.env): RfpS
       seed_version: RFP_SOURCES_SEED_VERSION,
       lang: "en",
       notes: "Reserve Bank of India IT, Data Centre, Network Traffic Analysis & System RFPs with official rbidocs PDFs.",
+    },
+    {
+      name: "Bank of Baroda Corporate Office Tenders",
+      country: "IN",
+      source_type: "in_bob_tenders",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://bankofbaroda.bank.in/tenders/corporate-office",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "Bank of Baroda Corporate Office SIEM, VAPT, Server & IT Security RFPs with direct downloadable PDF packets.",
     },
     {
       name: "India GeM BidPlus Public Portal (Probe)",

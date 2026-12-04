@@ -353,7 +353,24 @@ export async function registerBackgroundSchedulers(input: {
 
     const runScheduledRfpCountryHarvest = async (country: RfpCountry, sourceIds?: string[]) => {
       const harvested = await runCountryHarvest(pool, country, { sourceIds });
-      for (const item of harvested.slice(0, 15)) {
+      // Interleave round-robin across portals so one large feed never starves smaller official portals
+      const buckets = new Map<string, typeof harvested>();
+      for (const item of harvested) {
+        const key = item.sourceName || item.sourceType;
+        const list = buckets.get(key) ?? [];
+        list.push(item);
+        buckets.set(key, list);
+      }
+      const balanced: typeof harvested = [];
+      const arrays = [...buckets.values()];
+      const maxLen = Math.max(0, ...arrays.map((a) => a.length));
+      for (let i = 0; i < maxLen && balanced.length < 80; i++) {
+        for (const arr of arrays) {
+          if (i < arr.length && balanced.length < 80) balanced.push(arr[i]);
+        }
+      }
+
+      for (const item of balanced) {
         const noticeKey = buildDeterministicNoticeKey({
           country: item.country,
           stableNoticeId: item.externalNoticeId ?? undefined,
@@ -386,8 +403,8 @@ export async function registerBackgroundSchedulers(input: {
 
     for (const [queueName, country, cronExpr] of [
       [rfpHarvestUsQueue, "US", "0 */2 * * *"],
-      [rfpHarvestInQueue, "IN", "0 */4 * * *"],
-      [rfpHarvestIdQueue, "ID", "30 */4 * * *"],
+      [rfpHarvestInQueue, "IN", "20 */2 * * *"],
+      [rfpHarvestIdQueue, "ID", "40 */2 * * *"],
     ] as const) {
       await boss.createQueue(queueName, {
         expireInSeconds: 1800,

@@ -31,6 +31,7 @@ import {
 } from "../lib/rfp-storage.js";
 import {
   harvestIndiaAggregators,
+  harvestIndiaBobTenders,
   harvestIndiaRbiTenders,
   harvestIndiaSbiTenders,
   harvestIndonesiaInaproc,
@@ -893,4 +894,32 @@ test("Real live harvesters strip nav chrome and parse SAM public, NYC City Recor
   assert.equal(pengItems[0].verificationTier, "AGGREGATOR_ONLY");
   assert.equal(pengItems[0].budgetVerified, false);
   assert.equal(pengItems[0].budgetAmount, 292_715_325);
+
+  // Bank of Baroda Corporate Office HTML + Detail Page PDFs + Noise/Expired Filter
+  const bobListHtml = `
+    <a href="/tenders/corporate-office/rfp-for-renewal-of-amc-of-ibm-qradar-network-insight-qni-tool-28-12">RFP for Renewal of AMC of IBM Qradar Network Insight (QNI) Tool</a>
+    <a href="/tenders/corporate-office/maintenance-contract-of-addressable-fire-alarm-system">Maintenance Contract of Addressable Fire Alarm System at Sun Tower</a>
+    <a href="/tenders/corporate-office/old-siem-archived">RFP for Old SIEM (Archived)</a>
+  `;
+  const bobDetailHtml = `
+    <main>
+      Publish Date: November 25, 2026
+      Last Date of Submission: December 28, 2026
+      <a href="/-/media/Project/BOB/CountryWebsites/India/tenders2/2026/26-12/RFP-QRadar.pdf">RFP.pdf</a>
+    </main>
+  `;
+  const bobItems = await harvestIndiaBobTenders("https://bankofbaroda.bank.in/tenders/corporate-office", {
+    dnsLookup: publicDnsMock,
+    now: new Date("2026-12-01T00:00:00Z"),
+    fetchFn: async (input) => {
+      const u = String(input);
+      if (u.includes("qradar")) return new Response(bobDetailHtml, { status: 200 });
+      return new Response(bobListHtml, { status: 200 });
+    },
+  });
+  assert.equal(bobItems.length, 1);
+  assert.equal(bobItems[0].country, "IN");
+  assert.equal(bobItems[0].verificationTier, "OFFICIAL_PORTAL");
+  assert.equal(bobItems[0].pdfUrls.length, 1);
+  assert.match(bobItems[0].pdfUrls[0], /RFP-QRadar\.pdf/);
 });

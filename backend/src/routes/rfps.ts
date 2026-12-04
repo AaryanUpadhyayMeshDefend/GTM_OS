@@ -812,7 +812,6 @@ export async function handleRfpRoutes(input: {
            count(*) FILTER (
              WHERE o.archived_at IS NULL
                AND ${effectivePortalStatusSql("o")} NOT IN ('deadline_passed', 'cancelled')
-               AND o.fit_route <> 'ARCHIVED_NO_FIT'
            )::int AS active_open,
            count(*) FILTER (
              WHERE o.archived_at IS NULL
@@ -1064,7 +1063,7 @@ export async function handleRfpRoutes(input: {
         country: z.enum(["US", "IN", "ID", "ALL"]).default("ALL"),
         sourceIds: z.array(z.string().min(1)).max(30).optional(),
         async: z.boolean().optional().default(false),
-        maxItems: z.number().int().min(1).max(40).optional().default(20),
+        maxItems: z.number().int().min(1).max(200).optional().default(90),
         deepRead: z.boolean().optional().default(true),
         mockLlm: z.boolean().optional(),
       })
@@ -1136,7 +1135,7 @@ export async function handleRfpRoutes(input: {
         parsed.data.deepRead !== false &&
         res.opportunity.deep_analysis_status !== "completed" &&
         (hasAttachment || res.opportunity.fit_score >= 35) &&
-        deepReadCandidates.length < 6
+        deepReadCandidates.length < 15
       ) {
         deepReadCandidates.push(res.opportunity.id);
       }

@@ -774,10 +774,10 @@ function isOfficialDomain(rawUrl: string): boolean {
 }
 
 const IT_CYBER_INCLUDE_RE =
-  /\b(cyber(?:security)?|ransomware|backup|disaster\s+recovery|immutab\w+|cleanroom|resilien\w+|soc|siem|edr|xdr|ngfw|firewall|intrusion|vapt|vulnerability|varonis|veeam|rubrik|cohesity|commvault|software|information\s+technology|information\s+system|system\s+security|network\s+traffic|network|cloud|server|storage|it[\s-]+(?:support|services|infrastructure|security|system|network|partner|quality|tech)|pemulihan|keamanan\s+siber|keamanan\s+informasi|jaringan|komputer|sistem\s+informasi|alat\s+pengolah\s+data|aplikasi|perangkat\s+lunak|ti|tik)\b/i;
+  /\b(cyber(?:security)?|ransomware|backup|disaster\s+recovery|data\s+recovery|business\s+continuity|immutab\w+|cleanroom|resilien\w+|zero\s*trust|penetration\s+test(?:ing)?|incident\s+response|soc|siem|edr|xdr|ngfw|firewall|intrusion|vapt|vulnerability|varonis|veeam|rubrik|cohesity|commvault|qradar|splunk|sentinel|crowdstrike|palo\s+alto|exadata|software|information\s+technology|information\s+system|system\s+security|network\s+traffic|network|cloud|server|storage|load\s+testing|it[\s-]+(?:support|services|infrastructure|security|system|network|partner|quality|tech)|pemulihan|keamanan\s+siber|keamanan\s+informasi|server\s+virtualisasi|pusat\s+data|data\s+center|jaringan\s+komputer|komputer|sistem\s+informasi|alat\s+pengolah\s+data|aplikasi|perangkat\s+lunak|ti|tik)\b/i;
 
 const PHYSICAL_NOISE_EXCLUDE_RE =
-  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|gabah|jalan\/gang|korsik|pju\s+kwh|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso|water\s+supply|debris\s+management|bulk\s+fuel|(?:fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?|storage\s+tanks?|standoff\s+defeat|explosive\s+hazards?|munitions|ordnance|ammunition|facility\s+maintenance|dredging|demolition|roof\s+replacement|bridge\s+repair|gem\s*\|\s*all\s+bids|all\s+bids\s+on\s+gem)\b/i;
+  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|sewage|pumping\s+station|gabah|jalan\/gang|korsik|pju\s+kwh|jasa\s+keamanan|tenaga\s+keamanan|keamanan\s+dan\s+parkir|jaringan\s+distribusi\s+air|jaringan\s+listrik|jaringan\s+irigasi|radar\s+cuaca|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso|water\s+supply|debris\s+management|bulk\s+fuel|(?:fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?|storage\s+tanks?|standoff\s+defeat|explosive\s+hazards?|munitions|ordnance|ammunition|facility\s+maintenance|dredging|demolition|roof\s+replacement|bridge\s+repair|fire\s+alarm\s+system|e-scrap|precision\s+air\s+conditioners|architectural\s+consultancy|collection\/recovery\s+in\s+sma|gem\s*\|\s*all\s+bids|all\s+bids\s+on\s+gem)\b/i;
 
 function stripAmbiguousPhysicalTerms(text: string): string {
   return text
@@ -828,73 +828,119 @@ function computePayloadHashHex(input: string): string {
  * (zero API key required) and enriches matching IT/Cyber opportunities from SAM.gov's detail endpoint.
  */
 export async function harvestUsSamPublic(
-  sourceUrl = "https://sam.gov/api/prod/sgs/v1/search/?index=opp&page=0&size=25&sort=-modifiedDate&is_active=true",
-  opts?: HarvesterNetworkOpts & { sourceName?: string; queries?: string[] },
+  sourceUrl = "https://sam.gov/api/prod/sgs/v1/search/?index=opp&page=0&size=40&sort=-modifiedDate&is_active=true",
+  opts?: HarvesterNetworkOpts & { sourceName?: string; queries?: string[]; maxItems?: number },
 ): Promise<RawHarvestedOpportunity[]> {
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
-  const queries = opts?.queries ?? ["cybersecurity", "backup", "disaster recovery", "network security"];
+  const hasCustomQueries = Array.isArray(opts?.queries) && opts.queries.length > 0;
+  const queries = opts?.queries ?? [
+    "cybersecurity",
+    "\"zero trust\"",
+    "\"disaster recovery\"",
+    "\"incident response\"",
+    "\"backup\"",
+    "SOC",
+    "firewall",
+    "SIEM",
+    "vulnerability",
+    "\"cloud security\"",
+  ];
+  const maxItems = Math.min(Math.max(1, opts?.maxItems ?? 70), 120);
+  const maxPagesPerQuery = hasCustomQueries ? 1 : 2;
   const seenIds = new Set<string>();
   const collected: RawHarvestedOpportunity[] = [];
   const baseUrl = new URL(sourceUrl);
 
+  const candidates: Array<{ item: Record<string, any>; oppId: string; title: string; rawDesc: string }> = [];
+
   for (const q of queries) {
-    const searchUrl = new URL(baseUrl.toString());
-    searchUrl.searchParams.set("index", "opp");
-    searchUrl.searchParams.set("page", "0");
-    searchUrl.searchParams.set("size", "15");
-    searchUrl.searchParams.set("sort", "-modifiedDate");
-    searchUrl.searchParams.set("is_active", "true");
-    searchUrl.searchParams.set("q", q);
+    for (let page = 0; page < maxPagesPerQuery; page++) {
+      const searchUrl = new URL(baseUrl.toString());
+      searchUrl.searchParams.set("index", "opp");
+      searchUrl.searchParams.set("page", String(page));
+      searchUrl.searchParams.set("size", hasCustomQueries ? "25" : "40");
+      searchUrl.searchParams.set("sort", "-modifiedDate");
+      searchUrl.searchParams.set("is_active", "true");
+      searchUrl.searchParams.set("q", q);
 
-    let res;
-    try {
-      res = await ssrfSafeFetch(searchUrl.toString(), {
-        fetchFn: opts?.fetchFn,
-        dnsLookup: opts?.dnsLookup,
-        timeoutMs: opts?.timeoutMs ?? 12_000,
-        maxBytes: opts?.maxBytes,
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-          Accept: "*/*",
-        },
-      });
-    } catch {
-      continue;
+      let res;
+      try {
+        res = await ssrfSafeFetch(searchUrl.toString(), {
+          fetchFn: opts?.fetchFn,
+          dnsLookup: opts?.dnsLookup,
+          timeoutMs: opts?.timeoutMs ?? 12_000,
+          maxBytes: opts?.maxBytes,
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Accept: "*/*",
+          },
+        });
+      } catch {
+        break;
+      }
+
+      if (!res.ok) break;
+      let rows: Array<Record<string, any>> = [];
+      try {
+        const json = JSON.parse(res.body.toString("utf8"));
+        rows = Array.isArray(json?._embedded?.results) ? json._embedded.results : [];
+      } catch {
+        break;
+      }
+      if (rows.length === 0) break;
+
+      for (const item of rows) {
+        const oppId = String(item._id ?? "").trim();
+        if (!oppId || seenIds.has(oppId)) continue;
+        const title = stripHtml(String(item.title ?? ""), 240);
+        const rawDesc = stripHtml(String(item.descriptions?.[0]?.content ?? ""), 1200);
+        const combined = `${title} ${rawDesc} ${JSON.stringify(item.naics ?? [])} ${JSON.stringify(item.psc ?? [])}`;
+        if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined)) continue;
+
+        const naicsCodes = Array.isArray(item.naics)
+          ? item.naics.map((n: any) => String(n?.code ?? "").trim()).filter(Boolean)
+          : [];
+        const pscCodes = Array.isArray(item.psc)
+          ? item.psc.map((p: any) => String(p?.code ?? p ?? "").trim()).filter(Boolean)
+          : [];
+        const naicsPscJson = `${naicsCodes.join(" ")} ${pscCodes.join(" ")}`;
+        const disambiguatedTitle = stripAmbiguousPhysicalTerms(title);
+        const disambiguatedDesc = stripAmbiguousPhysicalTerms(rawDesc);
+
+        const isMechanicalOrCivilNaics =
+          naicsCodes.some((c) => /^(?:236|237|238|332|333|336|488|562)/.test(c)) &&
+          !IT_CYBER_INCLUDE_RE.test(disambiguatedTitle);
+        if (isMechanicalOrCivilNaics) continue;
+
+        const isIt =
+          IT_CYBER_INCLUDE_RE.test(disambiguatedTitle) ||
+          IT_CYBER_INCLUDE_RE.test(disambiguatedDesc) ||
+          /\b(541511|541512|541513|541519|518210|D302|D307|D310|D318|D399|7030)\b/i.test(naicsPscJson);
+        if (!isIt) continue;
+
+        const deadlineRaw = item.responseDate ? String(item.responseDate) : null;
+        const parsedDeadline = parseProcurementDateToUtc(deadlineRaw, "US");
+        if (parsedDeadline && new Date(parsedDeadline).getTime() < now.getTime()) continue;
+
+        seenIds.add(oppId);
+        candidates.push({ item, oppId, title, rawDesc });
+        if (candidates.length >= maxItems) break;
+      }
+
+      if (candidates.length >= maxItems || rows.length < (hasCustomQueries ? 25 : 40)) break;
     }
+    if (candidates.length >= maxItems) break;
+  }
 
-    if (!res.ok) continue;
-    let rows: Array<Record<string, any>> = [];
-    try {
-      const json = JSON.parse(res.body.toString("utf8"));
-      rows = Array.isArray(json?._embedded?.results) ? json._embedded.results : [];
-    } catch {
-      continue;
-    }
-
-    for (const item of rows) {
-      const oppId = String(item._id ?? "").trim();
-      if (!oppId || seenIds.has(oppId)) continue;
-      const title = stripHtml(String(item.title ?? ""), 240);
-      const rawDesc = stripHtml(String(item.descriptions?.[0]?.content ?? ""), 900);
-      const combined = `${title} ${rawDesc} ${JSON.stringify(item.naics ?? [])} ${JSON.stringify(item.psc ?? [])}`;
-      if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined)) continue;
-      const naicsPscJson = JSON.stringify(item.naics ?? []) + JSON.stringify(item.psc ?? []);
-      const disambiguatedTitle = stripAmbiguousPhysicalTerms(title);
-      const isIt =
-        IT_CYBER_INCLUDE_RE.test(disambiguatedTitle) ||
-        /\b(541512|541513|541519|518210|D310|D318|7030)\b/i.test(naicsPscJson);
-      if (!isIt) continue;
-
-      seenIds.add(oppId);
-      let contactEmails: string[] = [];
-      let detailDesc = rawDesc;
-      const pdfUrls: string[] = [];
-      let samDetailObj: Record<string, any> | undefined;
-
-      // Enrich top matches with official SAM.gov opportunity detail JSON (POC email & description)
-      if (collected.length < 8) {
+  // Enrich top 28 candidates concurrently in batches of 4 so SAM resourceLinks & POCs populate quickly
+  const detailMap = new Map<string, Record<string, any>>();
+  const enrichTargets = candidates.slice(0, 28);
+  for (let i = 0; i < enrichTargets.length; i += 4) {
+    const batch = enrichTargets.slice(i, i + 4);
+    await Promise.all(
+      batch.map(async ({ oppId }) => {
         try {
           const detRes = await ssrfSafeFetch(
             `https://sam.gov/api/prod/opps/v2/opportunities/${encodeURIComponent(oppId)}`,
@@ -910,73 +956,79 @@ export async function harvestUsSamPublic(
             },
           );
           if (detRes.ok) {
-            const det = JSON.parse(detRes.body.toString("utf8"));
-            samDetailObj = det;
-            const pocs = Array.isArray(det?.data2?.pointOfContact)
-              ? det.data2.pointOfContact
-              : Array.isArray(det?.pointOfContact)
-                ? det.pointOfContact
-                : [];
-            contactEmails = pocs
-              .map((p: any) => String(p?.email ?? "").trim())
-              .filter((e: string) => e.includes("@"));
-            const richBody = stripHtml(
-              String(det?.description?.[0]?.body ?? det?.data2?.description ?? ""),
-              6_000,
-            );
-            if (richBody) detailDesc = richBody;
-            const links = Array.isArray(det?.data2?.resourceLinks) ? det.data2.resourceLinks : [];
-            for (const l of links) {
-              const safe = toSafePublicHttpUrl(String(typeof l === "string" ? l : l?.url ?? ""), "https://sam.gov");
-              if (safe && !pdfUrls.includes(safe)) pdfUrls.push(safe);
-            }
+            detailMap.set(oppId, JSON.parse(detRes.body.toString("utf8")));
           }
         } catch {
           // Keep base search payload cleanly
         }
+      }),
+    );
+  }
+
+  for (const { item, oppId, title, rawDesc } of candidates) {
+    let contactEmails: string[] = [];
+    let detailDesc = rawDesc;
+    const pdfUrls: string[] = [];
+    const samDetailObj = detailMap.get(oppId);
+
+    if (samDetailObj) {
+      const pocs = Array.isArray(samDetailObj?.data2?.pointOfContact)
+        ? samDetailObj.data2.pointOfContact
+        : Array.isArray(samDetailObj?.pointOfContact)
+          ? samDetailObj.pointOfContact
+          : [];
+      contactEmails = pocs
+        .map((p: any) => String(p?.email ?? "").trim())
+        .filter((e: string) => e.includes("@"));
+      const richBody = stripHtml(
+        String(samDetailObj?.description?.[0]?.body ?? samDetailObj?.data2?.description ?? ""),
+        6_000,
+      );
+      if (richBody) detailDesc = richBody;
+      const links = Array.isArray(samDetailObj?.data2?.resourceLinks) ? samDetailObj.data2.resourceLinks : [];
+      for (const l of links) {
+        const safe = toSafePublicHttpUrl(String(typeof l === "string" ? l : l?.url ?? ""), "https://sam.gov");
+        if (safe && !pdfUrls.includes(safe)) pdfUrls.push(safe);
       }
-
-      if (PHYSICAL_NOISE_EXCLUDE_RE.test(`${title} ${detailDesc}`)) continue;
-      const buyerOrg = formatSamBuyerOrg(item, samDetailObj);
-      const solNum = String(item.solicitationNumber ?? oppId).trim();
-      const deadlineRaw = item.responseDate ? String(item.responseDate) : null;
-      const officialViewUrl = `https://sam.gov/opp/${encodeURIComponent(oppId)}/view`;
-      const payloadHash = computePayloadHashHex(`${oppId}|${solNum}|${detailDesc}|${deadlineRaw ?? ""}`);
-
-      collected.push({
-        sourceName: opts?.sourceName ?? "SAM.gov Public Opportunities Search",
-        sourceType: "us_sam_public",
-        country: "US",
-        recordKind: "ACTIVE_TENDER",
-        externalNoticeId: solNum,
-        title,
-        buyerOrg,
-        summary: detailDesc || `${title} — Solicitation ${solNum} on SAM.gov`,
-        sourceUrl: officialViewUrl,
-        pdfUrls,
-        postedAt: parseProcurementDateToUtc(item.publishDate ? String(item.publishDate) : null, "US"),
-        deadlineAt: parseProcurementDateToUtc(deadlineRaw, "US"),
-        deadlineRaw,
-        budgetAmount: null,
-        budgetCurrency: null,
-        budgetRaw: "See SAM.gov solicitation",
-        budgetVerified: false,
-        verificationTier: "OFFICIAL_API",
-        portalStatus: "verified",
-        language: "en",
-        contactEmails,
-        naicsOrCategory: item.naics?.[0]?.code ? String(item.naics[0].code) : null,
-        rawPayload: {
-          samId: oppId,
-          docSha256: payloadHash,
-          buyerDomain: "sam.gov",
-        },
-        fetchedAt,
-      });
-
-      if (collected.length >= 12) break;
     }
-    if (collected.length >= 12) break;
+
+    if (PHYSICAL_NOISE_EXCLUDE_RE.test(`${title} ${detailDesc}`)) continue;
+    const buyerOrg = formatSamBuyerOrg(item, samDetailObj);
+    const solNum = String(item.solicitationNumber ?? oppId).trim();
+    const deadlineRaw = item.responseDate ? String(item.responseDate) : null;
+    const officialViewUrl = `https://sam.gov/opp/${encodeURIComponent(oppId)}/view`;
+    const payloadHash = computePayloadHashHex(`${oppId}|${solNum}|${detailDesc}|${deadlineRaw ?? ""}`);
+
+    collected.push({
+      sourceName: opts?.sourceName ?? "SAM.gov Public Opportunities Search",
+      sourceType: "us_sam_public",
+      country: "US",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: solNum,
+      title,
+      buyerOrg,
+      summary: detailDesc || `${title} — Solicitation ${solNum} on SAM.gov`,
+      sourceUrl: officialViewUrl,
+      pdfUrls,
+      postedAt: parseProcurementDateToUtc(item.publishDate ? String(item.publishDate) : null, "US"),
+      deadlineAt: parseProcurementDateToUtc(deadlineRaw, "US"),
+      deadlineRaw,
+      budgetAmount: null,
+      budgetCurrency: null,
+      budgetRaw: "See SAM.gov solicitation",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_API",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails,
+      naicsOrCategory: item.naics?.[0]?.code ? String(item.naics[0].code) : null,
+      rawPayload: {
+        samId: oppId,
+        docSha256: payloadHash,
+        buyerDomain: "sam.gov",
+      },
+      fetchedAt,
+    });
   }
 
   return collected;
@@ -991,14 +1043,16 @@ export async function harvestUsNycCityRecord(
 ): Promise<RawHarvestedOpportunity[]> {
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
-  const terms = ["software", "security", "network", "technology"];
+  const todayStr = now.toISOString().slice(0, 10);
+  const terms = ["cybersecurity", "software", "security", "network", "cloud", "backup", "system"];
   const seen = new Set<string>();
   const out: RawHarvestedOpportunity[] = [];
 
   for (const term of terms) {
     const u = new URL(sourceUrl);
-    u.searchParams.set("$limit", "10");
-    u.searchParams.set("$order", "due_date DESC");
+    u.searchParams.set("$limit", "25");
+    u.searchParams.set("$order", "due_date ASC");
+    u.searchParams.set("$where", `due_date >= '${todayStr}T00:00:00' AND due_date < '2035-01-01T00:00:00'`);
     u.searchParams.set("type_of_notice_description", "Solicitation");
     u.searchParams.set("$q", term);
 
@@ -1086,9 +1140,9 @@ export async function harvestUsNycCityRecord(
         fetchedAt,
       });
 
-      if (out.length >= 10) break;
+      if (out.length >= 30) break;
     }
-    if (out.length >= 10) break;
+    if (out.length >= 30) break;
   }
 
   return out;
@@ -1103,74 +1157,82 @@ export async function harvestUsGrantsGov(
 ): Promise<RawHarvestedOpportunity[]> {
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
-
-  let res;
-  try {
-    res = await ssrfSafeFetch(sourceUrl, {
-      method: "POST",
-      fetchFn: opts?.fetchFn,
-      dnsLookup: opts?.dnsLookup,
-      timeoutMs: opts?.timeoutMs ?? 12_000,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "User-Agent": DEFAULT_UA,
-      },
-      body: JSON.stringify({ rows: 8, keyword: "cybersecurity", oppStatuses: "posted" }),
-    });
-  } catch {
-    return [];
-  }
-
-  if (!res.ok) return [];
-  let hits: Array<Record<string, any>> = [];
-  try {
-    const json = JSON.parse(res.body.toString("utf8"));
-    hits = Array.isArray(json?.data?.oppHits) ? json.data.oppHits : [];
-  } catch {
-    return [];
-  }
-
+  const keywords = ["cybersecurity", "cyber resilience", "information security"];
+  const seenIds = new Set<string>();
   const out: RawHarvestedOpportunity[] = [];
-  for (const h of hits) {
-    const id = String(h.id ?? "").trim();
-    const num = String(h.number ?? id).trim();
-    const title = stripHtml(String(h.title ?? ""), 240);
-    if (!id || !title || !IT_CYBER_INCLUDE_RE.test(title)) continue;
-    const closeDateRaw = typeof h.closeDate === "string" && h.closeDate.trim() ? h.closeDate.trim() : null;
-    const parsedClose = closeDateRaw ? parseProcurementDateToUtc(closeDateRaw, "US") : null;
-    if (parsedClose && new Date(parsedClose).getTime() < now.getTime()) continue;
 
-    out.push({
-      sourceName: opts?.sourceName ?? "Grants.gov Federal Cyber Grants API",
-      sourceType: "us_grants_gov",
-      country: "US",
-      recordKind: "ACTIVE_TENDER",
-      externalNoticeId: num,
-      title,
-      buyerOrg: String(h.agency ?? h.agencyCode ?? "US Federal Agency").trim(),
-      summary: `Federal Grants.gov Opportunity ${num} — ${title}`,
-      sourceUrl: `https://www.grants.gov/search-results-detail/${encodeURIComponent(id)}`,
-      pdfUrls: [],
-      postedAt: h.openDate ? parseProcurementDateToUtc(String(h.openDate), "US") : null,
-      deadlineAt: parsedClose,
-      deadlineRaw: closeDateRaw ? `${closeDateRaw} EST` : null,
-      budgetAmount: null,
-      budgetCurrency: null,
-      budgetRaw: "Federal grant ceiling",
-      budgetVerified: false,
-      verificationTier: "OFFICIAL_API",
-      portalStatus: "verified",
-      language: "en",
-      contactEmails: [],
-      naicsOrCategory: null,
-      rawPayload: {
-        grantsId: id,
-        docSha256: computePayloadHashHex(`${id}|${num}|${title}`),
-        buyerDomain: "grants.gov",
-      },
-      fetchedAt,
-    });
+  for (const keyword of keywords) {
+    let res;
+    try {
+      res = await ssrfSafeFetch(sourceUrl, {
+        method: "POST",
+        fetchFn: opts?.fetchFn,
+        dnsLookup: opts?.dnsLookup,
+        timeoutMs: opts?.timeoutMs ?? 12_000,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": DEFAULT_UA,
+        },
+        body: JSON.stringify({ rows: 35, keyword, oppStatuses: "posted" }),
+      });
+    } catch {
+      continue;
+    }
+
+    if (!res.ok) continue;
+    let hits: Array<Record<string, any>> = [];
+    try {
+      const json = JSON.parse(res.body.toString("utf8"));
+      hits = Array.isArray(json?.data?.oppHits) ? json.data.oppHits : [];
+    } catch {
+      continue;
+    }
+
+    for (const h of hits) {
+      const id = String(h.id ?? "").trim();
+      const num = String(h.number ?? id).trim();
+      const title = stripHtml(String(h.title ?? ""), 240);
+      if (!id || seenIds.has(id) || !title || !IT_CYBER_INCLUDE_RE.test(title)) continue;
+      const closeDateRaw = typeof h.closeDate === "string" && h.closeDate.trim() ? h.closeDate.trim() : null;
+      const parsedClose = closeDateRaw ? parseProcurementDateToUtc(closeDateRaw, "US") : null;
+      if (parsedClose && new Date(parsedClose).getTime() < now.getTime()) continue;
+
+      seenIds.add(id);
+      out.push({
+        sourceName: opts?.sourceName ?? "Grants.gov Federal Cyber Grants API",
+        sourceType: "us_grants_gov",
+        country: "US",
+        recordKind: "ACTIVE_TENDER",
+        externalNoticeId: num,
+        title,
+        buyerOrg: String(h.agency ?? h.agencyCode ?? "US Federal Agency").trim(),
+        summary: `Federal Grants.gov Opportunity ${num} — ${title}`,
+        sourceUrl: `https://www.grants.gov/search-results-detail/${encodeURIComponent(id)}`,
+        pdfUrls: [],
+        postedAt: h.openDate ? parseProcurementDateToUtc(String(h.openDate), "US") : null,
+        deadlineAt: parsedClose,
+        deadlineRaw: closeDateRaw ? `${closeDateRaw} EST` : null,
+        budgetAmount: null,
+        budgetCurrency: null,
+        budgetRaw: "Federal grant ceiling",
+        budgetVerified: false,
+        verificationTier: "OFFICIAL_API",
+        portalStatus: "verified",
+        language: "en",
+        contactEmails: [],
+        naicsOrCategory: null,
+        rawPayload: {
+          grantsId: id,
+          docSha256: computePayloadHashHex(`${id}|${num}|${title}`),
+          buyerDomain: "grants.gov",
+        },
+        fetchedAt,
+      });
+
+      if (out.length >= 25) break;
+    }
+    if (out.length >= 25) break;
   }
 
   return out;
@@ -1275,7 +1337,7 @@ export async function harvestIndiaSbiTenders(
       fetchedAt,
     });
 
-    if (out.length >= 10) break;
+    if (out.length >= 30) break;
   }
 
   return out;
@@ -1367,32 +1429,187 @@ export async function harvestIndiaRbiTenders(
       fetchedAt,
     });
 
-    if (out.length >= 8) break;
+    if (out.length >= 25) break;
   }
 
   return out;
 }
 
 /**
- * Harvests live active Indonesian LPSE tenders from `pengadaan.info/lelang`
+ * Harvests live IT / SIEM / VAPT / Server tenders from Bank of Baroda Corporate Office (`bankofbaroda.bank.in/tenders/corporate-office`).
+ */
+export async function harvestIndiaBobTenders(
+  sourceUrl = "https://bankofbaroda.bank.in/tenders/corporate-office",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes ?? 6 * 1024 * 1024,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      Accept: "text/html,*/*",
+    },
+  });
+  if (!res.ok) throw new Error(`Bank of Baroda Tenders HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const seen = new Set<string>();
+  const linkCandidates: Array<{ url: string; title: string; slug: string }> = [];
+
+  for (const m of html.matchAll(/<a[^>]+href=["']([^"']*\/tenders\/corporate-office\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const rawHref = m[1];
+    if (/archived/i.test(rawHref)) continue;
+    const safeUrl = toSafePublicHttpUrl(rawHref, "https://bankofbaroda.bank.in");
+    if (!safeUrl || seen.has(safeUrl)) continue;
+    const title = stripHtml(m[2], 240);
+    if (!title || title.length < 15) continue;
+    if (PHYSICAL_NOISE_EXCLUDE_RE.test(title) || !IT_CYBER_INCLUDE_RE.test(title)) continue;
+    seen.add(safeUrl);
+    const slug = new URL(safeUrl).pathname.split("/").filter(Boolean).pop() ?? "";
+    linkCandidates.push({ url: safeUrl, title, slug });
+    if (linkCandidates.length >= 16) break;
+  }
+
+  const out: RawHarvestedOpportunity[] = [];
+  for (let i = 0; i < linkCandidates.length; i += 3) {
+    const batch = linkCandidates.slice(i, i + 3);
+    const results = await Promise.all(
+      batch.map(async ({ url: detailUrl, title, slug }) => {
+        let publishDate: string | null = null;
+        let closeDate: string | null = null;
+        let pdfUrls: string[] = [];
+        let cleanDetail = title;
+
+        try {
+          const detRes = await ssrfSafeFetch(detailUrl, {
+            fetchFn: opts?.fetchFn,
+            dnsLookup: opts?.dnsLookup,
+            timeoutMs: 12_000,
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+              Accept: "text/html,*/*",
+            },
+          });
+          if (detRes.ok) {
+            const detHtml = detRes.body.toString("utf8");
+            const mainText = detHtml
+              .replace(/<header[\s\S]*?<\/header>/gi, " ")
+              .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+              .replace(/<footer[\s\S]*?<\/footer>/gi, " ");
+            cleanDetail = stripHtml(mainText, 900) || title;
+
+            const pubMatch = /Publish\s+Date\s*:\s*([A-Za-z]+\s+\d{1,2},?\s+20\d{2}|\d{1,2}[-/]\w+[-/]20\d{2})/i.exec(cleanDetail);
+            const closeMatch = /Last\s+Date\s+(?:of|for)\s+Submission\s*:\s*([A-Za-z]+\s+\d{1,2},?\s+20\d{2}|\d{1,2}[-/]\w+[-/]20\d{2})/i.exec(cleanDetail);
+            if (pubMatch) publishDate = pubMatch[1];
+            if (closeMatch) closeDate = closeMatch[1];
+
+            pdfUrls = [...detHtml.matchAll(/href=["']([^"']+\.pdf[^"']*)["']/gi)]
+              .map((x) => toSafePublicHttpUrl(x[1], "https://bankofbaroda.bank.in"))
+              .filter((u): u is string => typeof u === "string" && /\/tenders2?\//i.test(u));
+          }
+        } catch {
+          // Proceed cleanly with listing metadata
+        }
+
+        if (PHYSICAL_NOISE_EXCLUDE_RE.test(cleanDetail)) return null;
+        const deadlineAt = closeDate ? parseProcurementDateToUtc(`${closeDate} 17:00 IST`, "IN") : null;
+        if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) return null;
+
+        const gemMatch = /\b(GEM\/20\d{2}\/[A-Z0-9]+\/\d+)\b/i.exec(`${title} ${cleanDetail}`);
+        const noticeId = gemMatch
+          ? gemMatch[1].toUpperCase()
+          : `BOB-${(slug.slice(0, 28) || computePayloadHashHex(detailUrl)).toUpperCase()}`;
+
+        return {
+          sourceName: opts?.sourceName ?? "Bank of Baroda Corporate Office Tenders",
+          sourceType: "in_bob_tenders",
+          country: "IN" as const,
+          recordKind: "ACTIVE_TENDER" as const,
+          externalNoticeId: noticeId,
+          title,
+          buyerOrg: "Bank of Baroda — Corporate Office",
+          summary: cleanDetail.slice(0, 500),
+          sourceUrl: detailUrl,
+          pdfUrls,
+          postedAt: publishDate ? parseProcurementDateToUtc(`${publishDate} 09:00 IST`, "IN") : null,
+          deadlineAt,
+          deadlineRaw: closeDate ? `${closeDate} 17:00 IST` : null,
+          budgetAmount: null,
+          budgetCurrency: "INR",
+          budgetRaw: "See Bank of Baroda RFP PDF",
+          budgetVerified: false,
+          verificationTier: "OFFICIAL_PORTAL" as const,
+          portalStatus: "verified" as const,
+          language: "en" as const,
+          contactEmails: extractEmailsFromText(cleanDetail),
+          naicsOrCategory: "Banking IT / Cybersecurity",
+          rawPayload: {
+            portalUrl: sourceUrl,
+            detailUrl,
+            docSha256: computePayloadHashHex(`${noticeId}|${detailUrl}|${closeDate ?? ""}`),
+            buyerDomain: "bankofbaroda.bank.in",
+          },
+          fetchedAt,
+        } satisfies RawHarvestedOpportunity;
+      }),
+    );
+
+    for (const item of results) {
+      if (item) out.push(item);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live active Indonesian LPSE tenders from `pengadaan.info/lelang` and `/search?judul=...`
  * (strictly marking entries as `AGGREGATOR_ONLY` with `budgetVerified: false` while linking `.go.id` LPSE packets).
  */
 export async function harvestIndonesiaPengadaanInfo(
   sourceUrl = "https://pengadaan.info/lelang",
-  opts?: HarvesterNetworkOpts & { sourceName?: string; maxPages?: number },
+  opts?: HarvesterNetworkOpts & { sourceName?: string; maxPages?: number; includeSearch?: boolean },
 ): Promise<RawHarvestedOpportunity[]> {
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
-  const maxPages = Math.min(Math.max(1, opts?.maxPages ?? 12), 15);
+  const maxPages = Math.min(Math.max(1, opts?.maxPages ?? 8), 15);
+  const includeSearch = opts?.includeSearch ?? (opts?.maxPages !== 1);
   const ua =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  const candidateUrls: string[] = [];
+  if (includeSearch && /\/lelang(?:$|[?#])/i.test(sourceUrl)) {
+    const searchKeywords = [
+      "keamanan siber",
+      "sistem informasi",
+      "server",
+      "jaringan komputer",
+      "backup",
+      "software",
+      "data center",
+      "aplikasi",
+    ];
+    const origin = new URL(sourceUrl).origin;
+    for (const kw of searchKeywords) {
+      candidateUrls.push(`${origin}/search?judul=${encodeURIComponent(kw)}`);
+    }
+  }
+  for (let page = 1; page <= maxPages; page++) {
+    candidateUrls.push(page === 1 ? sourceUrl : `${sourceUrl}${sourceUrl.includes("?") ? "&" : "?"}page=${page}`);
+  }
 
   const seenKeys = new Set<string>();
   const itMatched: RawHarvestedOpportunity[] = [];
   const generalActive: RawHarvestedOpportunity[] = [];
 
-  for (let page = 1; page <= maxPages; page++) {
-    const pageUrl = page === 1 ? sourceUrl : `${sourceUrl}${sourceUrl.includes("?") ? "&" : "?"}page=${page}`;
+  for (const pageUrl of candidateUrls) {
     let res;
     try {
       res = await ssrfSafeFetch(pageUrl, {
@@ -1402,13 +1619,13 @@ export async function harvestIndonesiaPengadaanInfo(
         headers: { "User-Agent": ua, Accept: "text/html,*/*" },
       });
     } catch {
-      break;
+      continue;
     }
-    if (!res.ok) break;
+    if (!res.ok) continue;
 
     const html = res.body.toString("utf8");
     const chunks = html.split(/<div\s+class="col-md-11">/i).slice(1);
-    if (chunks.length === 0) break;
+    if (chunks.length === 0) continue;
 
     for (const chunk of chunks) {
       const titleMatch = /<h4[^>]*>\s*<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(chunk);
@@ -1442,8 +1659,16 @@ export async function harvestIndonesiaPengadaanInfo(
         .replace(/\s*[—\-–:]+\s*$/, "")
         .trim() || "LPSE Indonesia";
       const combined = `${title} ${buyerOrg}`;
-      const isNoise = PHYSICAL_NOISE_EXCLUDE_RE.test(combined) || /\b(?:pembangunan jalan|renovasi|pemeliharaan gedung|jasa keamanan|katering)\b/i.test(title);
-      const isIt = IT_CYBER_INCLUDE_RE.test(combined) || /\b(?:server|jaringan|komputer|laptop|pc|scanner|printer|internet|elektronik)\b/i.test(title);
+      const isNoise =
+        PHYSICAL_NOISE_EXCLUDE_RE.test(combined) ||
+        /\b(?:pembangunan jalan|renovasi|pemeliharaan gedung|jasa keamanan|tenaga keamanan|keamanan dan parkir|jaringan distribusi air|jaringan listrik|katering)\b/i.test(
+          title,
+        );
+      const isIt =
+        IT_CYBER_INCLUDE_RE.test(combined) ||
+        /\b(?:server|jaringan\s+komputer|komputer|laptop|virtualisasi|pusat\s+data|software|aplikasi|cyber|keamanan\s+siber)\b/i.test(
+          title,
+        );
 
       const opp: RawHarvestedOpportunity = {
         sourceName: opts?.sourceName ?? "Pengadaan.info Live LPSE Indonesia",
@@ -1475,16 +1700,16 @@ export async function harvestIndonesiaPengadaanInfo(
         fetchedAt,
       };
 
-      if (isIt) {
+      if (isIt && !isNoise) {
         itMatched.push(opp);
       } else if (!isNoise) {
         generalActive.push(opp);
       }
     }
-    if (itMatched.length >= 8) break;
+    if (itMatched.length >= 35) break;
   }
 
-  return itMatched.length > 0 ? itMatched.slice(0, 10) : generalActive.slice(0, 6);
+  return itMatched.length > 0 ? itMatched.slice(0, 35) : generalActive.slice(0, 10);
 }
 
 /**
@@ -2406,6 +2631,13 @@ export async function runCountryHarvest(
           });
           break;
 
+        case "in_bob_tenders":
+          items = await harvestIndiaBobTenders(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
         case "in_aggregator":
           items = await harvestIndiaAggregators(src.url, {
             ...opts,
@@ -2486,9 +2718,13 @@ export async function runCountryHarvest(
       await pool
         .query(
           `UPDATE rfp_sources_registry
-              SET last_ok_at = NOW(), last_error = NULL, fail_count = 0, updated_at = NOW()
+              SET last_ok_at = NOW(),
+                  last_item_at = CASE WHEN $2::int > 0 THEN NOW() ELSE last_item_at END,
+                  last_error = NULL,
+                  fail_count = 0,
+                  updated_at = NOW()
             WHERE id = $1`,
-          [src.id],
+          [src.id, items.length],
         )
         .catch(() => {});
     } catch (err) {
