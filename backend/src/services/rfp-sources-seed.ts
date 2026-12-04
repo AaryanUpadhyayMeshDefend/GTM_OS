@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
-export const RFP_SOURCES_SEED_VERSION = 4;
+export const RFP_SOURCES_SEED_VERSION = 5;
 
 export type RfpCountryCode = "US" | "IN" | "ID";
 export type RfpRecordKind = "ACTIVE_TENDER" | "PLAN_RUP";
@@ -16,6 +16,8 @@ export type RfpSourceType =
   | "in_sbi_procurement"
   | "in_rbi_tenders"
   | "in_bob_tenders"
+  | "in_cdac_tenders"
+  | "in_railtel_tenders"
   | "in_aggregator"
   | "in_gem_cppp_probe"
   | "id_pengadaan_info"
@@ -156,6 +158,28 @@ export function getDefaultRfpSources(env: NodeJS.ProcessEnv = process.env): RfpS
       seed_version: RFP_SOURCES_SEED_VERSION,
       lang: "en",
       notes: "Bank of Baroda Corporate Office SIEM, VAPT, Server & IT Security RFPs with direct downloadable PDF packets.",
+    },
+    {
+      name: "C-DAC Official Tenders (MeitY India)",
+      country: "IN",
+      source_type: "in_cdac_tenders",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://www.cdac.in/index.aspx?id=tenders",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "Centre for Development of Advanced Computing AI/DC Cloud Infrastructure, HPC, and Application Support tenders.",
+    },
+    {
+      name: "RailTel Corporation Active Tenders",
+      country: "IN",
+      source_type: "in_railtel_tenders",
+      record_kind: "ACTIVE_TENDER",
+      url: "https://www.railtel.in/tenders/active-tenders.html",
+      is_active: true,
+      seed_version: RFP_SOURCES_SEED_VERSION,
+      lang: "en",
+      notes: "RailTel India public PSU telecom, router supply, optical fiber, and network operations GeM bids.",
     },
     {
       name: "India GeM BidPlus Public Portal (Probe)",

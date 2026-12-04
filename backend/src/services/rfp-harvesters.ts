@@ -845,9 +845,12 @@ export async function harvestUsSamPublic(
     "SIEM",
     "vulnerability",
     "\"cloud security\"",
+    "endpoint",
+    "\"penetration testing\"",
+    "\"information security\"",
   ];
-  const maxItems = Math.min(Math.max(1, opts?.maxItems ?? 70), 120);
-  const maxPagesPerQuery = hasCustomQueries ? 1 : 2;
+  const maxItems = Math.min(Math.max(1, opts?.maxItems ?? 250), 400);
+  const maxPagesPerQuery = hasCustomQueries ? 1 : 3;
   const seenIds = new Set<string>();
   const collected: RawHarvestedOpportunity[] = [];
   const baseUrl = new URL(sourceUrl);
@@ -859,7 +862,7 @@ export async function harvestUsSamPublic(
       const searchUrl = new URL(baseUrl.toString());
       searchUrl.searchParams.set("index", "opp");
       searchUrl.searchParams.set("page", String(page));
-      searchUrl.searchParams.set("size", hasCustomQueries ? "25" : "40");
+      searchUrl.searchParams.set("size", hasCustomQueries ? "25" : "50");
       searchUrl.searchParams.set("sort", "-modifiedDate");
       searchUrl.searchParams.set("is_active", "true");
       searchUrl.searchParams.set("q", q);
@@ -929,15 +932,15 @@ export async function harvestUsSamPublic(
         if (candidates.length >= maxItems) break;
       }
 
-      if (candidates.length >= maxItems || rows.length < (hasCustomQueries ? 25 : 40)) break;
+      if (candidates.length >= maxItems || rows.length < (hasCustomQueries ? 25 : 50)) break;
     }
     if (candidates.length >= maxItems) break;
   }
 
-  // Enrich top 28 candidates concurrently in batches of 4 so SAM resourceLinks & POCs populate quickly
+  // Enrich top 60 candidates concurrently in batches of 6 so SAM resourceLinks & POCs populate quickly
   const detailMap = new Map<string, Record<string, any>>();
-  const enrichTargets = candidates.slice(0, 28);
-  for (let i = 0; i < enrichTargets.length; i += 4) {
+  const enrichTargets = candidates.slice(0, 60);
+  for (let i = 0; i < enrichTargets.length; i += 6) {
     const batch = enrichTargets.slice(i, i + 4);
     await Promise.all(
       batch.map(async ({ oppId }) => {
@@ -1044,13 +1047,24 @@ export async function harvestUsNycCityRecord(
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
   const todayStr = now.toISOString().slice(0, 10);
-  const terms = ["cybersecurity", "software", "security", "network", "cloud", "backup", "system"];
+  const terms = [
+    "cybersecurity",
+    "software",
+    "security",
+    "network",
+    "cloud",
+    "backup",
+    "disaster recovery",
+    "technology",
+    "data",
+    "system",
+  ];
   const seen = new Set<string>();
   const out: RawHarvestedOpportunity[] = [];
 
   for (const term of terms) {
     const u = new URL(sourceUrl);
-    u.searchParams.set("$limit", "25");
+    u.searchParams.set("$limit", "50");
     u.searchParams.set("$order", "due_date ASC");
     u.searchParams.set("$where", `due_date >= '${todayStr}T00:00:00' AND due_date < '2035-01-01T00:00:00'`);
     u.searchParams.set("type_of_notice_description", "Solicitation");
@@ -1140,9 +1154,9 @@ export async function harvestUsNycCityRecord(
         fetchedAt,
       });
 
-      if (out.length >= 30) break;
+      if (out.length >= 80) break;
     }
-    if (out.length >= 30) break;
+    if (out.length >= 80) break;
   }
 
   return out;
@@ -1157,7 +1171,13 @@ export async function harvestUsGrantsGov(
 ): Promise<RawHarvestedOpportunity[]> {
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
-  const keywords = ["cybersecurity", "cyber resilience", "information security"];
+  const keywords = [
+    "cybersecurity",
+    "cyber resilience",
+    "information security",
+    "critical infrastructure",
+    "network security",
+  ];
   const seenIds = new Set<string>();
   const out: RawHarvestedOpportunity[] = [];
 
@@ -1174,7 +1194,7 @@ export async function harvestUsGrantsGov(
           Accept: "application/json",
           "User-Agent": DEFAULT_UA,
         },
-        body: JSON.stringify({ rows: 35, keyword, oppStatuses: "posted" }),
+        body: JSON.stringify({ rows: 50, keyword, oppStatuses: "posted" }),
       });
     } catch {
       continue;
@@ -1230,9 +1250,9 @@ export async function harvestUsGrantsGov(
         fetchedAt,
       });
 
-      if (out.length >= 25) break;
+      if (out.length >= 60) break;
     }
-    if (out.length >= 25) break;
+    if (out.length >= 60) break;
   }
 
   return out;
@@ -1337,7 +1357,7 @@ export async function harvestIndiaSbiTenders(
       fetchedAt,
     });
 
-    if (out.length >= 30) break;
+    if (out.length >= 100) break;
   }
 
   return out;
@@ -1429,7 +1449,7 @@ export async function harvestIndiaRbiTenders(
       fetchedAt,
     });
 
-    if (out.length >= 25) break;
+    if (out.length >= 100) break;
   }
 
   return out;
@@ -1473,7 +1493,7 @@ export async function harvestIndiaBobTenders(
     seen.add(safeUrl);
     const slug = new URL(safeUrl).pathname.split("/").filter(Boolean).pop() ?? "";
     linkCandidates.push({ url: safeUrl, title, slug });
-    if (linkCandidates.length >= 16) break;
+    if (linkCandidates.length >= 60) break;
   }
 
   const out: RawHarvestedOpportunity[] = [];
@@ -1570,6 +1590,191 @@ export async function harvestIndiaBobTenders(
 }
 
 /**
+ * Harvests live official Indian Government (MeitY) C-DAC IT, Cloud/DC, HPC, and Application Support tenders (`cdac.in`).
+ */
+export async function harvestIndiaCdacTenders(
+  sourceUrl = "https://www.cdac.in/index.aspx?id=tenders",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,*/*" },
+  });
+  if (!res.ok) throw new Error(`C-DAC Tenders HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const seen = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+
+  for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const raw = m[1];
+    const text = stripHtml(raw.replace(/--!?>/g, " "), 700);
+    if (!text || !/2026|2027/i.test(text)) continue;
+
+    const dtMatch = /\b(20\d{2}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2})(?::\d{2})?)?\b/.exec(text);
+    if (!dtMatch) continue;
+    const deadlineAt = parseProcurementDateToUtc(`${dtMatch[1]} ${dtMatch[2] || "17:00"} IST`, "IN");
+    if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+    const cleanTitle = text
+      .slice(0, dtMatch.index)
+      .replace(/--!?>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 220);
+    if (cleanTitle.length < 15) continue;
+    if (PHYSICAL_NOISE_EXCLUDE_RE.test(cleanTitle)) continue;
+    if (
+      !IT_CYBER_INCLUDE_RE.test(cleanTitle) &&
+      !/\b(?:cloud|dc\s+infrastructure|data\s+center|hpc|server|application\s+support|l1\s+application|helpdesk)\b/i.test(cleanTitle)
+    ) {
+      continue;
+    }
+
+    const detailRel = /href=["']([^"']*tenders_details[^"']*)["']/i.exec(raw)?.[1];
+    const detailUrl = detailRel ? toSafePublicHttpUrl(detailRel, "https://www.cdac.in") : null;
+    const targetUrl = detailUrl || sourceUrl;
+    if (seen.has(cleanTitle.toLowerCase())) continue;
+    seen.add(cleanTitle.toLowerCase());
+
+    const tokenMatch = /token=([A-Za-z0-9_=+-]+)/i.exec(detailRel || "");
+    const noticeId = tokenMatch
+      ? `CDAC-${tokenMatch[1].replace(/=+$/, "").slice(0, 18).toUpperCase()}`
+      : `CDAC-${computePayloadHashHex(cleanTitle)}`;
+
+    out.push({
+      sourceName: opts?.sourceName ?? "C-DAC Official Tenders (MeitY India)",
+      sourceType: "in_cdac_tenders",
+      country: "IN",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: noticeId,
+      title: cleanTitle,
+      buyerOrg: "Centre for Development of Advanced Computing (C-DAC)",
+      summary: `${cleanTitle} (Deadline: ${dtMatch[1]} ${dtMatch[2] || "17:00"} IST)`,
+      sourceUrl: targetUrl,
+      pdfUrls: [],
+      postedAt: null,
+      deadlineAt,
+      deadlineRaw: `${dtMatch[1]} ${dtMatch[2] || "17:00"} IST`,
+      budgetAmount: null,
+      budgetCurrency: "INR",
+      budgetRaw: "See C-DAC Tender Portal",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_PORTAL",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: [],
+      naicsOrCategory: "Government Cloud / HPC / IT Infrastructure",
+      rawPayload: {
+        portalUrl: sourceUrl,
+        docSha256: computePayloadHashHex(`${noticeId}|${cleanTitle}|${dtMatch[1]}`),
+        buyerDomain: "cdac.in",
+      },
+      fetchedAt,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Harvests live active tenders from RailTel Corporation of India (`railtel.in/tenders/active-tenders.html`).
+ */
+export async function harvestIndiaRailtelTenders(
+  sourceUrl = "https://www.railtel.in/tenders/active-tenders.html",
+  opts?: HarvesterNetworkOpts & { sourceName?: string },
+): Promise<RawHarvestedOpportunity[]> {
+  const now = opts?.now ?? new Date();
+  const fetchedAt = now.toISOString();
+
+  const res = await ssrfSafeFetch(sourceUrl, {
+    fetchFn: opts?.fetchFn,
+    dnsLookup: opts?.dnsLookup,
+    timeoutMs: opts?.timeoutMs ?? 15_000,
+    maxBytes: opts?.maxBytes,
+    headers: { "User-Agent": DEFAULT_UA, Accept: "text/html,*/*" },
+  });
+  if (!res.ok) throw new Error(`RailTel Tenders HTTP ${res.status}`);
+
+  const html = res.body.toString("utf8");
+  const seen = new Set<string>();
+  const out: RawHarvestedOpportunity[] = [];
+
+  for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const raw = m[1];
+    const text = stripHtml(raw, 800);
+    if (!text || !/2026|2027/i.test(text)) continue;
+    const dmy = /\b(\d{2})\/(\d{2})\/(20\d{2})\b/.exec(text);
+    if (!dmy) continue;
+
+    const isoDate = `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+    const deadlineAt = parseProcurementDateToUtc(`${isoDate} 17:00 IST`, "IN");
+    if (deadlineAt && new Date(deadlineAt).getTime() < now.getTime()) continue;
+
+    if (PHYSICAL_NOISE_EXCLUDE_RE.test(text)) continue;
+    if (
+      !IT_CYBER_INCLUDE_RE.test(text) &&
+      !/\b(?:router|switch|optic\s*fib(?:er|re)|wi-?fi|network|server|data\s+center|cloud|cyber|firewall|software)\b/i.test(text)
+    ) {
+      continue;
+    }
+
+    const gemMatch = /\b(GEM\/20\d{2}\/[A-Z0-9]+\/\d+)\b/i.exec(text);
+    const noticeId = gemMatch ? gemMatch[1].toUpperCase() : `RAILTEL-${computePayloadHashHex(text)}`;
+    if (seen.has(noticeId)) continue;
+    seen.add(noticeId);
+
+    const detailRel = /href=["']([^"']*active-tenders\/[^"']+)["']/i.exec(raw)?.[1];
+    const detailUrl = (detailRel ? toSafePublicHttpUrl(detailRel, "https://www.railtel.in") : null) || sourceUrl;
+    const cleanTitle = text
+      .slice((dmy.index ?? 0) + dmy[0].length)
+      .replace(/\s+View$/i, "")
+      .trim()
+      .slice(0, 220);
+    if (cleanTitle.length < 15) continue;
+
+    out.push({
+      sourceName: opts?.sourceName ?? "RailTel Corporation Active Tenders",
+      sourceType: "in_railtel_tenders",
+      country: "IN",
+      recordKind: "ACTIVE_TENDER",
+      externalNoticeId: noticeId,
+      title: cleanTitle,
+      buyerOrg: "RailTel Corporation of India Ltd. (PSU)",
+      summary: `${noticeId}: ${cleanTitle} (Due ${isoDate} IST)`,
+      sourceUrl: detailUrl,
+      pdfUrls: [],
+      postedAt: null,
+      deadlineAt,
+      deadlineRaw: `${isoDate} 17:00 IST`,
+      budgetAmount: null,
+      budgetCurrency: "INR",
+      budgetRaw: "See RailTel / GeM Tender Notice",
+      budgetVerified: false,
+      verificationTier: "OFFICIAL_PORTAL",
+      portalStatus: "verified",
+      language: "en",
+      contactEmails: [],
+      naicsOrCategory: "Telecom / Networking / IT PSU Tender",
+      rawPayload: {
+        portalUrl: sourceUrl,
+        docSha256: computePayloadHashHex(`${noticeId}|${cleanTitle}|${isoDate}`),
+        buyerDomain: "railtel.in",
+      },
+      fetchedAt,
+    });
+  }
+
+  return out;
+}
+
+/**
  * Harvests live active Indonesian LPSE tenders from `pengadaan.info/lelang` and `/search?judul=...`
  * (strictly marking entries as `AGGREGATOR_ONLY` with `budgetVerified: false` while linking `.go.id` LPSE packets).
  */
@@ -1579,7 +1784,7 @@ export async function harvestIndonesiaPengadaanInfo(
 ): Promise<RawHarvestedOpportunity[]> {
   const now = opts?.now ?? new Date();
   const fetchedAt = now.toISOString();
-  const maxPages = Math.min(Math.max(1, opts?.maxPages ?? 8), 15);
+  const maxPages = Math.min(Math.max(1, opts?.maxPages ?? 15), 20);
   const includeSearch = opts?.includeSearch ?? (opts?.maxPages !== 1);
   const ua =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -1588,17 +1793,28 @@ export async function harvestIndonesiaPengadaanInfo(
   if (includeSearch && /\/lelang(?:$|[?#])/i.test(sourceUrl)) {
     const searchKeywords = [
       "keamanan siber",
+      "keamanan informasi",
       "sistem informasi",
       "server",
       "jaringan komputer",
+      "jaringan",
       "backup",
       "software",
       "data center",
+      "pusat data",
       "aplikasi",
+      "firewall",
+      "cloud",
     ];
     const origin = new URL(sourceUrl).origin;
     for (const kw of searchKeywords) {
-      candidateUrls.push(`${origin}/search?judul=${encodeURIComponent(kw)}`);
+      for (let sp = 1; sp <= 2; sp++) {
+        candidateUrls.push(
+          sp === 1
+            ? `${origin}/search?judul=${encodeURIComponent(kw)}`
+            : `${origin}/search?judul=${encodeURIComponent(kw)}&page=${sp}`,
+        );
+      }
     }
   }
   for (let page = 1; page <= maxPages; page++) {
@@ -1706,10 +1922,10 @@ export async function harvestIndonesiaPengadaanInfo(
         generalActive.push(opp);
       }
     }
-    if (itMatched.length >= 35) break;
+    if (itMatched.length >= 150) break;
   }
 
-  return itMatched.length > 0 ? itMatched.slice(0, 35) : generalActive.slice(0, 10);
+  return itMatched.length > 0 ? itMatched.slice(0, 150) : generalActive.slice(0, 15);
 }
 
 /**
@@ -2633,6 +2849,20 @@ export async function runCountryHarvest(
 
         case "in_bob_tenders":
           items = await harvestIndiaBobTenders(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "in_cdac_tenders":
+          items = await harvestIndiaCdacTenders(src.url, {
+            ...opts,
+            sourceName: src.name,
+          });
+          break;
+
+        case "in_railtel_tenders":
+          items = await harvestIndiaRailtelTenders(src.url, {
             ...opts,
             sourceName: src.name,
           });

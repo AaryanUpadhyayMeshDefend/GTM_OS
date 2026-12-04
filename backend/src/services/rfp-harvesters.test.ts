@@ -32,6 +32,8 @@ import {
 import {
   harvestIndiaAggregators,
   harvestIndiaBobTenders,
+  harvestIndiaCdacTenders,
+  harvestIndiaRailtelTenders,
   harvestIndiaRbiTenders,
   harvestIndiaSbiTenders,
   harvestIndonesiaInaproc,
@@ -922,4 +924,36 @@ test("Real live harvesters strip nav chrome and parse SAM public, NYC City Recor
   assert.equal(bobItems[0].verificationTier, "OFFICIAL_PORTAL");
   assert.equal(bobItems[0].pdfUrls.length, 1);
   assert.match(bobItems[0].pdfUrls[0], /RFP-QRadar\.pdf/);
+
+  // C-DAC MeitY Tenders HTML
+  const cdacHtml = `
+    <table>
+      <tr><td><a href="/index.aspx?id=tenders_details&token=Njk1MzAwMDc=">Supply and Operationalisation of AI Cloud Infrastructure and DC Infrastructure</a> --&gt; --&gt; 2026-12-10 15:00:00</td></tr>
+      <tr><td>Expired Notice --&gt; 2026-11-01 12:00:00</td></tr>
+    </table>
+  `;
+  const cdacItems = await harvestIndiaCdacTenders("https://www.cdac.in/index.aspx?id=tenders", {
+    dnsLookup: publicDnsMock,
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(cdacHtml, { status: 200 }),
+  });
+  assert.equal(cdacItems.length, 1);
+  assert.equal(cdacItems[0].country, "IN");
+  assert.match(cdacItems[0].externalNoticeId ?? "", /^CDAC-/);
+  assert.doesNotMatch(cdacItems[0].title, /-->/);
+
+  // RailTel PSU Active Tenders HTML
+  const railtelHtml = `
+    <table>
+      <tr><td>5 Southern Supply GEM/2026/B/8337668 23/12/2026 Supply of Enterprise Security Routers &amp; Network Switches as per Technical Specification. <a href="/tenders/active-tenders/gem-2026-b-8337668.html">View</a></td></tr>
+    </table>
+  `;
+  const railtelItems = await harvestIndiaRailtelTenders("https://www.railtel.in/tenders/active-tenders.html", {
+    dnsLookup: publicDnsMock,
+    now: new Date("2026-12-04T00:00:00Z"),
+    fetchFn: async () => new Response(railtelHtml, { status: 200 }),
+  });
+  assert.equal(railtelItems.length, 1);
+  assert.equal(railtelItems[0].externalNoticeId, "GEM/2026/B/8337668");
+  assert.match(railtelItems[0].sourceUrl, /railtel\.in/);
 });

@@ -1063,7 +1063,7 @@ export async function handleRfpRoutes(input: {
         country: z.enum(["US", "IN", "ID", "ALL"]).default("ALL"),
         sourceIds: z.array(z.string().min(1)).max(30).optional(),
         async: z.boolean().optional().default(false),
-        maxItems: z.number().int().min(1).max(200).optional().default(90),
+        maxItems: z.number().int().min(1).max(500).optional().default(350),
         deepRead: z.boolean().optional().default(true),
         mockLlm: z.boolean().optional(),
       })
@@ -1135,7 +1135,7 @@ export async function handleRfpRoutes(input: {
         parsed.data.deepRead !== false &&
         res.opportunity.deep_analysis_status !== "completed" &&
         (hasAttachment || res.opportunity.fit_score >= 35) &&
-        deepReadCandidates.length < 15
+        deepReadCandidates.length < 25
       ) {
         deepReadCandidates.push(res.opportunity.id);
       }

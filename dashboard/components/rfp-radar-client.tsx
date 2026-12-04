@@ -99,7 +99,7 @@ const DEFAULT_FILTERS: FiltersState = {
   goodFitsOnly: false,
 };
 
-const PAGE_LIMIT = 50;
+const PAGE_LIMIT = 100;
 
 function formatUtcDate(iso?: string | null): string {
   if (!iso) return "—";

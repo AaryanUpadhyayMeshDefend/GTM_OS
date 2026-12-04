@@ -364,9 +364,9 @@ export async function registerBackgroundSchedulers(input: {
       const balanced: typeof harvested = [];
       const arrays = [...buckets.values()];
       const maxLen = Math.max(0, ...arrays.map((a) => a.length));
-      for (let i = 0; i < maxLen && balanced.length < 80; i++) {
+      for (let i = 0; i < maxLen && balanced.length < 300; i++) {
         for (const arr of arrays) {
-          if (i < arr.length && balanced.length < 80) balanced.push(arr[i]);
+          if (i < arr.length && balanced.length < 300) balanced.push(arr[i]);
         }
       }
 
