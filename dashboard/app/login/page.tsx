@@ -7,6 +7,7 @@ import {
 } from "@/auth";
 import { LoginButton } from "@/components/login-button";
 import { DevLoginForm } from "@/components/dev-login-form";
+import { ThemeToggle } from "@/components/theme-provider";
 
 export const dynamic = "force-dynamic";
 
@@ -44,9 +45,12 @@ export default async function LoginPage({
             : "";
 
   return (
-    <main className="grid min-h-screen grid-cols-1 bg-white text-neutral-950 lg:grid-cols-12">
-      {/* Left Clean White Form Surface */}
-      <section className="relative flex flex-col justify-center bg-white px-6 py-10 sm:px-12 lg:col-span-5 lg:px-14">
+    <main className="grid min-h-screen grid-cols-1 bg-white text-neutral-950 dark:bg-[#0B0B0E] dark:text-zinc-100 lg:grid-cols-12">
+      {/* Left Clean White / Dark Form Surface */}
+      <section className="relative flex flex-col justify-center bg-white px-6 py-10 dark:bg-[#0B0B0E] sm:px-12 lg:col-span-5 lg:px-14">
+        <div className="absolute right-5 top-5">
+          <ThemeToggle compact />
+        </div>
         <div className="mx-auto w-full max-w-[360px]">
           <div className="login-reveal-1 flex items-center gap-3">
             <img
@@ -54,19 +58,19 @@ export default async function LoginPage({
               alt="MeshDefend"
               className="size-10 shrink-0 scale-125 object-contain"
             />
-            <span className="text-lg font-bold tracking-tight text-neutral-950">MeshDefend</span>
+            <span className="text-lg font-bold tracking-tight text-neutral-950 dark:text-zinc-100">MeshDefend</span>
           </div>
 
           {accessError && (
             <div
               role="alert"
-              className="mt-4 rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3.5 py-2.5 text-xs font-medium text-[#c2410c]"
+              className="mt-4 rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3.5 py-2.5 text-xs font-medium text-[#c2410c] dark:border-[#f97316]/35 dark:bg-[#f97316]/12 dark:text-orange-300"
             >
               <p>{accessError}</p>
               {databaseConfigured && (errorCode === "db" || errorCode === "setup") && (
                 <a
                   href="/"
-                  className="mt-1.5 inline-block font-semibold text-neutral-950 underline underline-offset-2 hover:text-[#ea580c]"
+                  className="mt-1.5 inline-block font-semibold text-neutral-950 underline underline-offset-2 hover:text-[#ea580c] dark:text-zinc-100"
                 >
                   Retry dashboard →
                 </a>
@@ -80,10 +84,10 @@ export default async function LoginPage({
                 <DevLoginForm />
                 {entraConfigured && (
                   <>
-                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-neutral-400">
-                      <span className="h-px flex-1 bg-neutral-200" />
+                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-neutral-400 dark:text-zinc-500">
+                      <span className="h-px flex-1 bg-neutral-200 dark:bg-zinc-800" />
                       <span>or</span>
-                      <span className="h-px flex-1 bg-neutral-200" />
+                      <span className="h-px flex-1 bg-neutral-200 dark:bg-zinc-800" />
                     </div>
                     <LoginButton />
                   </>
@@ -92,7 +96,7 @@ export default async function LoginPage({
             ) : entraConfigured ? (
               <LoginButton />
             ) : (
-              <div className="rounded-xl border border-[#f97316]/35 bg-[#fff7ed] p-3.5 text-xs text-[#9a3412]">
+              <div className="rounded-xl border border-[#f97316]/35 bg-[#fff7ed] p-3.5 text-xs text-[#9a3412] dark:border-[#f97316]/30 dark:bg-[#f97316]/12 dark:text-orange-300">
                 Sign-in is not configured in environment variables.
               </div>
             )}

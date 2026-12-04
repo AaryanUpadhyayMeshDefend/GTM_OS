@@ -593,6 +593,8 @@ export function isNonEntityOrGenericVictim(name: string | null | undefined): boo
   if (/^(unknown|undisclosed|multiple|several|various)\b/.test(raw)) return true;
   if (/^(canadian|us|uk|indian|european)\s+government\s+(services|agencies|systems)$/i.test(raw)) return true;
   if (/\b(ultimatum\s+notice|final\s+ultimatum|ransom\s+notice|ransom\s+note|final\s+warning|leak\s+notice|data\s+leak\s+alert)\b/i.test(raw)) return true;
+  // Autonomous system / BGP network alerts (e.g. "AS2708 -- Guanajuato", "AS21859 (ZEN-ECN)", "WIND-AS -- Kentriki Makedonia")
+  if (/^(?:as\d{2,10}\b|[a-z0-9-]+-as\s+--\s+)/i.test(raw)) return true;
   return false;
 }
 
@@ -736,7 +738,18 @@ export function stripNegatedOperationalClauses(text: string): string {
   return String(text || "")
     .replace(/NOT\s+CONFIRMED\s*:[^.!?\n]*(?:[.!?]|$)/gi, " ")
     .replace(
-      /\b(?:no\s+(?:explicit|confirmed)\s+statement\s+(?:that|of)[^.;!?\n]*|no\s+(?:operational|confirmed|service|production|reported)?\s*(?:outage|disruption|downtime|service\s+impact|production\s+(?:impact|disruption))[^.;!?\n]*|without\s+(?:any\s+)?(?:operational\s+)?(?:outage|disruption|downtime)[^.;!?\n]*|financial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage[^.;!?\n]*|rather\s+than\s+(?:a\s+)?(?:service\s+)?outage[^.;!?\n]*|(?:services?|systems?|tablets?|operations?|production)\s+(?:continued|remained|can\s+continue\s+to\s+be)\s+(?:used\s+)?(?:normally|unaffected)[^.;!?\n]*)/gi,
+      /\b(?:no\s+(?:explicit|confirmed)\s+statement\s+(?:that|of)[^.;!?\n]*|no\s+(?:operational|confirmed|service|production|reported)?\s*(?:outage|disruption|downtime|service\s+impact|production\s+(?:impact|disruption))[^.;!?\n]*|no\s+[^.;!?\n]{1,110}\b(?:experienced|suffered|had|reported|saw)\s+(?:an?\s+)?(?:operational\s+)?(?:outage|disruption|downtime|service\s+impact)\b[^.;!?\n]*|without\s+(?:any\s+)?(?:operational\s+)?(?:outage|disruption|downtime)[^.;!?\n]*|financial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage[^.;!?\n]*|rather\s+than\s+(?:a\s+)?(?:service\s+)?outage[^.;!?\n]*|(?:services?|systems?|tablets?|operations?|production)\s+(?:continued|remained|can\s+continue\s+to\s+be)\s+(?:used\s+)?(?:normally|unaffected)[^.;!?\n]*)/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Strips external network probe phrasing ("IODA telemetry", "no further outage duration") so external ping monitors never match observability signals. */
+function stripExternalMonitorPhrases(text: string): string {
+  return String(text || "")
+    .replace(
+      /\b(?:ioda\s+(?:explicitly\s+)?(?:reports?|recorded|indicates?|confirmed|telemetry)|(?:ioda|bgp|ping|netflow|internet\s+connectivity)\s+telemetry|outage\s+duration\s+(?:is\s+)?(?:not\s+(?:specified|disclosed|provided|provided\.?)|unknown)|no\s+further\s+outage\s+duration[^.;!?\n]*|no\s+statement\s+on\s+duration[^.;!?\n]*|connectivity\s+(?:outage|disruption)[^.;!?\n]*)\b/gi,
       " ",
     )
     .replace(/\s+/g, " ")
@@ -745,13 +758,15 @@ export function stripNegatedOperationalClauses(text: string): string {
 
 export function hasExplicitNoOperationalDisruption(text: string): boolean {
   const withoutNotConfirmed = String(text || "").replace(/NOT\s+CONFIRMED\s*:[^.!?\n]*(?:[.!?]|$)/gi, " ");
-  return /\b(financial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage|rather\s+than\s+(?:a\s+)?(?:service\s+)?outage|continue\s+to\s+be\s+used\s+normally|(?:operations?|production|services?)\s+continued\s+normally|remained?\s+(?:fully\s+)?(?:operational|unaffected)|no\s+disruption\s+to\s+(?:core\s+)?operations\s+occurred|confirmed\s+no\s+(?:operational\s+)?(?:outage|disruption))\b/i.test(
+  return /\b(financial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage|rather\s+than\s+(?:a\s+)?(?:service\s+)?outage|continue\s+to\s+be\s+used\s+normally|(?:operations?|production|services?)\s+continued\s+normally|remained?\s+(?:fully\s+)?(?:operational|unaffected)|no\s+disruption\s+to\s+(?:core\s+)?operations\s+occurred|confirmed\s+no\s+(?:operational\s+)?(?:outage|disruption)|no\s+[^.;!?\n]{1,110}\b(?:experienced|suffered|had)\s+(?:an?\s+)?(?:operational\s+)?(?:outage|disruption|downtime))\b/i.test(
     `${withoutNotConfirmed} ${/\bfinancial\s+loss\s+rather\s+than\b/i.test(text || "") ? text : ""}`,
   );
 }
 
 export interface RelevanceEvaluationInput {
   incident_type: IncidentTypeV2;
+  attack_type?: string | null;
+  title?: string | null;
   routing_category: RoutingCategory;
   verification_status: VerificationStatus;
   business_impact_status: BusinessImpactStatus;
@@ -776,6 +791,36 @@ export interface RelevanceEvaluationResult {
   why_meshdefend: string;
   missing_evidence_questions: string[];
   is_standalone_out_of_scope: boolean;
+}
+
+const RANSOMWARE_KEYWORD_RE = /\bransom(?:ware|ed|s)?\b/i;
+
+export function hasRansomwareKeywordSignal(input: {
+  incident_type?: string | null;
+  attack_type?: string | null;
+  title?: string | null;
+  factual_summary?: string | null;
+  business_impact_summary?: string | null;
+  recovery_summary?: string | null;
+  affected_services?: string[];
+  affected_systems?: string[];
+  claims?: Array<{ text: string }>;
+}): boolean {
+  if (input.incident_type === "ransomware" || input.attack_type === "ransomware") {
+    return true;
+  }
+  const text = [
+    input.title ?? "",
+    input.factual_summary ?? "",
+    input.business_impact_summary ?? "",
+    input.recovery_summary ?? "",
+    ...(input.affected_services ?? []),
+    ...(input.affected_systems ?? []),
+    ...(input.claims ?? []).map((c) => c.text),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return RANSOMWARE_KEYWORD_RE.test(text);
 }
 
 export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): RelevanceEvaluationResult {
@@ -820,11 +865,24 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
     };
   }
 
+  // Every Cyber Incident fit MUST contain an explicit ransomware keyword or ransomware incident classification
+  if (!hasRansomwareKeywordSignal(input)) {
+    return {
+      current_relevance: "NONE",
+      strategic_relevance: "NONE",
+      capability_matches: [],
+      roadmap_matches: [],
+      why_meshdefend: "Excluded from Cyber Incident fit: no ransomware keyword or ransomware attack signal detected.",
+      missing_evidence_questions: [],
+      is_standalone_out_of_scope: true,
+    };
+  }
+
   const evidenceIdsFromClaims = [...new Set(input.claims.flatMap((c) => c.evidence_ids))].slice(0, 8);
 
   const hasConfirmedImpact = input.business_impact_status === "CONFIRMED";
-  const positiveSignalText = stripNegatedOperationalClauses(combinedText);
-  const positiveSummaryOnly = stripNegatedOperationalClauses(input.factual_summary);
+  const positiveSignalText = stripExternalMonitorPhrases(stripNegatedOperationalClauses(combinedText));
+  const positiveSummaryOnly = stripExternalMonitorPhrases(stripNegatedOperationalClauses(input.factual_summary));
   const confirmedConsequence =
     hasConfirmedImpact &&
     input.business_impact_summary &&
@@ -843,7 +901,7 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       positiveSignalText,
     );
   const hasObservabilityOrTroubleshootingSignal =
-    /\b(multi-vendor|fragmented|visibility|telemetry|outage|failed update|migration|diagnos|troubleshoot|recurring|correlat|backup|snapshot|dr\b|disaster recovery|restore|failover)\b/i.test(
+    /\b(multi-vendor|fragmented|visibility|(?:operational|infra(?:structure)?|it|backup|protection|system|service|multi-vendor|application)\s+telemetry|observability|outage|failed update|migration|diagnos|troubleshoot|recurring|correlat|backup|snapshot|dr\b|disaster recovery|restore|failover)\b/i.test(
       positiveSignalText,
     );
   const hasExplicitBackupOrDrSignal =
@@ -886,11 +944,29 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
     !hasProlongedOrComplexRecovery &&
     !input.post_incident_initiative_evidenced;
 
+  const hasEnterpriseAppOrRecoveryFailureForDdos =
+    hasMultiServiceOrDependencySignal ||
+    hasExplicitBackupOrDrSignal ||
+    hasProlongedOrComplexRecovery ||
+    input.affected_services.length > 0 ||
+    input.affected_systems.length > 0 ||
+    /\b(secondary\s+failure|application\s+failure|downstream|database|erp|sap|core\s+banking|billing\s+api|accounting\s+platform|payment\s+(?:system|platform|portal|processing)|clinical|ehr|benefit\s+systems|pension\s+systems|internal\s+systems|digital\s+identity\s+app)\b/i.test(
+      positiveSignalText,
+    );
+
   const isDdosMitigatedCleanly =
     input.incident_type === "ddos" &&
     /\b(mitigat|filter|scrubb|blocked traffic)\b/i.test(combinedText) &&
-    !/\b(secondary failure|application failure|downstream|database|dependency|prolonged|erp|backup)\b/i.test(positiveSignalText) &&
-    !hasExplicitBackupOrDrSignal;
+    !hasEnterpriseAppOrRecoveryFailureForDdos;
+
+  const isNetworkConnectivityOnlyOutage =
+    (input.routing_category === "outage_lead" ||
+      input.incident_type === "ddos" ||
+      /\b(ioda|inetintel\.cc\.gatech\.edu|internet\s+connectivity\s+(?:disruption|outage)|bgp\s+(?:outage|disruption|anomaly))\b/i.test(
+        combinedText,
+      )) &&
+    !hasEnterpriseAppOrRecoveryFailureForDdos &&
+    !input.post_incident_initiative_evidenced;
 
   const isStandaloneOutOfScopeText =
     OUT_OF_SCOPE_SIGNAL_PATTERNS.some((p) => p.regex.test(combinedText)) &&
@@ -929,6 +1005,7 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
     isHistoricSettlementOrLegal ||
     isFraudOrAccessControlOnly ||
     isDdosMitigatedCleanly ||
+    isNetworkConnectivityOnlyOutage ||
     isDataTheftOnly ||
     (isStandaloneOutOfScopeText && !hasConfirmedImpact) ||
     (hasExplicitNoImpact && !input.post_incident_initiative_evidenced)
@@ -944,9 +1021,11 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
           ? "Financial fraud, unauthorized transfer, or access-control incident with no confirmed operational outage or recovery readiness need."
           : isDdosMitigatedCleanly
             ? "DDoS mitigated at traffic layer without documented secondary dependency or recovery failure."
-            : isDataTheftOnly || hasExplicitNoImpact
-              ? "Confidentiality exposure or unaffected operations only; no current MeshDefend operational use case evidenced."
-              : "Out-of-scope threat/prevention event with no supported operational resilience consequence.",
+            : isNetworkConnectivityOnlyOutage
+              ? "Traffic-layer DDoS or external ISP/BGP connectivity ping (e.g., IODA) without documented enterprise application, dependency, or backup/recovery failure."
+              : isDataTheftOnly || hasExplicitNoImpact
+                ? "Confidentiality exposure or unaffected operations only; no current MeshDefend operational use case evidenced."
+                : "Out-of-scope threat/prevention event with no supported operational resilience consequence.",
       missing_evidence_questions: [],
       is_standalone_out_of_scope: true,
     };
@@ -1072,6 +1151,49 @@ export function evaluateMeshDefendRelevance(input: RelevanceEvaluationInput): Re
       prerequisites_limitations: readinessCap.boundaries,
       support_status: hasExplicitBackupOrDrSignal || input.post_incident_initiative_evidenced ? "supported" : "hypothetical",
     });
+  }
+
+  // Evaluate any custom capabilities added to the versioned registry via their configured addressable_signals
+  const builtinCapIds = new Set([
+    "application_dependency_mapping",
+    "critical_service_mapping",
+    "unified_observability",
+    "agentic_troubleshooting",
+    "agentic_remediation",
+    "recovery_readiness",
+    "business_recovery_orchestration",
+  ]);
+  const positiveLower = positiveSignalText.toLowerCase();
+  for (const cap of byId.values()) {
+    if (builtinCapIds.has(cap.id)) continue;
+    const signals = (cap.addressable_signals ?? []).map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3);
+    if (signals.length === 0) continue;
+    const matchedSignal = signals.find((sig) => positiveLower.includes(sig));
+    if (!matchedSignal) continue;
+
+    if (cap.availability === "roadmap") {
+      roadmapMatches.push({
+        capability_id: cap.id,
+        label: cap.label,
+        availability: "roadmap",
+        observed_consequence: safeConsequenceOrFallback(`Matched custom roadmap signal: ${matchedSignal}.`),
+        evidence_ids: evidenceIdsFromClaims,
+        assessment_use_case: cap.description,
+        prerequisites_limitations: cap.boundaries || cap.prerequisites,
+        support_status: "hypothetical",
+      });
+    } else {
+      matches.push({
+        capability_id: cap.id,
+        label: cap.label,
+        availability: cap.availability,
+        observed_consequence: safeConsequenceOrFallback(`Matched custom capability signal: ${matchedSignal}.`),
+        evidence_ids: evidenceIdsFromClaims,
+        assessment_use_case: cap.description,
+        prerequisites_limitations: cap.boundaries || cap.prerequisites,
+        support_status: hasConfirmedImpact ? "supported" : "hypothetical",
+      });
+    }
   }
 
   // Determine current_relevance strictly from supported matches + verification/impact rules (Spec §6.2)

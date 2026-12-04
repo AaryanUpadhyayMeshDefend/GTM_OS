@@ -99,7 +99,7 @@ function mockResponse() {
   return res;
 }
 
-test("API route: GET /api/blog-intelligence/articles returns feed items", async () => {
+test("API route: GET /api/blog-intelligence/articles returns feed items and supports summaryOnly=1", async () => {
   const req = mockRequest("GET", "/api/blog-intelligence/articles");
   const res = mockResponse();
   const url = new URL("http://127.0.0.1:4100/api/blog-intelligence/articles");
@@ -109,6 +109,17 @@ test("API route: GET /api/blog-intelligence/articles returns feed items", async 
   assert.equal(res.statusCode, 200);
   const data = JSON.parse(res.body);
   assert.ok(Array.isArray(data.articles));
+
+  const sumReq = mockRequest("GET", "/api/blog-intelligence/articles?summaryOnly=1");
+  const sumRes = mockResponse();
+  const sumUrl = new URL("http://127.0.0.1:4100/api/blog-intelligence/articles?summaryOnly=1");
+  await handleBlogIntelligence(sumReq, sumRes, sumUrl, "test-user", null, null);
+  assert.equal(sumRes.statusCode, 200);
+  const sumData = JSON.parse(sumRes.body);
+  assert.ok(Array.isArray(sumData.articles));
+  for (const item of sumData.articles) {
+    assert.equal(item.content_markdown, "");
+  }
 });
 
 test("API route: POST /api/blog-intelligence/articles/:id/save toggles bookmark", async () => {

@@ -374,3 +374,57 @@ test("analyzeAndPersistRfp end-to-end 4-node graph runs deterministically withou
   assert.ok(brief.draftBody.includes("OLY-2026-881"));
   assert.equal(/bypass procurement/i.test(brief.draftBody), false);
 });
+
+test("runMeshDefendFitAnalyst rejects single-app dev, L1 helpdesk, app support, and non-enterprise physical/medical RFPs as ARCHIVED_NO_FIT", async () => {
+  const nonFitCases = [
+    {
+      opportunityTitle: "Design, Development, Deployment, Operation, and Maintenance of E-Mobility Portal and App (EV charging) for the State of West Bengal",
+      rawText: "Design and develop EV charging web portal and mobile app with continuous monitoring and resilience assurance of the portal.",
+    },
+    {
+      opportunityTitle: "SELECTION OF AGENCY FOR POST-GO-LIVE L1 APPLICATION SUPPORT, HELPDESK, USER ASSISTANCE AND TRAINING SERVICES",
+      rawText: "Establish L1 helpdesk and user assistance service desk for portal application workflows and SLA reporting.",
+    },
+    {
+      opportunityTitle: "USACE Aviation Program Office - Optic Application Development and Sustainment",
+      rawText: "Full-stack application development, database management, and past performance references for Optic web software.",
+    },
+    {
+      opportunityTitle: "Party Bus Operation Bridge 1 Justification and Approval",
+      rawText: "Provide incident response, vulnerability remediation, configuration management, and platform sustainment for Party Bus DevSecOps platform.",
+    },
+    {
+      opportunityTitle: "RFP: IT SUPPORT RESOURCES FOR MANAGED SERVICES FOR APPLICATIONS MAINTAINED BY IT-TREASURY SUPPORT & SERVICES DEPARTMENT",
+      rawText: "Provide managed services IT support resources for Treasury applications including patch maintenance and VEX advisory drafting.",
+    },
+    {
+      opportunityTitle: "R425--FY 27 Service (Base+4) | NYH Energy Control Procedures/LOTO Services | 630",
+      rawText: "Lockout/Tagout energy control procedure inspection for hospital facility power panels.",
+    },
+    {
+      opportunityTitle: "Long-Duration Energy Storage (LDES) Battery System",
+      rawText: "Supply two battery modules for long-duration electrical energy storage facility.",
+    },
+  ];
+
+  for (const tc of nonFitCases) {
+    const res = await runMeshDefendFitAnalyst({
+      country: "US",
+      rawLanguage: "en",
+      opportunityTitle: tc.opportunityTitle,
+      requirementsVerified: tc.rawText,
+      statedTechIncumbent: "",
+      techTags: [],
+      incumbentName: "",
+      estateSummary: "",
+      verificationTier: "PRIMARY_VERIFIED",
+      isLateDiscovery: false,
+      officialSourceUrl: "https://sam.gov/opp/test/view",
+      aggregatorUrl: "",
+      rawText: tc.rawText,
+      workspaceDocs: [],
+    });
+    assert.equal(res.fit_route, "ARCHIVED_NO_FIT", `Expected ARCHIVED_NO_FIT for "${tc.opportunityTitle}", got ${res.fit_route} (${res.fit_score})`);
+    assert.ok(res.fit_score < 36, `Expected low score < 36 for "${tc.opportunityTitle}", got ${res.fit_score}`);
+  }
+});

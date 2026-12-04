@@ -7,46 +7,52 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import Link from "next/link";
 import { CreatePublishBackLink } from "@/components/create-publish-back-link";
+import { triggerNotificationRefresh } from "@/components/notification-bell";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
-  Bold,
   BookOpen,
   Bookmark,
   Check,
+  Code,
   Copy,
+  Download,
   ExternalLink,
-  Eye,
   FileText,
-  Heading2,
-  Heading3,
-  Link2,
-  List,
+  ListTree,
   LoaderCircle,
   Maximize2,
   MessageSquare,
   Minimize2,
   PenSquare,
   Plus,
-  Quote,
-  Redo2,
+  Printer,
   RotateCcw,
   Save,
   Search,
   Send,
   Sparkles,
   Trash2,
-  Undo2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownMessage } from "@/components/markdown-message";
+import {
+  STUDIO_PAPER_TONE_CLASS,
+  StudioPaperStyleButton,
+  useStudioPaperPrefs,
+} from "@/components/studio-paper-controls";
+import { WriterPadEditor } from "@/components/writer-pad-editor";
+import {
+  EMPTY_TIPTAP_DOC,
+  extractHeadingsOutline,
+  markdownToTipTapDoc,
+  tipTapDocToMarkdown,
+} from "@/lib/personal-notes-utils";
 import type { BlogArticle } from "@/lib/blog-types";
-import { useTextHistory } from "@/lib/text-history";
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init });
@@ -83,112 +89,60 @@ type ChatMessage = {
 type SideTab = "saved" | "chat" | "drafts";
 type ArticleScope = "saved" | "attached" | "all";
 
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const parts = text.split(/(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
-    if (linkMatch) {
-      const href = /^https?:\/\//i.test(linkMatch[2]) ? linkMatch[2] : "#";
-      return (
-        <a
-          key={idx}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-blue-700 underline underline-offset-2 hover:text-blue-900"
-        >
-          {linkMatch[1]}
-        </a>
-      );
-    }
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
-        <strong key={idx} className="font-semibold text-slate-900">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-      return (
-        <code
-          key={idx}
-          className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-slate-800"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
-}
-
-function SimpleMarkdownPreview({ title, markdown }: { title: string; markdown: string }) {
-  const lines = markdown.split("\n");
-  return (
-    <article className="mx-auto max-w-3xl space-y-4 px-2 py-2 text-[15px] leading-7 text-slate-800">
-      {title.trim() ? (
-        <h1 className="border-b border-slate-200 pb-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-          {title}
-        </h1>
-      ) : (
-        <p className="italic text-slate-400">Untitled blog post</p>
-      )}
-
-      {!markdown.trim() ? (
-        <p className="text-sm italic text-slate-400">
-          Your Markdown draft preview will appear here as you write on the pad.
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {lines.map((line, i) => {
-            const trimmed = line.trim();
-            if (!trimmed) return <div key={i} className="h-2" />;
-            if (trimmed.startsWith("### ")) {
-              return (
-                <h3 key={i} className="pt-2 text-lg font-semibold text-slate-900">
-                  {renderInlineMarkdown(trimmed.slice(4))}
-                </h3>
-              );
-            }
-            if (trimmed.startsWith("## ")) {
-              return (
-                <h2 key={i} className="pt-3 text-xl font-bold text-slate-900">
-                  {renderInlineMarkdown(trimmed.slice(3))}
-                </h2>
-              );
-            }
-            if (trimmed.startsWith("# ")) {
-              return (
-                <h1 key={i} className="pt-3 text-2xl font-bold text-slate-900">
-                  {renderInlineMarkdown(trimmed.slice(2))}
-                </h1>
-              );
-            }
-            if (trimmed.startsWith("> ")) {
-              return (
-                <blockquote
-                  key={i}
-                  className="border-l-2 border-slate-300 bg-slate-50 py-1.5 pl-3.5 pr-2 text-sm italic text-slate-700"
-                >
-                  {renderInlineMarkdown(trimmed.slice(2))}
-                </blockquote>
-              );
-            }
-            if (/^[-*]\s+/.test(trimmed)) {
-              return (
-                <div key={i} className="flex items-start gap-2 pl-2">
-                  <span className="mt-2.5 size-1.5 shrink-0 rounded-full bg-slate-500" />
-                  <p className="flex-1">{renderInlineMarkdown(trimmed.replace(/^[-*]\s+/, ""))}</p>
-                </div>
-              );
-            }
-            return <p key={i}>{renderInlineMarkdown(line)}</p>;
-          })}
-        </div>
-      )}
-    </article>
-  );
-}
+const BLOG_STARTER_TEMPLATES: Array<{ label: string; title: string; markdown: string }> = [
+  {
+    label: "Technical Deep Dive",
+    title: "Why Legacy Controls Fail Under Real Attack Timing",
+    markdown: [
+      "> [!NOTE]",
+      "> Core thesis: Summarize the concrete engineering failure mode in 2 lines.",
+      "",
+      "## Context & Operational Trigger",
+      "",
+      "- What real incident or architecture gap makes this urgent right now",
+      "",
+      "## Architectural Walkthrough",
+      "",
+      "Break down the exact mechanism with evidence.",
+      "",
+      "## Key Takeaways",
+      "",
+      "- [ ] Actionable control for security teams",
+    ].join("\n"),
+  },
+  {
+    label: "Threat Advisory",
+    title: "Advisory Breakdown: Practical Defense Signals",
+    markdown: [
+      "> [!WARN]",
+      "> High-signal summary of exposure window and immediate priority.",
+      "",
+      "## Affected Stack & Scope",
+      "",
+      "## Observed Indicators & Sequence",
+      "",
+      "## Verification Checklist",
+      "",
+      "- [ ] Validate isolation / cleanroom recovery path",
+      "- [ ] Audit privileged identity telemetry",
+    ].join("\n"),
+  },
+  {
+    label: "Comparison Matrix",
+    title: "Evaluating Detection vs Cleanroom Recovery Approaches",
+    markdown: [
+      "## Why Teams Re-evaluate This Layer",
+      "",
+      "| Dimension | Legacy Approach | Modern Architecture |",
+      "| --- | --- | --- |",
+      "| Recovery Validation | Manual sampling | Automated deterministic checks |",
+      "| Blast Radius | Slow containment | Rapid isolation |",
+      "",
+      "## Recommendation",
+      "",
+    ].join("\n"),
+  },
+];
 
 function CreateBlogWorkspaceContent() {
   const searchParams = useSearchParams();
@@ -210,22 +164,27 @@ function CreateBlogWorkspaceContent() {
   const [drafts, setDrafts] = useState<ManualBlogDraft[]>([]);
   const [loadingData, setLoadingData] = useState(true);
 
-  // Manual Writing Pad State (100% Human Authored)
+  // Manual Writing Pad State (Rich TipTap Stationery Sheet <-> Markdown sync)
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
-  const {
-    text: draftMarkdown,
-    canUndo,
-    canRedo,
-    commitTyping: commitBlogTyping,
-    commitAction: commitBlogAction,
-    undo: undoBlogText,
-    redo: redoBlogText,
-    reset: resetBlogHistory,
-  } = useTextHistory("");
+  const [draftMarkdown, setDraftMarkdown] = useState("");
+  const [padDocSeed, setPadDocSeed] = useState<Record<string, unknown>>(EMPTY_TIPTAP_DOC);
+  const [padSyncVersion, setPadSyncVersion] = useState(0);
+  const [padWordCount, setPadWordCount] = useState(0);
+  const [paperPrefs, updatePaperPrefs] = useStudioPaperPrefs("meshdefend_pad_prefs_blog", {
+    paperTone: "white",
+    paperRuling: "plain",
+    fontFamily: "serif",
+    fontSize: "md",
+    sheetWidth: "standard",
+  });
+
   const [attachedArticleIds, setAttachedArticleIds] = useState<string[]>(urlRefIds);
-  const [padMode, setPadMode] = useState<"write" | "preview">("write");
+  const [padMode, setPadMode] = useState<"write" | "raw">("write");
   const [padExpanded, setPadExpanded] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [showOutlineMenu, setShowOutlineMenu] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   const [savingDraft, setSavingDraft] = useState(false);
@@ -252,8 +211,49 @@ function CreateBlogWorkspaceContent() {
   const [includeGlobalKnowledge, setIncludeGlobalKnowledge] = useState(true);
   const [copiedReplyId, setCopiedReplyId] = useState<string | null>(null);
 
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const padInsertRef = useRef<((markdownSnippet: string) => void) | null>(null);
+  const jumpToHeadingRef = useRef<((headingIndex: number) => void) | null>(null);
+  const rawEditorRef = useRef<HTMLTextAreaElement | null>(null);
+  const sheetMenuRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadMarkdownIntoPad = useCallback((md: string) => {
+    setDraftMarkdown(md);
+    setPadDocSeed(markdownToTipTapDoc(md));
+    setPadWordCount(md.trim().split(/\s+/).filter(Boolean).length);
+    setPadSyncVersion((v) => v + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!showOutlineMenu && !showExportMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (sheetMenuRef.current && !sheetMenuRef.current.contains(e.target as Node)) {
+        setShowOutlineMenu(false);
+        setShowExportMenu(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowOutlineMenu(false);
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [showExportMenu, showOutlineMenu]);
+
+  useEffect(() => {
+    if (!focusMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFocusMode(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [focusMode]);
 
   // Sync URL ?ref= once if initial list was empty
   useEffect(() => {
@@ -281,7 +281,7 @@ function CreateBlogWorkspaceContent() {
         if (requestedDraft) {
           setActiveDraftId(requestedDraft.id);
           setDraftTitle(requestedDraft.title);
-          resetBlogHistory(requestedDraft.markdown_content);
+          loadMarkdownIntoPad(requestedDraft.markdown_content);
           setAttachedArticleIds(requestedDraft.reference_article_ids || urlRefIds);
           setDirty(false);
         }
@@ -392,11 +392,13 @@ function CreateBlogWorkspaceContent() {
   }, [articles, savedArticles, attachedArticles, articleScope, articleSearch]);
 
   const wordCount = useMemo(() => {
+    if (padMode === "write" && padWordCount > 0) return padWordCount;
     const words = draftMarkdown.trim().split(/\s+/).filter(Boolean);
     return words.length;
-  }, [draftMarkdown]);
+  }, [draftMarkdown, padMode, padWordCount]);
 
   const estimatedMinutes = Math.max(1, Math.round(wordCount / 220));
+  const outlineHeadings = useMemo(() => extractHeadingsOutline(markdownToTipTapDoc(draftMarkdown)), [draftMarkdown]);
 
   const toggleAttachArticle = (articleId: string) => {
     setAttachedArticleIds((prev) =>
@@ -407,24 +409,16 @@ function CreateBlogWorkspaceContent() {
     setDirty(true);
   };
 
-  const handleUndoPad = () => {
-    if (undoBlogText() === null) return;
-    setPadMode("write");
-    setDirty(true);
-    requestAnimationFrame(() => editorRef.current?.focus());
-  };
-
-  const handleRedoPad = () => {
-    if (redoBlogText() === null) return;
-    setPadMode("write");
-    setDirty(true);
-    requestAnimationFrame(() => editorRef.current?.focus());
-  };
-
   const insertAtCursor = (snippet: string) => {
-    const textarea = editorRef.current;
-    if (!textarea || padMode !== "write") {
-      commitBlogAction(draftMarkdown ? `${draftMarkdown}\n\n${snippet}` : snippet);
+    if (padMode === "write" && padInsertRef.current) {
+      padInsertRef.current(snippet);
+      setDirty(true);
+      return;
+    }
+    const textarea = rawEditorRef.current;
+    if (!textarea || padMode !== "raw") {
+      const next = draftMarkdown ? `${draftMarkdown}\n\n${snippet}` : snippet;
+      loadMarkdownIntoPad(next);
       setDirty(true);
       setPadMode("write");
       return;
@@ -433,16 +427,9 @@ function CreateBlogWorkspaceContent() {
     const end = textarea.selectionEnd ?? draftMarkdown.length;
     const before = draftMarkdown.slice(0, start);
     const after = draftMarkdown.slice(end);
-    const needsLeadingNewline =
-      before.length > 0 && !before.endsWith("\n") && snippet.startsWith("\n") === false;
-    const prefix =
-      snippet.startsWith("##") || snippet.startsWith(">") || snippet.startsWith("- ")
-        ? needsLeadingNewline
-          ? "\n\n"
-          : ""
-        : "";
+    const prefix = before.length > 0 && !before.endsWith("\n") ? "\n\n" : "";
     const next = `${before}${prefix}${snippet}${after}`;
-    commitBlogAction(next);
+    setDraftMarkdown(next);
     setDirty(true);
     requestAnimationFrame(() => {
       textarea.focus();
@@ -515,8 +502,9 @@ function CreateBlogWorkspaceContent() {
   const handleLoadDraft = (draft: ManualBlogDraft) => {
     setActiveDraftId(draft.id);
     setDraftTitle(draft.title);
-    resetBlogHistory(draft.markdown_content);
+    loadMarkdownIntoPad(draft.markdown_content);
     setAttachedArticleIds(draft.reference_article_ids || []);
+    setPadMode("write");
     setDirty(false);
     setSaveNotice({ type: "ok", text: `Loaded "${draft.title}" into pad.` });
   };
@@ -524,9 +512,44 @@ function CreateBlogWorkspaceContent() {
   const handleNewBlankDraft = () => {
     setActiveDraftId(null);
     setDraftTitle("");
-    resetBlogHistory("");
+    loadMarkdownIntoPad("");
+    setPadMode("write");
     setDirty(false);
     setSaveNotice(null);
+  };
+
+  const handleDownloadMarkdown = () => {
+    const fullDoc = draftTitle.trim() ? `# ${draftTitle.trim()}\n\n${draftMarkdown}` : draftMarkdown;
+    const slug = (draftTitle || "blog-draft")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
+    const blob = new Blob([fullDoc], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug || "blog-draft"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setShowExportMenu(false);
+  };
+
+  const handleSendToTodo = async (selectedText: string) => {
+    const tzOffset = new Date().getTimezoneOffset();
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    await fetch(`/api/personal/todos?tzOffsetMinutes=${encodeURIComponent(String(tzOffset))}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: selectedText,
+        note: draftTitle.trim() ? `Blog Pad: ${draftTitle.trim()}` : "From Blog Pad",
+        priority: "normal",
+        recurrence: "one_time",
+        dueDate: todayStr,
+      }),
+    });
+    triggerNotificationRefresh();
   };
 
   const handleDeleteDraft = async (draftId: string) => {
@@ -622,334 +645,429 @@ function CreateBlogWorkspaceContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-4">
+    <div
+      className={
+        focusMode
+          ? "fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#F4F3EF] dark:bg-[#09090B]"
+          : "flex flex-col bg-[#F4F3EF] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden"
+      }
+    >
+      <div
+        className={
+          focusMode
+            ? "flex min-h-0 flex-1 flex-col"
+            : "mx-auto flex min-h-0 w-full max-w-[1620px] flex-1 flex-col gap-2.5"
+        }
+      >
         {/* Top Studio Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        {!focusMode && (
+          <header className="no-print flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <CreatePublishBackLink />
-              <span className="text-slate-300">/</span>
-              <Link
-                href="/blog-intelligence/draft"
-                className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 transition-colors"
-              >
-                <ArrowLeft size={13} />
-                Draft Studio
-              </Link>
-              <span className="text-slate-300">/</span>
+              <span className="text-slate-300 dark:text-zinc-700">/</span>
               <Link
                 href="/blog-intelligence"
-                className="hover:text-slate-900 transition-colors"
+                className="text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
               >
-                Blog Intelligence
+                Web Intel
               </Link>
-              <span className="text-slate-300">/</span>
-              <span className="font-medium text-slate-800">Blog Writing Pad</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
-                Blog Writing Pad
+              <span className="text-slate-300 dark:text-zinc-700">/</span>
+              <h1 className="text-[16px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+                Blog Pad
               </h1>
-              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
-                <PenSquare size={11} className="text-slate-500" />
-                Manual Authoring · Research Side Screen
-              </span>
+
               {dirty && (
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                  Unsaved changes
+                <span className="rounded-full border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-300">
+                  Unsaved
                 </span>
               )}
               {saveNotice && (
                 <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                  className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium ${
                     saveNotice.type === "error"
-                      ? "border-red-200 bg-red-50 text-red-700"
-                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      ? "border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 text-red-700 dark:text-rose-300"
+                      : "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
                   }`}
                 >
                   {saveNotice.text}
                 </span>
               )}
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPadExpanded((v) => !v)}
-              className="hidden lg:inline-flex h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {padExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              {padExpanded ? "Show Side Screen" : "Full-Width Pad"}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPadExpanded((v) => !v)}
+                className="hidden lg:inline-flex h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {padExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                {padExpanded ? "Side Screen" : "Expand"}
+              </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleNewBlankDraft}
-              className="h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              <Plus size={13} />
-              New Blank Draft
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setFocusMode(true)}
+                className="h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                <Maximize2 size={12.5} />
+                Focus
+              </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleCopyMarkdown()}
-              className="h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {copiedPad ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-              {copiedPad ? "Copied" : "Copy Markdown"}
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleNewBlankDraft}
+                className="h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                <Plus size={13} />
+                New Draft
+              </Button>
 
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopyMarkdown()}
+                className="h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {copiedPad ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={13} />}
+                {copiedPad ? "Copied" : "Copy MD"}
+              </Button>
+
+              <Button
+                size="sm"
+                onClick={() => void handleSaveDraft()}
+                disabled={savingDraft}
+                className="h-8 gap-1.5 bg-slate-900 dark:bg-white px-3.5 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+              >
+                <Save size={13} />
+                {savingDraft
+                  ? "Saving..."
+                  : activeDraftId
+                    ? "Update Draft"
+                    : "Save Draft"}
+              </Button>
+            </div>
+          </header>
+        )}
+
+        {focusMode && (
+          <div className="no-print fixed right-4 top-3 z-50 flex items-center gap-2">
             <Button
               size="sm"
               onClick={() => void handleSaveDraft()}
               disabled={savingDraft}
-              className="h-8 gap-1.5 bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="h-7.5 gap-1 rounded-full bg-slate-900 dark:bg-white px-3 text-[11px] font-medium text-white dark:text-zinc-950 shadow-sm"
             >
-              <Save size={13} />
-              {savingDraft
-                ? "Saving..."
-                : activeDraftId
-                  ? "Update Draft"
-                  : "Save Draft"}
+              <Save size={11.5} />
+              {savingDraft ? "Saving..." : dirty ? "Save Draft*" : "Saved"}
             </Button>
+            <button
+              type="button"
+              onClick={() => setFocusMode(false)}
+              className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-xs hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-200"
+            >
+              <Minimize2 size={12} />
+              Exit Focus
+            </button>
           </div>
-        </header>
+        )}
 
-        {/* Main Split Workspace: Big Writing Pad + Side Screen */}
+        {/* Main Split Workspace: Real Writer Stationery Pad + Side Screen */}
         <div
-          className={`grid gap-4 items-start ${
-            padExpanded
-              ? "grid-cols-1"
-              : "grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(410px,5fr)]"
-          }`}
+          className={
+            focusMode
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : `grid min-h-0 flex-1 gap-3.5 ${
+                  padExpanded
+                    ? "grid-cols-1"
+                    : "grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(350px,1fr)]"
+                }`
+          }
         >
-          {/* Left: Big-Screen Distraction-Free Writing Pad */}
+          {/* Left: Real Tactile Blog Writing Pad */}
           <section
             aria-label="Manual blog writing pad"
-            className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden"
+            className={
+              focusMode
+                ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F4F3EF] dark:bg-[#09090B]"
+                : "flex min-h-[540px] flex-col rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-[#F4F3EF] dark:bg-[#09090B] shadow-2xs overflow-hidden lg:h-full lg:min-h-0"
+            }
           >
-            {/* Title Area */}
-            <div className="border-b border-slate-100 px-6 pt-5 pb-3.5">
-              <input
-                type="text"
-                value={draftTitle}
-                onChange={(e) => {
-                  setDraftTitle(e.target.value);
-                  setDirty(true);
-                }}
-                placeholder="Write your blog headline..."
-                className="w-full bg-transparent text-xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 outline-none sm:text-2xl"
-              />
-            </div>
-
-            {/* Markdown Formatting & Mode Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <div className="mr-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setPadMode("write")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                      padMode === "write"
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <PenSquare size={12} />
-                    Write
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPadMode("preview")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                      padMode === "preview"
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <Eye size={12} />
-                    Preview
-                  </button>
-                </div>
-
-                {padMode === "write" && (
-                  <>
-                    <button
-                      type="button"
-                      title="Undo (Ctrl+Z)"
-                      aria-label="Undo edit"
-                      disabled={!canUndo}
-                      onClick={handleUndoPad}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <Undo2 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-                      aria-label="Redo edit"
-                      disabled={!canRedo}
-                      onClick={handleRedoPad}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <Redo2 size={14} />
-                    </button>
-                    <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
-                    <button
-                      type="button"
-                      title="Insert H2 Heading"
-                      onClick={() => insertAtCursor("## Section Heading\n")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Heading2 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert H3 Subheading"
-                      onClick={() => insertAtCursor("### Subsection\n")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Heading3 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert Bold Text"
-                      onClick={() => insertAtCursor("**key phrase**")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Bold size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert Bullet Point"
-                      onClick={() => insertAtCursor("- Bullet point")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <List size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert Blockquote"
-                      onClick={() => insertAtCursor("> Quoted insight")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Quote size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert Link"
-                      onClick={() => insertAtCursor("[source title](https://example.com)")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Link2 size={14} />
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3 text-[11px] font-medium text-slate-500">
-                <span>{wordCount} words</span>
-                <span className="text-slate-300">·</span>
-                <span>~{estimatedMinutes} min read</span>
-                <span className="text-slate-300">·</span>
-                <span>{attachedArticles.length} attached sources</span>
-              </div>
-            </div>
-
-            {/* Editor or Preview Canvas */}
             {padMode === "write" ? (
-              <textarea
-                ref={editorRef}
-                value={draftMarkdown}
-                onChange={(e) => {
-                  commitBlogTyping(e.target.value);
+              <WriterPadEditor
+                noteId={activeDraftId ?? "blog-pad"}
+                docVersion={padSyncVersion}
+                initialDoc={padDocSeed}
+                paperTone={paperPrefs.paperTone}
+                paperRuling={paperPrefs.paperRuling}
+                fontFamily={paperPrefs.fontFamily}
+                fontSize={paperPrefs.fontSize}
+                sheetWidth={paperPrefs.sheetWidth}
+                embedded={!focusMode && !padExpanded}
+                placeholder="Start writing your technical blog in real rich text, or type '/' for blocks, tables, callouts & checklists..."
+                onContentChange={(doc, _text, words) => {
+                  const md = tipTapDocToMarkdown(doc);
+                  setDraftMarkdown(md);
+                  setPadWordCount(words);
                   setDirty(true);
                 }}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-                    const key = e.key.toLowerCase();
-                    if (key === "z" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleUndoPad();
-                    } else if ((key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey)) {
-                      e.preventDefault();
-                      handleRedoPad();
-                    }
-                  }
+                onSendToTodo={handleSendToTodo}
+                onJumpReady={(fn) => {
+                  jumpToHeadingRef.current = fn;
                 }}
-                placeholder="Start writing your technical blog post here in Markdown... Read full saved competitor blogs or brainstorm with Groq AI in the side screen on the right."
-                className="min-h-[calc(100vh-19rem)] w-full flex-1 resize-none bg-white px-6 py-5 text-[15px] leading-7 text-slate-800 placeholder:text-slate-400 outline-none"
+                externalInsertRef={padInsertRef}
+                headerSlot={
+                  <div className="space-y-3 border-b border-current/10 pb-4">
+                    <div className="no-print relative z-20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2 opacity-65">
+                        <span>{wordCount} words · ~{estimatedMinutes} min read</span>
+                        <span>·</span>
+                        <span>{attachedArticles.length} linked sources</span>
+                      </div>
+
+                      <div ref={sheetMenuRef} className="relative flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPadMode("raw")}
+                          title="Inspect / Edit Raw Markdown"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium opacity-75 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+                        >
+                          <Code size={12} />
+                          Raw MD
+                        </button>
+
+                        {outlineHeadings.length > 0 && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowOutlineMenu((v) => !v);
+                                setShowExportMenu(false);
+                              }}
+                              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10 ${
+                                showOutlineMenu ? "bg-black/5 opacity-100 dark:bg-white/10" : "opacity-75 hover:opacity-100"
+                              }`}
+                            >
+                              <ListTree size={12} />
+                              Outline
+                            </button>
+                            {showOutlineMenu && (
+                              <div className="absolute right-0 top-8 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 text-slate-800 shadow-2xl ring-1 ring-slate-900/5 dark:border-zinc-800 dark:bg-[#17171B] dark:text-zinc-200 dark:ring-white/10">
+                                <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                  Jump to Section
+                                </p>
+                                <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                                  {outlineHeadings.map((h) => (
+                                    <button
+                                      key={`${h.index}-${h.text}`}
+                                      type="button"
+                                      onClick={() => {
+                                        jumpToHeadingRef.current?.(h.index);
+                                        setShowOutlineMenu(false);
+                                      }}
+                                      style={{ paddingLeft: `${(h.level - 1) * 10 + 8}px` }}
+                                      className="block w-full cursor-pointer truncate rounded-md py-1 pr-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-zinc-800"
+                                    >
+                                      {h.text}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <StudioPaperStyleButton prefs={paperPrefs} onChange={updatePaperPrefs} showWidthOption />
+
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowExportMenu((v) => !v);
+                              setShowOutlineMenu(false);
+                            }}
+                            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10 ${
+                              showExportMenu ? "bg-black/5 opacity-100 dark:bg-white/10" : "opacity-75 hover:opacity-100"
+                            }`}
+                          >
+                            <Download size={12} />
+                            Export
+                          </button>
+                          {showExportMenu && (
+                            <div className="absolute right-0 top-8 z-50 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-xs text-slate-700 shadow-2xl ring-1 ring-slate-900/5 dark:border-zinc-800 dark:bg-[#17171B] dark:text-zinc-200 dark:ring-white/10">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowExportMenu(false);
+                                  void handleCopyMarkdown();
+                                }}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Copy size={12.5} />
+                                Copy Markdown
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDownloadMarkdown}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Download size={12.5} />
+                                Download .md
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowExportMenu(false);
+                                  window.print();
+                                }}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Printer size={12.5} />
+                                Print / Save PDF
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      onChange={(e) => {
+                        setDraftTitle(e.target.value);
+                        setDirty(true);
+                      }}
+                      placeholder="Write your blog headline..."
+                      className="w-full bg-transparent text-2xl font-bold tracking-tight outline-none placeholder:opacity-35 sm:text-3xl"
+                    />
+
+                    {!draftMarkdown.trim() && (
+                      <div className="no-print flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[11px] opacity-55">Quick starters:</span>
+                        {BLOG_STARTER_TEMPLATES.map((tpl) => (
+                          <button
+                            key={tpl.label}
+                            type="button"
+                            onClick={() => {
+                              if (!draftTitle.trim()) setDraftTitle(tpl.title);
+                              loadMarkdownIntoPad(tpl.markdown);
+                              setDirty(true);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-current/15 bg-black/[0.025] px-2 py-0.5 text-[11px] font-medium opacity-80 transition hover:border-indigo-400/50 hover:opacity-100 dark:bg-white/[0.04]"
+                          >
+                            <Sparkles size={10} className="text-indigo-500" />
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                }
+                footerSlot={
+                  attachedArticles.length > 0 ? (
+                    <div className="no-print mt-auto flex flex-wrap items-center gap-1.5 border-t border-current/10 pt-3.5">
+                      <span className="mr-1 text-[11px] font-medium opacity-65">Linked Sources:</span>
+                      {attachedArticles.map((art) => (
+                        <span
+                          key={art.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-current/15 bg-black/[0.03] px-2.5 py-0.5 text-[11px] dark:bg-white/[0.06]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectArticleId(art.id);
+                              setSideTab("saved");
+                              if (padExpanded) setPadExpanded(false);
+                              if (focusMode) setFocusMode(false);
+                            }}
+                            className="max-w-[190px] truncate hover:underline"
+                            title={art.title}
+                          >
+                            {art.domain}: {art.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleAttachArticle(art.id)}
+                            aria-label={`Detach ${art.title}`}
+                            className="opacity-60 hover:opacity-100"
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null
+                }
               />
             ) : (
-              <div className="min-h-[calc(100vh-19rem)] w-full flex-1 overflow-y-auto bg-white px-6 py-5">
-                <SimpleMarkdownPreview title={draftTitle} markdown={draftMarkdown} />
-              </div>
-            )}
-
-            {/* Attached Reference Chips Footer */}
-            {attachedArticles.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 bg-slate-50/70 px-5 py-2.5">
-                <span className="text-[11px] font-medium text-slate-500 mr-1">
-                  Linked Sources:
-                </span>
-                {attachedArticles.map((art) => (
-                  <span
-                    key={art.id}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-700"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInspectArticleId(art.id);
-                        setSideTab("saved");
-                        if (padExpanded) setPadExpanded(false);
-                      }}
-                      className="max-w-[190px] truncate hover:text-slate-950 hover:underline"
-                      title={art.title}
-                    >
-                      {art.domain}: {art.title}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleAttachArticle(art.id)}
-                      aria-label={`Detach ${art.title}`}
-                      className="text-slate-400 hover:text-slate-800"
-                    >
-                      <X size={11} />
-                    </button>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-1.5 text-xs">
+                  <span className="font-medium text-slate-600 dark:text-zinc-400">
+                    Raw Markdown View (Synced · {wordCount} words)
                   </span>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadMarkdownIntoPad(draftMarkdown);
+                      setPadMode("write");
+                    }}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950"
+                  >
+                    <PenSquare size={12} />
+                    Back to Stationery Pad
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5 sm:px-4 sm:py-3.5">
+                  <div
+                    className={`mx-auto flex min-h-full flex-col rounded-2xl border px-5 py-5 shadow-[0_6px_24px_rgba(15,23,42,0.055)] sm:px-8 sm:py-6 ${
+                      STUDIO_PAPER_TONE_CLASS[paperPrefs.paperTone]
+                    }`}
+                    style={{
+                      maxWidth: paperPrefs.sheetWidth === "wide" ? "1020px" : "780px",
+                    }}
+                  >
+                    <p className="mb-3 border-b border-current/10 pb-2 text-lg font-bold tracking-tight opacity-85">
+                      {draftTitle.trim() || "Untitled Blog Draft"}
+                    </p>
+                    <textarea
+                      ref={rawEditorRef}
+                      value={draftMarkdown}
+                      onChange={(e) => {
+                        setDraftMarkdown(e.target.value);
+                        setDirty(true);
+                      }}
+                      placeholder="# Heading&#10;&#10;Edit raw Markdown directly..."
+                      className="min-h-[260px] w-full flex-1 resize-none bg-transparent font-mono text-[13px] leading-6 outline-none placeholder:opacity-45"
+                    />
+                  </div>
+                </div>
               </div>
             )}
           </section>
 
           {/* Right Side Screen: Saved Blogs Reader + Groq AI Chat + Saved Drafts */}
-          {!padExpanded && (
+          {!padExpanded && !focusMode && (
             <aside
               aria-label="Saved blogs and Groq AI research chat"
-              className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden lg:sticky lg:top-4 lg:h-[calc(100vh-6.75rem)]"
+              className="no-print flex min-h-[480px] flex-col rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xs overflow-hidden lg:h-full lg:min-h-0"
             >
               {/* Side Screen Tabs */}
-              <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/80 p-1 text-xs">
+              <div className="grid grid-cols-3 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-[#17171B] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setSideTab("saved")}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "saved"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   <Bookmark size={13} />
                   <span>Saved Blogs</span>
-                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                  <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                     {savedArticles.length}
                   </span>
                 </button>
@@ -959,13 +1077,13 @@ function CreateBlogWorkspaceContent() {
                   onClick={() => setSideTab("chat")}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "chat"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   <MessageSquare size={13} />
                   <span>AI Chat</span>
-                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <span className="rounded-full bg-emerald-50 dark:bg-emerald-500/12 border border-emerald-200 dark:border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                     Groq
                   </span>
                 </button>
@@ -975,13 +1093,13 @@ function CreateBlogWorkspaceContent() {
                   onClick={() => setSideTab("drafts")}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "drafts"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   <FileText size={13} />
                   <span>My Drafts</span>
-                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                  <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                     {drafts.length}
                   </span>
                 </button>
@@ -993,11 +1111,11 @@ function CreateBlogWorkspaceContent() {
                   {inspectedArticle ? (
                     /* Full Content Reader for Selected Saved Blog */
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/50 px-4 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-slate-50/50 dark:bg-[#17171B]/80 px-4 py-2.5">
                         <button
                           type="button"
                           onClick={() => setInspectArticleId(null)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         >
                           <ArrowLeft size={13} />
                           All Saved Blogs ({filteredSideArticles.length})
@@ -1009,8 +1127,8 @@ function CreateBlogWorkspaceContent() {
                             onClick={() => toggleAttachArticle(inspectedArticle.id)}
                             className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                               attachedSet.has(inspectedArticle.id)
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                                : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                             }`}
                           >
                             {attachedSet.has(inspectedArticle.id)
@@ -1020,14 +1138,14 @@ function CreateBlogWorkspaceContent() {
                           <button
                             type="button"
                             onClick={() => handleCiteArticle(inspectedArticle)}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            className="rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                           >
                             Cite Quote
                           </button>
                           <button
                             type="button"
                             onClick={() => handleAskAiAboutArticle(inspectedArticle)}
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                            className="inline-flex items-center gap-1 rounded-md bg-slate-900 dark:bg-white px-2.5 py-1 text-[11px] font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                           >
                             <MessageSquare size={11} />
                             Discuss
@@ -1038,23 +1156,23 @@ function CreateBlogWorkspaceContent() {
                       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-4">
                         <div>
                           <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700">
+                            <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-2 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                               {inspectedArticle.domain}
                             </span>
                             <a
                               href={inspectedArticle.canonical_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900"
+                              className="inline-flex items-center gap-1 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                             >
                               Original <ExternalLink size={11} />
                             </a>
                           </div>
 
-                          <h2 className="mt-2.5 text-base font-bold leading-snug text-slate-900">
+                          <h2 className="mt-2.5 text-base font-bold leading-snug text-slate-900 dark:text-zinc-100">
                             {inspectedArticle.title}
                           </h2>
-                          <p className="mt-1 text-[11px] text-slate-500">
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
                             {inspectedArticle.author} ·{" "}
                             {new Date(inspectedArticle.published_at).toLocaleDateString("en-IN", {
                               day: "numeric",
@@ -1066,34 +1184,34 @@ function CreateBlogWorkspaceContent() {
                         </div>
 
                         {inspectedArticle.saved_notes && (
-                          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
-                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-amber-800">
+                          <div className="rounded-lg border border-amber-200 dark:border-amber-500/25 bg-amber-50/70 dark:bg-amber-500/12 p-3">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                               Your Saved Notes
                             </span>
-                            <p className="mt-1 text-xs leading-relaxed text-amber-950 whitespace-pre-wrap">
+                            <p className="mt-1 text-xs leading-relaxed text-amber-950 dark:text-amber-100 whitespace-pre-wrap">
                               {inspectedArticle.saved_notes}
                             </p>
                           </div>
                         )}
 
                         {inspectedArticle.summary && (
-                          <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-3">
-                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-3">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                               Summary
                             </span>
-                            <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                            <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-zinc-300">
                               {inspectedArticle.summary}
                             </p>
                           </div>
                         )}
 
-                        <div className="border-t border-slate-100 pt-3">
+                        <div className="border-t border-slate-100 dark:border-zinc-800/70 pt-3">
                           {loadingFullArticleId === inspectedArticle.id && (
-                            <p className="mb-2 text-[11px] font-medium text-slate-500">
+                            <p className="mb-2 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
                               Fetching complete article content...
                             </p>
                           )}
-                          <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800">
+                          <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800 dark:text-zinc-200">
                             {inspectedArticle.content_markdown ||
                               inspectedArticle.summary ||
                               "No full body available for this article."}
@@ -1104,8 +1222,8 @@ function CreateBlogWorkspaceContent() {
                   ) : (
                     /* List of Saved / Attached / All Blogs */
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <div className="border-b border-slate-100 p-3 space-y-2.5">
-                        <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                      <div className="border-b border-slate-100 dark:border-zinc-800/70 p-3 space-y-2.5">
+                        <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-0.5 text-[11px]">
                           {[
                             { id: "saved", label: `Saved (${savedArticles.length})` },
                             { id: "attached", label: `Attached (${attachedArticles.length})` },
@@ -1117,8 +1235,8 @@ function CreateBlogWorkspaceContent() {
                               onClick={() => setArticleScope(scope.id as ArticleScope)}
                               className={`flex-1 rounded py-1 font-medium transition-colors ${
                                 articleScope === scope.id
-                                  ? "bg-white text-slate-900 shadow-2xs"
-                                  : "text-slate-600 hover:text-slate-900"
+                                  ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                                  : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                               }`}
                             >
                               {scope.label}
@@ -1129,32 +1247,32 @@ function CreateBlogWorkspaceContent() {
                         <div className="relative">
                           <Search
                             size={13}
-                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                           />
                           <input
                             type="text"
                             value={articleSearch}
                             onChange={(e) => setArticleSearch(e.target.value)}
                             placeholder="Filter saved blogs by title, keyword, source..."
-                            className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-slate-400"
+                            className="h-8 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] pl-8 pr-3 text-xs text-slate-800 dark:text-zinc-200 placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none focus:border-slate-400 dark:focus:border-zinc-600"
                           />
                         </div>
                       </div>
 
-                      <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100">
+                      <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800/80">
                         {loadingData ? (
-                          <div className="p-6 text-center text-xs text-slate-500">
+                          <div className="p-6 text-center text-xs text-slate-500 dark:text-zinc-400">
                             Loading saved blogs...
                           </div>
                         ) : filteredSideArticles.length === 0 ? (
                           <div className="p-6 text-center space-y-2">
-                            <BookOpen size={20} className="mx-auto text-slate-300" />
-                            <p className="text-xs font-medium text-slate-700">
+                            <BookOpen size={20} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                            <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                               {articleScope === "saved"
                                 ? "No saved blogs yet"
                                 : "No matching articles"}
                             </p>
-                            <p className="text-[11px] text-slate-500">
+                            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                               {articleScope === "saved"
                                 ? "Bookmark any blog on Blog Intelligence, or switch to All Feeds above to read any crawled article."
                                 : "Try a different search filter."}
@@ -1173,13 +1291,13 @@ function CreateBlogWorkspaceContent() {
                           filteredSideArticles.map((art) => (
                             <div
                               key={art.id}
-                              className="p-3.5 hover:bg-slate-50/70 transition-colors space-y-1.5"
+                              className="p-3.5 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70 transition-colors space-y-1.5"
                             >
                               <div className="flex items-center justify-between gap-2 text-[10px]">
-                                <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700">
+                                <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                                   {art.domain}
                                 </span>
-                                <span className="text-slate-400">
+                                <span className="text-slate-400 dark:text-zinc-500">
                                   {new Date(art.published_at).toLocaleDateString("en-IN", {
                                     day: "numeric",
                                     month: "short",
@@ -1190,13 +1308,13 @@ function CreateBlogWorkspaceContent() {
                               <button
                                 type="button"
                                 onClick={() => setInspectArticleId(art.id)}
-                                className="block w-full text-left text-xs font-semibold leading-snug text-slate-900 hover:underline"
+                                className="block w-full text-left text-xs font-semibold leading-snug text-slate-900 dark:text-zinc-100 hover:underline"
                               >
                                 {art.title}
                               </button>
 
                               {art.summary && (
-                                <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+                                <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
                                   {art.summary}
                                 </p>
                               )}
@@ -1205,27 +1323,27 @@ function CreateBlogWorkspaceContent() {
                                 <button
                                   type="button"
                                   onClick={() => setInspectArticleId(art.id)}
-                                  className="text-[11px] font-medium text-slate-900 hover:underline"
+                                  className="text-[11px] font-medium text-slate-900 dark:text-zinc-100 hover:underline"
                                 >
                                   Read Full Content
                                 </button>
-                                <span className="text-slate-300">·</span>
+                                <span className="text-slate-300 dark:text-zinc-600">·</span>
                                 <button
                                   type="button"
                                   onClick={() => toggleAttachArticle(art.id)}
                                   className={`text-[11px] font-medium ${
                                     attachedSet.has(art.id)
-                                      ? "text-emerald-700"
-                                      : "text-slate-600 hover:text-slate-900"
+                                      ? "text-emerald-700 dark:text-emerald-300"
+                                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                                   }`}
                                 >
                                   {attachedSet.has(art.id) ? "Linked ✓" : "+ Link"}
                                 </button>
-                                <span className="text-slate-300">·</span>
+                                <span className="text-slate-300 dark:text-zinc-600">·</span>
                                 <button
                                   type="button"
                                   onClick={() => handleAskAiAboutArticle(art)}
-                                  className="text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                  className="text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                                 >
                                   Chat with AI
                                 </button>
@@ -1243,10 +1361,10 @@ function CreateBlogWorkspaceContent() {
               {sideTab === "chat" && (
                 <div className="flex min-h-0 flex-1 flex-col">
                   {/* Context Banner */}
-                  <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 space-y-2">
+                  <div className="border-b border-slate-100 dark:border-zinc-800/70 bg-slate-50/70 dark:bg-[#17171B] px-4 py-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
-                        <Sparkles size={12} className="text-emerald-600" />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-zinc-300">
+                        <Sparkles size={12} className="text-emerald-600 dark:text-emerald-400" />
                         Groq Research Chat · Won&apos;t overwrite your pad
                       </span>
                       {chatMessages.length > 0 && (
@@ -1256,7 +1374,7 @@ function CreateBlogWorkspaceContent() {
                             setChatMessages([]);
                             setChatError(null);
                           }}
-                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         >
                           <RotateCcw size={11} />
                           Clear
@@ -1266,29 +1384,29 @@ function CreateBlogWorkspaceContent() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <div className="flex flex-wrap items-center gap-3">
-                        <label className="flex cursor-pointer items-center gap-1.5 text-slate-600">
+                        <label className="flex cursor-pointer items-center gap-1.5 text-slate-600 dark:text-zinc-400">
                           <input
                             type="checkbox"
                             checked={sharePadWithAi}
                             onChange={(e) => setSharePadWithAi(e.target.checked)}
-                            className="size-3.5 rounded border-slate-300 accent-slate-900"
+                            className="size-3.5 rounded border-slate-300 dark:border-zinc-700 accent-slate-900"
                           />
                           Share current pad ({wordCount}w) for feedback
                         </label>
                         <label
-                          className="flex cursor-pointer items-center gap-1.5 text-slate-700 font-medium"
+                          className="flex cursor-pointer items-center gap-1.5 text-slate-700 dark:text-zinc-300 font-medium"
                           title="Include LinkedIn feed, People Tracker leaders, newsletters, and founder voice memory"
                         >
                           <input
                             type="checkbox"
                             checked={includeGlobalKnowledge}
                             onChange={(e) => setIncludeGlobalKnowledge(e.target.checked)}
-                            className="size-3.5 rounded border-slate-300 accent-slate-900"
+                            className="size-3.5 rounded border-slate-300 dark:border-zinc-700 accent-slate-900"
                           />
                           Full Super Knowledge
                         </label>
                       </div>
-                      <span className="text-slate-500">
+                      <span className="text-slate-500 dark:text-zinc-400">
                         Context:{" "}
                         {attachedArticles.length > 0
                           ? `${attachedArticles.length} linked blog${attachedArticles.length > 1 ? "s" : ""}`
@@ -1301,16 +1419,16 @@ function CreateBlogWorkspaceContent() {
                   <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 space-y-3">
                     {chatMessages.length === 0 ? (
                       <div className="space-y-3 py-4">
-                        <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
+                        <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-3.5 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
                           Ask questions about your{" "}
-                          <strong className="text-slate-800">
+                          <strong className="text-slate-800 dark:text-zinc-200">
                             {chatContextArticles.length} saved / linked blogs
                           </strong>
                           , brainstorm technical angles, compare vendor claims, or ask for critique on what you wrote on the Writing Pad. I will discuss ideas with you without writing or overwriting your draft.
                         </div>
 
                         <div className="space-y-1.5">
-                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                             Quick Discussion Starters
                           </span>
                           {[
@@ -1323,7 +1441,7 @@ function CreateBlogWorkspaceContent() {
                               key={starter}
                               type="button"
                               onClick={() => void sendChatMessage(starter)}
-                              className="block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-700 hover:border-slate-400 hover:bg-slate-50 transition-colors"
+                              className="block w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 text-left text-xs text-slate-700 dark:text-zinc-300 hover:border-slate-400 dark:hover:border-zinc-600 hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
                             >
                               {starter}
                             </button>
@@ -1341,8 +1459,8 @@ function CreateBlogWorkspaceContent() {
                           <div
                             className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
                               msg.role === "user"
-                                ? "bg-slate-900 text-white whitespace-pre-wrap"
-                                : "border border-slate-200/90 bg-white text-slate-800 shadow-2xs"
+                                ? "bg-slate-900 dark:bg-white dark:bg-[#27272D] text-white dark:text-zinc-950 dark:text-zinc-100 whitespace-pre-wrap"
+                                : "border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-800 dark:text-zinc-200 shadow-2xs"
                             }`}
                           >
                             {msg.role === "assistant" ? (
@@ -1353,7 +1471,7 @@ function CreateBlogWorkspaceContent() {
                           </div>
 
                           {msg.role === "assistant" && (
-                            <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-slate-400">
+                            <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-slate-400 dark:text-zinc-500">
                               <span>Groq{msg.model ? ` · ${msg.model}` : ""}</span>
                               <button
                                 type="button"
@@ -1362,11 +1480,11 @@ function CreateBlogWorkspaceContent() {
                                   setCopiedReplyId(msg.id);
                                   setTimeout(() => setCopiedReplyId(null), 1500);
                                 }}
-                                className="inline-flex items-center gap-1 hover:text-slate-700"
+                                className="inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-zinc-200"
                               >
                                 {copiedReplyId === msg.id ? (
                                   <>
-                                    <Check size={10} className="text-emerald-600" />
+                                    <Check size={10} className="text-emerald-600 dark:text-emerald-400" />
                                     Copied
                                   </>
                                 ) : (
@@ -1376,6 +1494,14 @@ function CreateBlogWorkspaceContent() {
                                   </>
                                 )}
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => insertAtCursor(msg.content)}
+                                className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                              >
+                                <Plus size={10} />
+                                Insert into Pad
+                              </button>
                             </div>
                           )}
                         </div>
@@ -1384,14 +1510,14 @@ function CreateBlogWorkspaceContent() {
 
                     {chatLoading && (
                       <div className="flex items-start">
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
+                        <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-3.5 py-2.5 text-xs text-slate-500 dark:text-zinc-400">
                           Thinking with Groq...
                         </div>
                       </div>
                     )}
 
                     {chatError && (
-                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      <div className="rounded-lg border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-red-700 dark:text-rose-300">
                         {chatError}
                       </div>
                     )}
@@ -1399,13 +1525,13 @@ function CreateBlogWorkspaceContent() {
                   </div>
 
                   {/* Chat Composer */}
-                  <div className="border-t border-slate-100 bg-gradient-to-t from-slate-50/70 to-white px-3 pb-3 pt-2">
+                  <div className="border-t border-slate-100 dark:border-zinc-800/70 bg-gradient-to-t from-slate-50/70 dark:from-[#111114] to-white dark:to-[#111114] px-3 pb-3 pt-2">
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
                         void sendChatMessage();
                       }}
-                      className="rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-2xs transition focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5"
+                      className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 shadow-2xs transition focus-within:border-slate-400 dark:focus-within:border-zinc-600 focus-within:ring-2 focus-within:ring-slate-900/5 dark:focus-within:ring-white/10"
                     >
                       <textarea
                         value={chatInput}
@@ -1418,17 +1544,17 @@ function CreateBlogWorkspaceContent() {
                         }}
                         rows={2}
                         placeholder="Ask Groq about saved blogs, angles, claims, or your draft..."
-                        className="min-h-[42px] max-h-28 w-full resize-none border-0 bg-transparent px-0.5 py-0.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 outline-none"
+                        className="min-h-[42px] max-h-28 w-full resize-none border-0 bg-transparent px-0.5 py-0.5 text-xs leading-relaxed text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none"
                       />
-                      <div className="mt-1 flex items-center justify-between border-t border-slate-100 pt-1.5">
-                        <span className="text-[10px] text-slate-400">
+                      <div className="mt-1 flex items-center justify-between border-t border-slate-100 dark:border-zinc-800/70 pt-1.5">
+                        <span className="text-[10px] text-slate-400 dark:text-zinc-500">
                           Enter to send · Won&apos;t overwrite pad
                         </span>
                         <button
                           type="submit"
                           disabled={!chatInput.trim() || chatLoading}
                           aria-label="Send message"
-                          className="inline-flex h-7 items-center gap-1 rounded-xl bg-slate-900 px-2.5 text-[11px] font-medium text-white shadow-2xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex h-7 items-center gap-1 rounded-xl bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950 shadow-2xs transition hover:bg-slate-800 dark:hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           {chatLoading ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}
                           <span>Send</span>
@@ -1441,14 +1567,14 @@ function CreateBlogWorkspaceContent() {
 
               {/* TAB 3: SAVED MANUAL DRAFTS */}
               {sideTab === "drafts" && (
-                <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100">
+                <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800/80">
                   {drafts.length === 0 ? (
                     <div className="p-6 text-center space-y-1.5">
-                      <FileText size={20} className="mx-auto text-slate-300" />
-                      <p className="text-xs font-medium text-slate-700">
+                      <FileText size={20} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                      <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                         No saved blog drafts yet
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                         Write your blog on the pad and click Save Draft above.
                       </p>
                     </div>
@@ -1457,15 +1583,15 @@ function CreateBlogWorkspaceContent() {
                       <div
                         key={d.id}
                         className={`p-3.5 transition-colors ${
-                          activeDraftId === d.id ? "bg-slate-50" : "hover:bg-slate-50/70"
+                          activeDraftId === d.id ? "bg-slate-50 dark:bg-[#17171B]" : "hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70"
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-slate-900">
+                            <p className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">
                               {d.title}
                             </p>
-                            <p className="mt-0.5 text-[11px] text-slate-500">
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
                               v{d.version} · {d.markdown_content.split(/\s+/).filter(Boolean).length} words ·{" "}
                               {new Date(d.updated_at).toLocaleDateString("en-IN", {
                                 day: "numeric",
@@ -1485,7 +1611,7 @@ function CreateBlogWorkspaceContent() {
                               type="button"
                               onClick={() => void handleDeleteDraft(d.id)}
                               aria-label={`Delete ${d.title}`}
-                              className="grid size-6 place-items-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              className="grid size-6 place-items-center rounded text-slate-400 dark:text-zinc-500 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-600 dark:hover:text-rose-400"
                             >
                               <Trash2 size={12} />
                             </button>
@@ -1508,7 +1634,7 @@ export default function CreateBlogPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6 text-xs text-slate-500">
+        <div className="min-h-screen bg-slate-50 dark:bg-[#17171B] px-4 py-8 sm:px-6 text-xs text-slate-500 dark:text-zinc-400">
           Loading Blog Writing Pad...
         </div>
       }

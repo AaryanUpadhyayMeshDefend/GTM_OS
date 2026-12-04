@@ -514,3 +514,121 @@ test("Multi-entity article creates separate company & incident links, and same c
   assert.equal(secondOut.updateTypes[0], "NEW_INCIDENT");
   assert.equal(insertedIncidents.length, 3); // 2 separate incidents for Alpha Logistics + 1 for Beta Retail!
 });
+
+test("Admin can create and delete capabilities in the registry with RBAC, 409 duplicate, and last-row guards", async () => {
+  const rows = new Map(
+    DEFAULT_CAPABILITY_REGISTRY.slice(0, 2).map((c) => [c.id, { ...c }]),
+  );
+
+  const mockPool = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("INSERT INTO audit_logs")) return { rows: [], rowCount: 1 };
+      if (sql.includes("INSERT INTO cyber_capability_registry")) {
+        const id = String(params[0]);
+        if (rows.has(id)) {
+          const dupErr = new Error(`duplicate key value violates unique constraint`) as Error & { code?: string };
+          dupErr.code = "23505";
+          throw dupErr;
+        }
+        const record = {
+          id,
+          label: String(params[1]),
+          availability: params[2] as "current" | "scoped" | "roadmap",
+          description: String(params[3]),
+          addressable_signals: JSON.parse(String(params[4] ?? "[]")),
+          boundaries: String(params[5] ?? ""),
+          supported_integrations: JSON.parse(String(params[6] ?? "[]")),
+          prerequisites: String(params[7] ?? ""),
+          active: Boolean(params[8]),
+          registry_version: 1,
+        };
+        rows.set(id, record);
+        return { rows: [record], rowCount: 1 };
+      }
+      if (sql.includes("SELECT id, label FROM cyber_capability_registry WHERE id = $1")) {
+        const found = rows.get(String(params[0]));
+        return { rows: found ? [{ id: found.id, label: found.label }] : [], rowCount: found ? 1 : 0 };
+      }
+      if (sql.includes("SELECT count(*)::int AS cnt FROM cyber_capability_registry")) {
+        return { rows: [{ cnt: rows.size }], rowCount: 1 };
+      }
+      if (sql.includes("DELETE FROM cyber_capability_registry WHERE id = $1")) {
+        const id = String(params[0]);
+        const found = rows.get(id);
+        if (!found) return { rows: [], rowCount: 0 };
+        rows.delete(id);
+        return { rows: [{ id: found.id, label: found.label }], rowCount: 1 };
+      }
+      if (sql.includes("FROM cyber_capability_registry")) {
+        return { rows: [...rows.values()], rowCount: rows.size };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  // 1. Member gets 403 on create and delete
+  const memCreate = makeReq("POST", "/api/cyber-incidents/capabilities", {
+    label: "Immutable Vault Check",
+    availability: "current",
+    description: "Verify immutable vault replication health.",
+  });
+  await assert.rejects(
+    () => handleCyberIncidents(memCreate.req, makeRes().res, memCreate.url, "rep-1", mockPool, { actor: MEMBER_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 403,
+  );
+  const memDel = makeReq("DELETE", "/api/cyber-incidents/capabilities/unified_observability");
+  await assert.rejects(
+    () => handleCyberIncidents(memDel.req, makeRes().res, memDel.url, "rep-1", mockPool, { actor: MEMBER_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 403,
+  );
+
+  // 2. Admin creates capability (auto-slug ID) -> 201
+  const createReq = makeReq("POST", "/api/cyber-incidents/capabilities", {
+    label: "Immutable Vault Check",
+    availability: "current",
+    description: "Verify immutable vault replication and snapshot lock health.",
+    addressable_signals: ["immutable vault", "snapshot lock"],
+    boundaries: "Verify telemetry only; no automated restore.",
+    supported_integrations: ["Veeam", "Rubrik"],
+  });
+  const createRes = makeRes();
+  await handleCyberIncidents(createReq.req, createRes.res, createReq.url, "admin-1", mockPool, { actor: ADMIN_ACTOR });
+  assert.equal(createRes.json().status, 201);
+  assert.equal(createRes.json().data.capability.id, "immutable_vault_check");
+
+  // 3. Duplicate ID returns 409
+  const dupReq = makeReq("POST", "/api/cyber-incidents/capabilities", {
+    label: "Immutable Vault Check",
+    availability: "current",
+    description: "Duplicate payload.",
+  });
+  await assert.rejects(
+    () => handleCyberIncidents(dupReq.req, makeRes().res, dupReq.url, "admin-1", mockPool, { actor: ADMIN_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 409,
+  );
+
+  // 4. Delete newly created capability -> 200
+  const delReq = makeReq("DELETE", "/api/cyber-incidents/capabilities/immutable_vault_check");
+  const delRes = makeRes();
+  await handleCyberIncidents(delReq.req, delRes.res, delReq.url, "admin-1", mockPool, { actor: ADMIN_ACTOR });
+  assert.equal(delRes.json().status, 200);
+  assert.equal(delRes.json().data.deletedId, "immutable_vault_check");
+
+  // 5. Missing ID returns 404
+  const missReq = makeReq("DELETE", "/api/cyber-incidents/capabilities/does_not_exist");
+  await assert.rejects(
+    () => handleCyberIncidents(missReq.req, makeRes().res, missReq.url, "admin-1", mockPool, { actor: ADMIN_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 404,
+  );
+
+  // 6. Delete down to 1 works, then deleting final remaining capability fails cleanly with 400
+  const secondId = [...rows.keys()][1];
+  const delSecond = makeReq("DELETE", `/api/cyber-incidents/capabilities/${secondId}`);
+  await handleCyberIncidents(delSecond.req, makeRes().res, delSecond.url, "admin-1", mockPool, { actor: ADMIN_ACTOR });
+  const lastId = [...rows.keys()][0];
+  const delLast = makeReq("DELETE", `/api/cyber-incidents/capabilities/${lastId}`);
+  await assert.rejects(
+    () => handleCyberIncidents(delLast.req, makeRes().res, delLast.url, "admin-1", mockPool, { actor: ADMIN_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 400,
+  );
+});

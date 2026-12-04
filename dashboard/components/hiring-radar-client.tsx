@@ -24,7 +24,11 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { OutreachLockBadge } from "@/components/outreach-lock-badge";
+import {
+  CompactOutreachClaimButton,
+  OutreachLockBadge,
+  useOutreachLocksMap,
+} from "@/components/outreach-lock-badge";
 import { TeamCollabPanel } from "@/components/team-collab-panel";
 import {
   PLATFORM_LABELS,
@@ -59,19 +63,19 @@ const EMPTY_KPIS: HiringKpis = {
 };
 
 const SENIORITY_BADGE_CLASS: Record<string, string> = {
-  c_suite: "border-rose-200 bg-rose-50 text-rose-800",
-  vp_head: "border-amber-200 bg-amber-50 text-amber-900",
-  director_gm: "border-indigo-200 bg-indigo-50 text-indigo-800",
-  manager_lead: "border-sky-200 bg-sky-50 text-sky-800",
-  architect_specialist: "border-slate-200 bg-slate-100 text-slate-700",
+  c_suite: "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300",
+  vp_head: "border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200",
+  director_gm: "border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 text-indigo-800 dark:text-indigo-200",
+  manager_lead: "border-sky-200 dark:border-sky-500/25 bg-sky-50 dark:bg-sky-500/12 text-sky-800 dark:text-sky-300",
+  architect_specialist: "border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300",
 };
 
 const SIGNAL_KIND_CLASS: Record<string, string> = {
-  job_listing: "border-slate-200 bg-slate-50 text-slate-700",
-  linkedin_hiring_post: "border-indigo-200 bg-indigo-50 text-indigo-800",
-  x_hiring_post: "border-slate-300 bg-slate-100 text-slate-800",
-  career_page_job: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  exec_hire_news: "border-violet-200 bg-violet-50 text-violet-800",
+  job_listing: "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300",
+  linkedin_hiring_post: "border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 text-indigo-800 dark:text-indigo-200",
+  x_hiring_post: "border-slate-300 dark:border-zinc-700 bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200",
+  career_page_job: "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
+  exec_hire_news: "border-violet-200 dark:border-violet-500/25 bg-violet-50 dark:bg-violet-500/12 text-violet-800 dark:text-violet-300",
 };
 
 const PLATFORM_OPTIONS: Array<[string, string]> = [
@@ -172,7 +176,7 @@ function HighlightSnippet({ text, needle }: { text: string; needle: string }) {
   return (
     <>
       {clean.slice(0, idx)}
-      <mark className="rounded-[2px] bg-yellow-100 px-0.5 text-inherit">{clean.slice(idx, idx + q.length)}</mark>
+      <mark className="rounded-[2px] bg-yellow-100 dark:bg-amber-500/18 px-0.5 text-inherit">{clean.slice(idx, idx + q.length)}</mark>
       {clean.slice(idx + q.length)}
     </>
   );
@@ -204,6 +208,7 @@ function formatHiringMarkdown(signal: HiringSignal): string {
 }
 
 export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadarClientProps) {
+  const locksMap = useOutreachLocksMap();
   const [activeTab, setActiveTab] = useState<HiringTab>("feed");
   const [signals, setSignals] = useState<HiringSignal[]>([]);
   const [companies, setCompanies] = useState<HiringCompanyRow[]>([]);
@@ -616,13 +621,13 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   const activeSourcesCount = useMemo(() => sources.filter((s) => s.is_active).length, [sources]);
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         {/* MINIMAL EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
-        <header className="flex flex-col gap-3 border-b border-slate-200/75 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/75 dark:border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Hiring Radar</h1>
-            <p className="mt-1 text-xs text-slate-500">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">Hiring Radar</h1>
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
               Cyber resilience &amp; executive security hiring signals across job boards, social posts, and company ATS.
             </p>
           </div>
@@ -633,7 +638,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 variant="outline"
                 size="sm"
                 onClick={() => setWatchModalOpen(true)}
-                className="gap-1.5 bg-white text-xs"
+                className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
               >
                 <Plus size={14} /> Watch Company ATS
               </Button>
@@ -642,7 +647,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 size="sm"
                 onClick={() => void runFreeSync()}
                 disabled={syncingFree}
-                className="gap-1.5 bg-white text-xs"
+                className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
               >
                 {syncingFree ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Sync Free
@@ -651,7 +656,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 size="sm"
                 onClick={() => setApifyModalOpen(true)}
                 disabled={syncingApify || Boolean(activeRun)}
-                className="gap-1.5 bg-slate-950 text-xs text-white hover:bg-slate-800"
+                className="gap-1.5 bg-slate-950 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
               >
                 {activeRun ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
                 {activeRun ? `Scanning (${activeRun.status})…` : "Scan Job Boards"}
@@ -661,19 +666,19 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         </header>
 
         {isPreview && (
-          <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600">
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2 text-xs text-slate-600 dark:text-zinc-400">
             Preview mode — sign in to save signals or run scans.
           </div>
         )}
 
         {/* COMPACT SCHEDULE & 1-YEAR BASELINE STRIP */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${schedule?.freeAutoEnabled !== false ? "bg-emerald-500" : "bg-slate-300"}`} />
+              <span className={`size-2 rounded-full ${schedule?.freeAutoEnabled !== false ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`} />
               <span>Daily Auto-Sync: <strong>{schedule?.freeDailyAt || "06:30 IST"}</strong> (new hiring saved daily)</span>
             </span>
-            <span className="text-slate-300">·</span>
+            <span className="text-slate-300 dark:text-zinc-600">·</span>
             <span className="inline-flex items-center gap-1.5">
               <span className={`size-2 rounded-full ${baselineRun?.status === "SUCCEEDED" ? "bg-emerald-500" : "bg-amber-400"}`} />
               <span>
@@ -685,7 +690,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
           <div className="flex flex-wrap items-center gap-2">
             {runs.slice(0, 3).some((r) => `${r.error || ""} ${r.warning || ""}`.includes("403")) && (
-              <span className="text-[11px] text-amber-800">
+              <span className="text-[11px] text-amber-800 dark:text-amber-300">
                 Apify paid boards paused ($5/mo limit) — Free ATS &amp; Search active
               </span>
             )}
@@ -695,7 +700,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 variant="outline"
                 onClick={() => void runOneTimeYearBaseline()}
                 disabled={syncingApify || Boolean(activeRun)}
-                className="h-7 gap-1 border-indigo-200 bg-indigo-50/70 px-2.5 text-[11px] font-medium text-indigo-800 hover:bg-indigo-100"
+                className="h-7 gap-1 border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/12 px-2.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25"
               >
                 <Sparkles size={11} />
                 Run 1-Time 1Y + Active Sync
@@ -713,16 +718,16 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               setSeniority(seniority === "c_suite" ? "all" : "c_suite");
               setOffset(0);
             }}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-indigo-400 ${
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
               activeTab === "feed" && seniority === "c_suite"
                 ? "border-indigo-600 ring-1 ring-indigo-500/30"
-                : "border-slate-200"
+                : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Executive &amp; VP roles</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Executive &amp; VP roles</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-indigo-900">{kpis.cSuiteAndVp.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500">C-Suite / VP / Head</span>
+              <span className="text-xl font-semibold text-indigo-900 dark:text-indigo-200">{kpis.cSuiteAndVp.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">C-Suite / VP / Head</span>
             </div>
           </button>
 
@@ -733,28 +738,28 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               setSeniority("all");
               setOffset(0);
             }}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-slate-400 ${
-              activeTab === "feed" && seniority === "all" ? "border-slate-900 ring-1 ring-slate-900/20" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-slate-400 dark:hover:border-zinc-600 ${
+              activeTab === "feed" && seniority === "all" ? "border-slate-900 ring-1 ring-slate-900/20" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Active openings</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Active openings</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-slate-900">{kpis.totalActive.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500">{kpis.new24h} new (24h)</span>
+              <span className="text-xl font-semibold text-slate-900 dark:text-zinc-100">{kpis.totalActive.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">{kpis.new24h} new (24h)</span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("companies")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-emerald-400 ${
-              activeTab === "companies" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-emerald-400 ${
+              activeTab === "companies" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Hiring companies</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Hiring companies</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-emerald-800">{kpis.activeCompanies.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500">{kpis.hiringPosts} social posts</span>
+              <span className="text-xl font-semibold text-emerald-800 dark:text-emerald-300">{kpis.activeCompanies.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">{kpis.hiringPosts} social posts</span>
             </div>
           </button>
 
@@ -764,20 +769,20 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               setActiveTab("saved");
               setOffset(0);
             }}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-amber-400 ${
-              activeTab === "saved" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-amber-400 ${
+              activeTab === "saved" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Saved &amp; watched</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Saved &amp; watched</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-amber-800">{kpis.savedCount.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500">{kpis.watchedCompanies} watched ATS</span>
+              <span className="text-xl font-semibold text-amber-800 dark:text-amber-300">{kpis.savedCount.toLocaleString()}</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">{kpis.watchedCompanies} watched ATS</span>
             </div>
           </button>
         </section>
 
         {/* SUB-TABS (Underline Nav matching Cyber Incidents & RFP Radar) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800">
           <nav aria-label="Hiring Radar Views" className="flex flex-wrap gap-1 text-xs">
             {[
               { id: "feed" as const, label: "Live Signals" },
@@ -797,8 +802,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 }}
                 className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
                   activeTab === t.id
-                    ? "border-slate-900 text-slate-900"
-                    : "border-transparent text-slate-500 hover:text-slate-900"
+                    ? "border-slate-900 text-slate-900 dark:text-zinc-100"
+                    : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                 }`}
               >
                 {t.label}
@@ -810,7 +815,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
             <button
               type="button"
               onClick={() => setCompanyKeyFilter("")}
-              className="mb-1 inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-800"
+              className="mb-1 inline-flex items-center gap-1 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-2.5 py-1 text-[11px] font-medium text-indigo-800 dark:text-indigo-200"
             >
               Company filter active <X size={11} />
             </button>
@@ -822,8 +827,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
             role="status"
             className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-xs ${
               notice.kind === "error"
-                ? "border-rose-200 bg-rose-50 text-rose-800"
-                : "border-slate-200 bg-white text-slate-700"
+                ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
+                : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
             }`}
           >
             <span>{notice.text}</span>
@@ -837,9 +842,9 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         {activeTab === "feed" || activeTab === "saved" ? (
           <div className="space-y-3">
             {/* CLEAN CONTAINED FILTER BAR (Zero overflow) */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3 space-y-2.5">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="mr-1 text-[11px] font-medium text-slate-500">View:</span>
+                <span className="mr-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">View:</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -849,8 +854,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   }}
                   className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
                     signalKind === "all" && windowDays === "365"
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                      : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
                   }`}
                 >
                   Active + Past 1Y History
@@ -865,7 +870,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
                     signalKind === "active_openings"
                       ? "border-emerald-700 bg-emerald-700 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
                   }`}
                 >
                   Current Active Openings Only
@@ -873,13 +878,13 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[220px] flex-1">
-                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                   <input
                     type="text"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                     placeholder="Search company, role, tech stack, or hiring manager..."
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-3 text-xs focus:border-slate-400 focus:bg-white focus:outline-none"
+                    className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-3 text-xs focus:border-slate-400 dark:focus:border-zinc-600 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
                   />
                 </div>
 
@@ -890,7 +895,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setRoleFamily(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="all">All Role Families</option>
                   {Object.entries(ROLE_FAMILY_LABELS).map(([k, lbl]) => (
@@ -907,7 +912,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setSeniority(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="all">All Seniority</option>
                   {Object.entries(SENIORITY_LABELS).map(([k, lbl]) => (
@@ -924,7 +929,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setPlatform(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   {PLATFORM_OPTIONS.map(([id, label]) => (
                     <option key={id} value={id}>
@@ -940,7 +945,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setSignalKind(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="active_openings">Active Hiring Only</option>
                   <option value="all">All (incl. Exec News)</option>
@@ -958,7 +963,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setCountry(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="ALL">All Countries</option>
                   <option value="US">United States</option>
@@ -978,7 +983,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setWorkMode(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="all">Any Work Mode</option>
                   <option value="remote">Remote</option>
@@ -993,7 +998,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setWindowDays(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="1">Last 24h</option>
                   <option value="7">Last 7d</option>
@@ -1008,7 +1013,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   aria-label="Sort order"
                   value={sort}
                   onChange={(e) => setSort(e.target.value)}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="newest">Sort: Newest</option>
                   <option value="seniority">Sort: Seniority</option>
@@ -1020,7 +1025,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 hover:text-slate-900"
+                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   >
                     <RotateCcw size={12} /> Clear
                   </button>
@@ -1030,16 +1035,16 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
             {/* FULL-WIDTH EXECUTIVE SIGNALS TABLE */}
             {loading && signals.length === 0 ? (
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="h-14 animate-pulse rounded-lg bg-slate-100" />
+                  <div key={i} className="h-14 animate-pulse rounded-lg bg-slate-100 dark:bg-zinc-800" />
                 ))}
               </div>
             ) : signals.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs">
-                <BriefcaseBusiness size={28} className="mx-auto text-slate-300" />
-                <p className="mt-2 text-sm font-semibold text-slate-800">No hiring signals match these filters</p>
-                <p className="mx-auto mt-1 max-w-md text-slate-500">
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-10 text-center text-xs">
+                <BriefcaseBusiness size={28} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-zinc-200">No hiring signals match these filters</p>
+                <p className="mx-auto mt-1 max-w-md text-slate-500 dark:text-zinc-400">
                   Clear filters or run a free ATS/news sync to pull recent openings.
                 </p>
                 {hasActiveFilters && (
@@ -1049,14 +1054,14 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 )}
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
+              <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
                   <div>
                     Showing{" "}
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
                       {(offset + 1).toLocaleString()}–{Math.min(total, offset + signals.length).toLocaleString()}
                     </span>{" "}
-                    of <span className="font-semibold text-slate-900">{total.toLocaleString()}</span>
+                    of <span className="font-semibold text-slate-900 dark:text-zinc-100">{total.toLocaleString()}</span>
                   </div>
                   {total > limit && (
                     <div className="flex items-center gap-1.5">
@@ -1065,7 +1070,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         disabled={offset === 0}
                         onClick={() => setOffset(Math.max(0, offset - limit))}
                         aria-label="Previous page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
                       >
                         <ChevronLeft size={13} />
                       </button>
@@ -1074,7 +1079,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         disabled={offset + limit >= total}
                         onClick={() => setOffset(offset + limit)}
                         aria-label="Next page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
                       >
                         <ChevronRight size={13} />
                       </button>
@@ -1084,18 +1089,19 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
                 <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
                   <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-100 bg-[#FAFAFB] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                    <thead className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
                         <th className="w-[225px] xl:w-[250px] px-3 py-2.5">Company</th>
                         <th className="w-auto px-3 py-2.5">Role &amp; Hiring Context</th>
                         <th className="w-[148px] px-2.5 py-2.5">Seniority &amp; Family</th>
                         <th className="w-[132px] px-2.5 py-2.5">Source</th>
+                        <th className="w-[128px] px-2.5 py-2.5">Claim</th>
                         <th className="w-[92px] px-2.5 py-2.5 text-right">Posted</th>
                         <th className="w-[46px] px-2.5 py-2.5 pr-4 text-right">Link</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                       {signals.map((signal, idx) => {
                         const isSelected = selectedSignal?.id === signal.id;
                         const platforms = signal.platforms_seen.length
@@ -1121,8 +1127,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                             }}
                             className={`cursor-pointer transition-colors duration-150 ${
                               isSelected
-                                ? "bg-indigo-50/55 shadow-[inset_3px_0_0_0_#4f46e5]"
-                                : "bg-white hover:bg-slate-50/85"
+                                ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
                             <td className="px-2.5 py-3 align-top text-center">
@@ -1130,7 +1136,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                 type="button"
                                 onClick={() => void handleToggleSave(signal)}
                                 aria-label={signal.is_saved ? `Unsave ${signal.company_name}` : `Save ${signal.company_name}`}
-                                className="mt-0.5 text-slate-400 transition-colors hover:text-amber-500"
+                                className="mt-0.5 text-slate-400 dark:text-zinc-500 transition-colors hover:text-amber-500"
                               >
                                 <Bookmark
                                   size={14}
@@ -1158,23 +1164,23 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                 className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
                               >
                                 <div className="flex items-center gap-2">
-                                  <div className="grid size-6 shrink-0 place-items-center overflow-hidden rounded border border-slate-200 bg-slate-50 text-[10px] font-semibold text-slate-700">
+                                  <div className="grid size-6 shrink-0 place-items-center overflow-hidden rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                                     {signal.company_logo ? (
                                       <img src={signal.company_logo} alt="" className="size-full object-contain" />
                                     ) : (
                                       signal.company_name.slice(0, 2).toUpperCase()
                                     )}
                                   </div>
-                                  <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+                                  <span className="truncate text-[13px] font-semibold text-slate-900 dark:text-zinc-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 group-hover:underline">
                                     {signal.company_name}
                                   </span>
                                   {signal.company_watched && (
-                                    <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-700">
+                                    <span className="shrink-0 rounded bg-emerald-50 dark:bg-emerald-500/12 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">
                                       Watched
                                     </span>
                                   )}
                                 </div>
-                                <div className="mt-1 truncate text-[11px] text-slate-500" title={metaSubtitle}>
+                                <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400" title={metaSubtitle}>
                                   {metaSubtitle || "Target Account"}
                                 </div>
                               </button>
@@ -1182,30 +1188,30 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
                             <td className="px-3 py-3 align-top">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[13px] font-medium leading-snug text-slate-900">
+                                <span className="text-[13px] font-medium leading-snug text-slate-900 dark:text-zinc-100">
                                   <HighlightSnippet text={signal.raw_title} needle={debouncedQ} />
                                 </span>
                                 {signal.salary_text && (
-                                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                                  <span className="rounded bg-emerald-50 dark:bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
                                     {signal.salary_text}
                                   </span>
                                 )}
                                 {signal.work_mode !== "unknown" && (
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] capitalize text-slate-600">
+                                  <span className="rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] capitalize text-slate-600 dark:text-zinc-400">
                                     {signal.work_mode}
                                   </span>
                                 )}
                               </div>
 
                               {signal.hiring_manager_name && (
-                                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-indigo-800">
+                                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
                                   <UserCheck size={11} />
                                   <span>{signal.hiring_manager_name}</span>
                                 </div>
                               )}
 
                               {cleanSummary && (
-                                <p className="mt-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-[12px] leading-[1.45] text-slate-600">
+                                <p className="mt-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-[12px] leading-[1.45] text-slate-600 dark:text-zinc-400">
                                   <HighlightSnippet text={cleanSummary} needle={debouncedQ} />
                                 </p>
                               )}
@@ -1215,7 +1221,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                   {signal.tech_stack_tags.slice(0, 3).map((tag) => (
                                     <span
                                       key={tag}
-                                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600"
+                                      className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-zinc-400"
                                     >
                                       {tag}
                                     </span>
@@ -1227,12 +1233,12 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                             <td className="px-2.5 py-3 align-top">
                               <span
                                 className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
-                                  SENIORITY_BADGE_CLASS[signal.seniority_tier] || "border-slate-200 bg-slate-50 text-slate-700"
+                                  SENIORITY_BADGE_CLASS[signal.seniority_tier] || "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300"
                                 }`}
                               >
                                 {SENIORITY_LABELS[signal.seniority_tier] || signal.seniority_tier}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
                                 {ROLE_FAMILY_LABELS[signal.role_family] || signal.role_family}
                               </div>
                             </td>
@@ -1240,17 +1246,26 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                             <td className="px-2.5 py-3 align-top">
                               <span
                                 className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${
-                                  SIGNAL_KIND_CLASS[signal.signal_kind] || "border-slate-200 bg-slate-50 text-slate-700"
+                                  SIGNAL_KIND_CLASS[signal.signal_kind] || "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300"
                                 }`}
                               >
                                 {SIGNAL_KIND_LABELS[signal.signal_kind] || signal.signal_kind}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
                                 {platforms.map((p) => PLATFORM_LABELS[p] || p).slice(0, 2).join(", ")}
                               </div>
                             </td>
 
-                            <td className="px-2.5 py-3 align-top text-right whitespace-nowrap text-[11px] tabular-nums text-slate-500">
+                            <td className="px-2.5 py-3 align-top">
+                              <CompactOutreachClaimButton
+                                company={signal.company_name}
+                                sourceEntityType="hiring_signal"
+                                sourceEntityId={signal.id}
+                                locksMap={locksMap}
+                              />
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top text-right whitespace-nowrap text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
                               {formatDate(signal.posted_at || signal.first_seen_at)}
                             </td>
 
@@ -1259,7 +1274,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                 href={signal.direct_apply_url || signal.canonical_url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-700"
+                                className="inline-flex rounded p-1.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-indigo-700 dark:hover:text-indigo-200"
                                 title="Open posting"
                               >
                                 <ExternalLink size={13} />
@@ -1276,14 +1291,14 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
           </div>
         ) : activeTab === "companies" ? (
           /* HIRING COMPANIES TAB */
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
             {companies.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-500">
+              <div className="py-12 text-center text-xs text-slate-500 dark:text-zinc-400">
                 No hiring companies indexed yet. Run a sync or add a company ATS URL to watch.
               </div>
             ) : (
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+                <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                   <tr>
                     <th className="px-4 py-2.5">Company</th>
                     <th className="px-3 py-2.5">Top Seniority</th>
@@ -1293,12 +1308,12 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     <th className="px-4 py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                   {companies.map((c) => (
-                    <tr key={c.id} className="bg-white hover:bg-slate-50">
+                    <tr key={c.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
                       <td className="px-4 py-3 align-top">
-                        <div className="font-semibold text-slate-900">{c.display_name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
+                        <div className="font-semibold text-slate-900 dark:text-zinc-100">{c.display_name}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
                           {[c.hq_country, c.industry, c.employee_range].filter(Boolean).join(" · ") || "Watched Account"}
                         </div>
                       </td>
@@ -1315,7 +1330,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                           "—"
                         )}
                       </td>
-                      <td className="px-3 py-3 align-top text-slate-700">
+                      <td className="px-3 py-3 align-top text-slate-700 dark:text-zinc-300">
                         <div className="space-y-0.5">
                           {c.recent_roles.slice(0, 2).map((r) => (
                             <div key={r.id} className="truncate max-w-sm">
@@ -1324,24 +1339,32 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                           ))}
                         </div>
                       </td>
-                      <td className="px-3 py-3 align-top text-slate-600">
+                      <td className="px-3 py-3 align-top text-slate-600 dark:text-zinc-400">
                         {c.ats_provider ? `${c.ats_provider} (${c.ats_slug})` : "—"}
                       </td>
-                      <td className="px-3 py-3 align-top whitespace-nowrap text-slate-500">
+                      <td className="px-3 py-3 align-top whitespace-nowrap text-slate-500 dark:text-zinc-400">
                         {formatDate(c.last_signal_at)}
                       </td>
                       <td className="px-4 py-3 align-top text-right">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setCompanyKeyFilter(c.company_key);
-                            setActiveTab("feed");
-                          }}
-                          className="h-7 text-[11px]"
-                        >
-                          View Roles ({c.active_signal_count})
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <CompactOutreachClaimButton
+                            company={c.display_name}
+                            sourceEntityType="hiring_signal"
+                            sourceEntityId={c.id}
+                            locksMap={locksMap}
+                          />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setCompanyKeyFilter(c.company_key);
+                              setActiveTab("feed");
+                            }}
+                            className="h-7 text-[11px]"
+                          >
+                            View Roles ({c.active_signal_count})
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1351,9 +1374,9 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
           </div>
         ) : (
           /* SOURCES TAB */
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
             <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                 <tr>
                   <th className="px-4 py-2.5">Source</th>
                   <th className="px-3 py-2.5">Platform</th>
@@ -1363,16 +1386,16 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   <th className="px-4 py-2.5 text-right">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                 {sources.map((src) => (
-                  <tr key={src.id} className="bg-white hover:bg-slate-50">
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{src.name}</td>
-                    <td className="px-3 py-2.5 text-slate-600">{src.platform_label}</td>
-                    <td className="px-3 py-2.5 text-slate-600">{src.country_focus}</td>
+                  <tr key={src.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
+                    <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-zinc-100">{src.name}</td>
+                    <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{src.platform_label}</td>
+                    <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{src.country_focus}</td>
                     <td className="px-3 py-2.5">
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          src.is_free_source ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700"
+                          src.is_free_source ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-indigo-50 dark:bg-indigo-500/12 text-indigo-700 dark:text-indigo-300"
                         }`}
                       >
                         {src.is_free_source ? "Free" : src.actor_id || "API"}
@@ -1380,11 +1403,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     </td>
                     <td className="px-3 py-2.5">
                       {src.last_error ? (
-                        <div className="max-w-xs truncate text-[11px] text-amber-700" title={src.last_error}>
+                        <div className="max-w-xs truncate text-[11px] text-amber-700 dark:text-amber-300" title={src.last_error}>
                           Warning: {src.last_error}
                         </div>
                       ) : (
-                        <span className="text-[11px] text-emerald-700">
+                        <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
                           {src.last_ok_at ? `Healthy (${formatDate(src.last_ok_at)})` : "Healthy"}
                         </span>
                       )}
@@ -1395,13 +1418,13 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                           type="button"
                           onClick={() => void toggleSourceActive(src)}
                           className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                            src.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"
+                            src.is_active ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400"
                           }`}
                         >
                           {src.is_active ? "Active" : "Paused"}
                         </button>
                       ) : (
-                        <span className="text-[11px] text-slate-500">{src.is_active ? "Active" : "Paused"}</span>
+                        <span className="text-[11px] text-slate-500 dark:text-zinc-400">{src.is_active ? "Active" : "Paused"}</span>
                       )}
                     </td>
                   </tr>
@@ -1415,15 +1438,15 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
       {/* SLIDE-OVER DETAIL DRAWER (Matches Cyber Incidents Drawer) */}
       {selectedSignal && (
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
+          className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 dark:bg-black/70 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) setSelectedSignal(null);
           }}
         >
-          <div className="flex h-full w-full max-w-[780px] flex-col border-l border-slate-200 bg-white shadow-2xl">
-            <div className="shrink-0 border-b border-slate-200 bg-white px-5 py-4">
+          <div className="flex h-full w-full max-w-[780px] flex-col border-l border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl">
+            <div className="shrink-0 border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-5 py-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -1434,7 +1457,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     >
                       {SENIORITY_LABELS[selectedSignal.seniority_tier] || selectedSignal.seniority_tier}
                     </span>
-                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700">
+                    <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                       {ROLE_FAMILY_LABELS[selectedSignal.role_family] || selectedSignal.role_family}
                     </span>
                     <span
@@ -1446,11 +1469,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     </span>
                   </div>
 
-                  <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-900">
+                  <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-900 dark:text-zinc-100">
                     {stripHtmlClean(selectedSignal.raw_title)}
                   </h2>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                    <span className="font-medium text-slate-700">{selectedSignal.company_name}</span>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                    <span className="font-medium text-slate-700 dark:text-zinc-300">{selectedSignal.company_name}</span>
                     {selectedSignal.location_raw && (
                       <>
                         <span>·</span>
@@ -1470,7 +1493,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     variant="outline"
                     onClick={() => void handleToggleSave(selectedSignal)}
                     className={`h-8 gap-1 px-2.5 text-xs ${
-                      selectedSignal.is_saved ? "border-amber-300 bg-amber-50 text-amber-900" : ""
+                      selectedSignal.is_saved ? "border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200" : ""
                     }`}
                   >
                     <Bookmark size={13} fill={selectedSignal.is_saved ? "currentColor" : "none"} />
@@ -1481,7 +1504,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     variant="outline"
                     onClick={() => void handleCopySignalMarkdown(selectedSignal)}
                     className={`h-8 gap-1 px-2.5 text-xs ${
-                      copiedMd ? "border-emerald-300 bg-emerald-50 text-emerald-900" : ""
+                      copiedMd ? "border-emerald-300 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-900 dark:text-emerald-200" : ""
                     }`}
                   >
                     {copiedMd ? <Check size={13} /> : <Copy size={13} />}
@@ -1502,7 +1525,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     href={selectedSignal.direct_apply_url || selectedSignal.canonical_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                   >
                     Open <ExternalLink size={12} />
                   </a>
@@ -1523,23 +1546,28 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   company={selectedSignal.company_name}
                   sourceEntityType="hiring_signal"
                   sourceEntityId={selectedSignal.id}
+                  onChanged={(lock) =>
+                    lock
+                      ? locksMap.upsertLock(lock)
+                      : locksMap.removeLock(selectedSignal.company_name)
+                  }
                 />
               </div>
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
               {selectedSignal.gtm_fit_angle && (
-                <section className="rounded-lg border border-indigo-200/80 bg-indigo-50/45 p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-indigo-900">
+                <section className="rounded-lg border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/45 dark:bg-indigo-500/10 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-indigo-900 dark:text-indigo-200">
                     Why MeshDefend Signal
                   </div>
-                  <p className="mt-1 leading-relaxed text-slate-800">{stripHtmlClean(selectedSignal.gtm_fit_angle)}</p>
+                  <p className="mt-1 leading-relaxed text-slate-800 dark:text-zinc-200">{stripHtmlClean(selectedSignal.gtm_fit_angle)}</p>
                 </section>
               )}
 
               {canEdit && (
-                <section className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
-                  <span className="mr-1 text-[11px] font-medium text-slate-600">Triage:</span>
+                <section className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-2.5">
+                  <span className="mr-1 text-[11px] font-medium text-slate-600 dark:text-zinc-400">Triage:</span>
                   {(["new", "reviewing", "qualified", "outreach_planned", "archived", "dismissed"] as const).map(
                     (st) => (
                       <button
@@ -1548,8 +1576,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         onClick={() => void handleTriage(selectedSignal.id, st)}
                         className={`rounded-md border px-2 py-1 text-[11px] font-medium capitalize ${
                           selectedSignal.triage_status === st
-                            ? "border-slate-900 bg-slate-900 text-white"
-                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                            ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                            : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
                         }`}
                       >
                         {st.replace("_", " ")}
@@ -1560,7 +1588,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     <button
                       type="button"
                       onClick={() => void handleDeleteSignal(selectedSignal.id)}
-                      className="ml-auto inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-rose-700 hover:border-rose-200 hover:bg-rose-50"
+                      className="ml-auto inline-flex items-center gap-1 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-1 text-[11px] text-rose-700 dark:text-rose-300 hover:border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                     >
                       <Trash2 size={11} /> Remove
                     </button>
@@ -1570,10 +1598,10 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
               {cleanSignalBody(selectedSignal) && (
                 <section className="space-y-1.5">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                     Role Description &amp; Context
                   </h3>
-                  <p className="whitespace-pre-line break-words [overflow-wrap:anywhere] rounded-lg border border-slate-200 bg-slate-50/60 p-3 leading-relaxed text-slate-700">
+                  <p className="whitespace-pre-line break-words [overflow-wrap:anywhere] rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3 leading-relaxed text-slate-700 dark:text-zinc-300">
                     {cleanSignalBody(selectedSignal)}
                   </p>
                 </section>
@@ -1581,11 +1609,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
               {selectedSignal.tech_stack_tags.length > 0 && (
                 <section className="flex flex-wrap items-center gap-1.5">
-                  <Tag size={12} className="text-slate-400" />
+                  <Tag size={12} className="text-slate-400 dark:text-zinc-500" />
                   {selectedSignal.tech_stack_tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] text-slate-700"
+                      className="rounded-full border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-2.5 py-0.5 text-[11px] text-slate-700 dark:text-zinc-300"
                     >
                       {tag}
                     </span>
@@ -1594,7 +1622,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               )}
 
               <section className="space-y-2">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                   Observed Sources ({selectedSignal.sources?.length || selectedSignal.platforms_seen.length})
                 </h3>
                 <div className="space-y-1.5">
@@ -1614,10 +1642,10 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                       href={src.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs hover:border-indigo-300 hover:bg-indigo-50/40"
+                      className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-zinc-800 px-3 py-2 text-xs hover:border-indigo-300 dark:hover:border-indigo-500/40 hover:bg-indigo-50/40"
                     >
-                      <span className="font-medium text-slate-800">{PLATFORM_LABELS[src.platform] || src.platform}</span>
-                      <span className="inline-flex items-center gap-1 text-indigo-700">
+                      <span className="font-medium text-slate-800 dark:text-zinc-200">{PLATFORM_LABELS[src.platform] || src.platform}</span>
+                      <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
                         Open link <ExternalLink size={11} />
                       </span>
                     </a>
@@ -1626,12 +1654,12 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               </section>
 
               {selectedSignal.extracted_emails.length > 0 && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+                <div className="rounded-lg border border-amber-200 dark:border-amber-500/25 bg-amber-50/70 dark:bg-amber-500/12 p-3 text-xs text-amber-950 dark:text-amber-100">
                   <strong>Emails in listing:</strong> {selectedSignal.extracted_emails.join(", ")}
                 </div>
               )}
 
-              <div className="border-t border-slate-200 pt-4">
+              <div className="border-t border-slate-200 dark:border-zinc-800 pt-4">
                 <TeamCollabPanel
                   entityType="hiring_signal"
                   entityId={selectedSignal.id}
@@ -1646,25 +1674,25 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
       {/* Scan Launcher Modal */}
       {apifyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 dark:bg-black/70 p-4">
           <form
             onSubmit={(e) => void runApifySync(e)}
-            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-semibold text-slate-900">Run Hiring Scan</h2>
-              <button type="button" onClick={() => setApifyModalOpen(false)} className="text-slate-400 hover:text-slate-800">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">Run Hiring Scan</h2>
+              <button type="button" onClick={() => setApifyModalOpen(false)} className="text-slate-400 dark:text-zinc-500 hover:text-slate-800 dark:hover:text-zinc-200">
                 <X size={16} />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="mb-1 block font-medium text-slate-700">Scan Mode</label>
+                <label className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">Scan Mode</label>
                 <select
                   value={apifyMode}
                   onChange={(e) => setApifyMode(e.target.value as "apify_3day" | "apify_jobs" | "apify_posts" | "all")}
-                  className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5"
                 >
                   <option value="apify_3day">3-Day Sweep (All Role Batches + LinkedIn Posts)</option>
                   <option value="all">Full Hybrid (Free Sources + Job Boards + LinkedIn)</option>
@@ -1675,30 +1703,30 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">Window (Hours)</label>
+                  <label className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">Window (Hours)</label>
                   <input
                     type="number"
                     min={1}
                     max={720}
                     value={apifyHoursOld}
                     onChange={(e) => setApifyHoursOld(Number(e.target.value) || 24)}
-                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+                    className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">Max Rows</label>
+                  <label className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">Max Rows</label>
                   <input
                     type="number"
                     min={10}
                     max={1000}
                     value={apifyMaxResults}
                     onChange={(e) => setApifyMaxResults(Number(e.target.value) || 120)}
-                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+                    className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5"
                   />
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-2.5">
                 <input
                   type="checkbox"
                   checked={apifyExecBatches}
@@ -1712,7 +1740,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               <Button type="button" variant="outline" size="sm" onClick={() => setApifyModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={syncingApify} className="bg-slate-900 text-white hover:bg-slate-800">
+              <Button type="submit" size="sm" disabled={syncingApify} className="bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200">
                 {syncingApify ? "Starting…" : "Start Scan"}
               </Button>
             </div>
@@ -1722,47 +1750,47 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
       {/* Watch Company ATS Modal */}
       {watchModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 dark:bg-black/70 p-4">
           <form
             onSubmit={(e) => void handleWatchSubmit(e)}
-            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-semibold text-slate-900">Watch Company Career Page / ATS</h2>
-              <button type="button" onClick={() => setWatchModalOpen(false)} className="text-slate-400 hover:text-slate-800">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">Watch Company Career Page / ATS</h2>
+              <button type="button" onClick={() => setWatchModalOpen(false)} className="text-slate-400 dark:text-zinc-500 hover:text-slate-800 dark:hover:text-zinc-200">
                 <X size={16} />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="mb-1 block font-medium text-slate-700">Company Name</label>
+                <label className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">Company Name</label>
                 <input
                   type="text"
                   required
                   value={watchName}
                   onChange={(e) => setWatchName(e.target.value)}
                   placeholder="e.g. Cloudflare, CrowdStrike, HDFC Bank"
-                  className="h-9 w-full rounded-lg border border-slate-200 px-3"
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 px-3"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-700">ATS Board URL or Career Page URL</label>
+                <label className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">ATS Board URL or Career Page URL</label>
                 <input
                   type="url"
                   required
                   value={watchUrl}
                   onChange={(e) => setWatchUrl(e.target.value)}
                   placeholder="https://boards.greenhouse.io/company"
-                  className="h-9 w-full rounded-lg border border-slate-200 px-3"
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 px-3"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-700">Region</label>
+                <label className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">Region</label>
                 <select
                   value={watchCountry}
                   onChange={(e) => setWatchCountry(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5"
                 >
                   <option value="US">United States</option>
                   <option value="IN">India</option>
@@ -1777,7 +1805,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               <Button type="button" variant="outline" size="sm" onClick={() => setWatchModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={watchBusy} className="bg-slate-900 text-white hover:bg-slate-800">
+              <Button type="submit" size="sm" disabled={watchBusy} className="bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200">
                 {watchBusy ? "Saving…" : "Save to Watchlist"}
               </Button>
             </div>

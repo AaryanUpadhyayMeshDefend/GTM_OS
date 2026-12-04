@@ -27,6 +27,7 @@ import { handleLinkedinSkills } from "./routes/linkedin-skills.js";
 import { handlePeopleTracker } from "./routes/people-tracker.js";
 import { createSocialIntelligenceController } from "./routes/social-intelligence.js";
 import { handleSuperIntelligence } from "./routes/super-intelligence.js";
+import { handlePersonalRoutes } from "./routes/personal.js";
 import { handleTeamRoutes } from "./routes/team.js";
 import { createPeopleTrackerService } from "./services/people-tracker.js";
 import { registerBackgroundSchedulers } from "./workers/scheduler.js";
@@ -118,6 +119,7 @@ async function enforceRbacAndQuota(
   if (
     pathname === "/api/team/presence" ||
     pathname === "/api/team/notifications/read" ||
+    pathname === "/api/team/notifications/clear" ||
     pathname === "/api/team/preferences"
   ) {
     return;
@@ -299,6 +301,11 @@ async function initialize() {
     ["027_cyber_incidents_sales_queue", "../db/027_cyber_incidents_sales_queue.sql"],
     ["028_cyber_incidents_extra_info", "../db/028_cyber_incidents_extra_info.sql"],
     ["029_rfp_deep_proposal_analysis", "../db/029_rfp_deep_proposal_analysis.sql"],
+    ["030_notifications_dismissed_at", "../db/030_notifications_dismissed_at.sql"],
+    ["031_personal_follow_ups", "../db/031_personal_follow_ups.sql"],
+    ["032_personal_todos", "../db/032_personal_todos.sql"],
+    ["033_personal_todos_time_recurrence", "../db/033_personal_todos_time_recurrence.sql"],
+    ["034_personal_notes", "../db/034_personal_notes.sql"],
   ];
 
   for (const [name, relPath] of migrations) {
@@ -374,6 +381,9 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
     await enforceRbacAndQuota(pool, actor, reqMethod, url.pathname);
 
     if (await handleTeamRoutes({ request, response, url, actor, pool })) {
+      return;
+    }
+    if (await handlePersonalRoutes({ request, response, url, actor, pool })) {
       return;
     }
     if (await handleKnowledgeBrain({

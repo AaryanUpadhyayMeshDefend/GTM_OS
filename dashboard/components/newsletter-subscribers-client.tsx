@@ -210,19 +210,19 @@ export function NewsletterSubscribersClient({
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
       {/* Page Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 dark:border-zinc-800 pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <CreatePublishBackLink />
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 dark:border-indigo-500/30 bg-[#EEF2FF] dark:bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5] dark:text-indigo-300">
               <Mail size={12} />
               What The Resilience (WTR)
             </div>
           </div>
-          <h1 className="mt-2 text-[22px] font-semibold tracking-tight text-slate-900">
+          <h1 className="mt-2 text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
             Newsletter Subscribers
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
             Manage signups collected from the public MeshDefend marketing website and export active mailing lists.
           </p>
         </div>
@@ -241,7 +241,7 @@ export function NewsletterSubscribersClient({
             size="sm"
             onClick={() => void handleExportCsv()}
             disabled={exporting || loading}
-            className="bg-slate-950 text-white hover:bg-slate-800"
+            className="bg-slate-950 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
           >
             {exporting ? <LoaderCircle size={13} className="animate-spin" /> : <Download size={13} />}
             Export CSV
@@ -251,19 +251,19 @@ export function NewsletterSubscribersClient({
 
       {/* Preview Mode Notice */}
       {previewMode && (
-        <div className="rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+        <div className="rounded-xl border border-amber-200/80 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
           Preview mode is read-only. Sign in with a workspace account to change subscriber status or delete records.
         </div>
       )}
 
       {/* Alerts */}
       {errorMsg && (
-        <div role="alert" className="rounded-xl border border-rose-200/80 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+        <div role="alert" className="rounded-xl border border-rose-200/80 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
           {errorMsg}
         </div>
       )}
       {noticeMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200/80 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
           <CheckCircle2 size={14} className="shrink-0" />
           <span>{noticeMsg}</span>
         </div>
@@ -272,26 +272,26 @@ export function NewsletterSubscribersClient({
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Total Subscribers</div>
-          <div className="mt-1 text-2xl font-semibold text-slate-900">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Total Subscribers</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-zinc-100">
             {summary.total.toLocaleString()}
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Active</div>
-          <div className="mt-1 text-2xl font-semibold text-emerald-600">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Active</div>
+          <div className="mt-1 text-2xl font-semibold text-emerald-600 dark:text-emerald-400">
             {summary.active.toLocaleString()}
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Unsubscribed</div>
-          <div className="mt-1 text-2xl font-semibold text-slate-700">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Unsubscribed</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-700 dark:text-zinc-300">
             {summary.unsubscribed.toLocaleString()}
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">New in Last 7 Days</div>
-          <div className="mt-1 text-2xl font-semibold text-[#4F46E5]">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">New in Last 7 Days</div>
+          <div className="mt-1 text-2xl font-semibold text-[#4F46E5] dark:text-indigo-300">
             {summary.last7Days.toLocaleString()}
           </div>
         </Card>
@@ -302,18 +302,18 @@ export function NewsletterSubscribersClient({
         <div className="relative min-w-[240px] flex-1 sm:max-w-sm">
           <Search
             size={14}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
           />
           <input
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search by email or source page..."
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.02)] placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+            className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] pl-8 pr-3 text-xs text-slate-900 dark:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.02)] placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
           />
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+        <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
           {(
             [
               { id: "all", label: "All" },
@@ -329,8 +329,8 @@ export function NewsletterSubscribersClient({
                 onClick={() => setStatusFilter(tab.id)}
                 className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? "bg-[#EEF2FF] text-[#4F46E5]"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                 }`}
               >
                 {tab.label}
@@ -345,7 +345,7 @@ export function NewsletterSubscribersClient({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                 <th className="px-4 py-3">Email</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Source Page</th>
@@ -358,16 +358,16 @@ export function NewsletterSubscribersClient({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
                     <span className="inline-flex items-center gap-2">
-                      <LoaderCircle size={14} className="animate-spin text-[#4F46E5]" />
+                      <LoaderCircle size={14} className="animate-spin text-[#4F46E5] dark:text-indigo-300" />
                       Loading subscribers...
                     </span>
                   </td>
                 </tr>
               ) : subscribers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
                     {debouncedSearch || statusFilter !== "all"
                       ? "No subscribers match your search or status filter."
                       : "No newsletter subscribers yet."}
@@ -380,9 +380,9 @@ export function NewsletterSubscribersClient({
                   return (
                     <tr
                       key={row.id}
-                      className="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/70"
+                      className="border-b border-slate-100 dark:border-zinc-800/70 last:border-b-0 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70"
                     >
-                      <td className="px-4 py-3 font-medium text-slate-900">{row.email}</td>
+                      <td className="px-4 py-3 font-medium text-slate-900 dark:text-zinc-100">{row.email}</td>
                       <td className="px-4 py-3">
                         {row.status === "active" ? (
                           <Badge variant="success">
@@ -396,16 +396,16 @@ export function NewsletterSubscribersClient({
                           </Badge>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-mono text-[11px] text-slate-600">
+                      <td className="px-4 py-3 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
                         {row.source_page || "/"}
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-700 dark:text-zinc-300">
                         {row.submission_count}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-slate-500">
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-zinc-400">
                         {formatDateTime(row.subscribed_at)}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-slate-500">
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-zinc-400">
                         {formatDateTime(row.last_subscribed_at)}
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -434,7 +434,7 @@ export function NewsletterSubscribersClient({
                               size="xs"
                               disabled={isBusy}
                               onClick={() => setConfirmDeleteId(row.id)}
-                              className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                              className="text-red-600 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-700 dark:hover:text-rose-300"
                               aria-label={`Delete ${row.email}`}
                             >
                               <Trash2 size={12} />
@@ -442,8 +442,8 @@ export function NewsletterSubscribersClient({
                           )}
 
                           {canDelete && confirming && (
-                            <div className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5">
-                              <span className="text-[11px] font-medium text-red-700">Delete?</span>
+                            <div className="inline-flex items-center gap-1 rounded border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-1.5 py-0.5">
+                              <span className="text-[11px] font-medium text-red-700 dark:text-rose-300">Delete?</span>
                               <Button
                                 variant="destructive"
                                 size="xs"

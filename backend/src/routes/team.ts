@@ -23,6 +23,8 @@ type PresenceEntry = {
 
 const cardPresenceMap = new Map<string, Map<string, PresenceEntry>>();
 const PRESENCE_TTL_MS = 45_000;
+const recentNotificationSweeps = new Map<string, number>();
+const NOTIFICATION_SWEEP_COOLDOWN_MS = 60_000;
 
 function presenceKey(entityType: string, entityId: string): string {
   return `${entityType}:${entityId}`;
@@ -237,6 +239,41 @@ export async function handleTeamRoutes(params: {
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 60;
     const entityType = (url.searchParams.get("entityType") ?? "").trim();
     const actorOid = (url.searchParams.get("actorOid") ?? "").trim();
+    const q = (url.searchParams.get("q") ?? "").trim();
+
+    const ACTIVITY_ENTITY_GROUPS: Record<string, readonly string[]> = {
+      incidents: [
+        "cyber_incident",
+        "cyber_incidents",
+        "cyber_incident_config",
+        "cyber_capability",
+        "cyber_company",
+        "cyber_source",
+      ],
+      cyber_incidents: [
+        "cyber_incident",
+        "cyber_incidents",
+        "cyber_incident_config",
+        "cyber_capability",
+        "cyber_company",
+        "cyber_source",
+      ],
+      rfps: ["rfp_opportunity", "rfp_source", "rfp_pipeline"],
+      hiring: ["hiring_signal", "hiring_company", "hiring_radar"],
+      blogs: ["blog_content", "blog_article", "blog_source"],
+      blog_content: ["blog_content", "blog_article", "blog_source"],
+      social: ["linkedin_post", "generated_draft"],
+      generated_draft: ["generated_draft", "linkedin_post"],
+      collections: ["team_collection", "outreach_lock"],
+      brain: ["knowledge_brain", "super_intel_action"],
+      knowledge_brain: ["knowledge_brain", "super_intel_action"],
+      access: ["app_user", "team_email_allowlist"],
+      app_user: ["app_user", "team_email_allowlist"],
+    };
+
+    const entityTypes = !entityType
+      ? []
+      : [...(ACTIVITY_ENTITY_GROUPS[entityType] ?? [entityType])];
 
     const res = await pool.query<{
       id: string;
@@ -262,11 +299,20 @@ export async function handleTeamRoutes(params: {
               a.created_at::text
          FROM audit_events a
          LEFT JOIN app_users u ON u.entra_oid = a.actor_oid
-        WHERE ($1 = '' OR a.entity_type = $1)
-          AND ($2 = '' OR a.actor_oid = $2)
+        WHERE ($1::int = 0 OR a.entity_type = ANY($2::text[]))
+          AND ($3 = '' OR a.actor_oid = $3)
+          AND (
+            $4 = ''
+            OR a.action ILIKE '%' || $4 || '%'
+            OR a.entity_id ILIKE '%' || $4 || '%'
+            OR a.entity_type ILIKE '%' || $4 || '%'
+            OR COALESCE(a.details::text, '') ILIKE '%' || $4 || '%'
+            OR COALESCE(u.display_name, '') ILIKE '%' || $4 || '%'
+            OR COALESCE(u.email, '') ILIKE '%' || $4 || '%'
+          )
         ORDER BY a.created_at DESC
-        LIMIT $3`,
-      [entityType, actorOid, limit],
+        LIMIT $5`,
+      [entityTypes.length, entityTypes, actorOid, q, limit],
     );
 
     sendJson(response, 200, {
@@ -578,9 +624,18 @@ export async function handleTeamRoutes(params: {
       );
 
       const totalRequests = res.rows.reduce((sum, row) => sum + Number(row.total_count || 0), 0);
+      const limits: Record<string, number> = {
+        cyber_sync: Number(process.env.QUOTA_CYBER_SYNC_HOURLY ?? 20),
+        social_scan: Number(process.env.QUOTA_SOCIAL_SCAN_HOURLY ?? 15),
+        blog_scrape: Number(process.env.QUOTA_BLOG_SCRAPE_HOURLY ?? 25),
+        ai_generate: Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50),
+        rfp_ops: Number(process.env.QUOTA_RFP_OPS_HOURLY ?? 40),
+        hiring_sync: Number(process.env.QUOTA_HIRING_SYNC_HOURLY ?? 20),
+      };
       sendJson(response, 200, {
         hours,
         totalRequests,
+        limits,
         rows: res.rows.map((r) => ({
           actorOid: r.actor_oid,
           displayName: r.display_name || r.actor_oid,
@@ -588,6 +643,7 @@ export async function handleTeamRoutes(params: {
           department: r.department || "",
           actionType: r.action_type,
           count: r.total_count,
+          hourlyLimit: limits[r.action_type] ?? null,
           lastUsedAt: r.last_used_at,
         })),
       });
@@ -1001,11 +1057,30 @@ export async function handleTeamRoutes(params: {
     return true;
   }
 
+const ensuredNotificationDismissPools = new WeakSet<Pool>();
+
+async function ensureNotificationDismissColumn(pool: Pool): Promise<void> {
+  if (ensuredNotificationDismissPools.has(pool)) return;
+  ensuredNotificationDismissPools.add(pool);
+  try {
+    await pool.query(`ALTER TABLE team_notifications ADD COLUMN IF NOT EXISTS dismissed_at TIMESTAMPTZ`);
+  } catch {
+    // Migration 030 handles schema in PostgreSQL; ignore in stripped test pools
+  }
+}
+
   // Phase 3: Team In-App Notifications
   if (method === "GET" && path === "/api/team/notifications") {
     if (!pool) {
       sendJson(response, 200, { notifications: [], unreadCount: 0 });
       return true;
+    }
+    await ensureNotificationDismissColumn(pool);
+    const forceSweep = url.searchParams.get("sweep") === "1";
+    const lastSweepAt = recentNotificationSweeps.get(actor.oid) ?? 0;
+    if (forceSweep || Date.now() - lastSweepAt >= NOTIFICATION_SWEEP_COOLDOWN_MS) {
+      recentNotificationSweeps.set(actor.oid, Date.now());
+      await runFollowUpReminderSweeper(pool, { recipientOid: actor.oid }).catch(() => {});
     }
     const unreadOnly = url.searchParams.get("unreadOnly") === "true";
     const [rowsRes, unreadRes] = await Promise.all([
@@ -1029,13 +1104,14 @@ export async function handleTeamRoutes(params: {
            FROM team_notifications n
            LEFT JOIN app_users u ON u.entra_oid = n.actor_oid
           WHERE n.recipient_oid = $1
+            AND n.dismissed_at IS NULL
             ${unreadOnly ? "AND n.read_at IS NULL" : ""}
           ORDER BY n.created_at DESC
           LIMIT 50`,
         [actor.oid],
       ),
       pool.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM team_notifications WHERE recipient_oid = $1 AND read_at IS NULL`,
+        `SELECT COUNT(*)::int AS cnt FROM team_notifications WHERE recipient_oid = $1 AND dismissed_at IS NULL AND read_at IS NULL`,
         [actor.oid],
       ),
     ]);
@@ -1063,10 +1139,11 @@ export async function handleTeamRoutes(params: {
       sendJson(response, 200, { updated: 0 });
       return true;
     }
+    await ensureNotificationDismissColumn(pool);
     const body = (await readJson(request, 8_000).catch(() => ({}))) as { id?: string; all?: boolean };
     if (body?.all) {
       const upd = await pool.query(
-        `UPDATE team_notifications SET read_at = now() WHERE recipient_oid = $1 AND read_at IS NULL`,
+        `UPDATE team_notifications SET read_at = now() WHERE recipient_oid = $1 AND dismissed_at IS NULL AND read_at IS NULL`,
         [actor.oid],
       );
       sendJson(response, 200, { updated: upd.rowCount ?? 0 });
@@ -1078,6 +1155,32 @@ export async function handleTeamRoutes(params: {
         [body.id, actor.oid],
       );
       sendJson(response, 200, { updated: upd.rowCount ?? 0 });
+      return true;
+    }
+    throw new ApiError(400, "Provide a valid notification id or all: true.");
+  }
+
+  if (method === "POST" && path === "/api/team/notifications/clear") {
+    if (!pool) {
+      sendJson(response, 200, { cleared: 0 });
+      return true;
+    }
+    await ensureNotificationDismissColumn(pool);
+    const body = (await readJson(request, 8_000).catch(() => ({}))) as { id?: string; all?: boolean };
+    if (body?.all) {
+      const upd = await pool.query(
+        `UPDATE team_notifications SET dismissed_at = COALESCE(dismissed_at, now()), read_at = COALESCE(read_at, now()) WHERE recipient_oid = $1 AND dismissed_at IS NULL`,
+        [actor.oid],
+      );
+      sendJson(response, 200, { cleared: upd.rowCount ?? 0 });
+      return true;
+    }
+    if (typeof body?.id === "string" && z.string().uuid().safeParse(body.id).success) {
+      const upd = await pool.query(
+        `UPDATE team_notifications SET dismissed_at = COALESCE(dismissed_at, now()), read_at = COALESCE(read_at, now()) WHERE id = $1::uuid AND recipient_oid = $2 AND dismissed_at IS NULL`,
+        [body.id, actor.oid],
+      );
+      sendJson(response, 200, { cleared: upd.rowCount ?? 0 });
       return true;
     }
     throw new ApiError(400, "Provide a valid notification id or all: true.");
@@ -1599,9 +1702,53 @@ export async function handleTeamRoutes(params: {
       return true;
     }
 
+    if (method === "PATCH" && !isItems) {
+      if (col.owner_oid !== actor.oid && !hasAnyRole(actor, ["admin"])) {
+        throw new ApiError(403, "Only the owner or an admin can edit this collection.");
+      }
+      const parsed = z
+        .object({
+          name: z.string().trim().min(2, "Collection name must be at least 2 characters.").max(120).optional(),
+          description: z.string().trim().max(400).optional(),
+          visibility: z.enum(["team", "private"]).optional(),
+        })
+        .strict()
+        .safeParse(await readJson(request, 16_000));
+      if (!parsed.success) {
+        throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid collection update.");
+      }
+      const nextName = parsed.data.name ?? col.name;
+      const nextDescription = parsed.data.description ?? col.description;
+      const nextVisibility = parsed.data.visibility ?? (col.visibility === "private" ? "private" : "team");
+      const upd = await pool.query<{ updated_at: string }>(
+        `UPDATE team_collections
+            SET name = $2, description = $3, visibility = $4, updated_at = now()
+          WHERE id = $1::uuid
+          RETURNING updated_at::text`,
+        [collectionId, nextName, nextDescription, nextVisibility],
+      );
+      await recordAuditEvent(pool, {
+        actorOid: actor.oid,
+        action: "collection.updated",
+        entityType: "team_collection",
+        entityId: collectionId,
+        details: { name: nextName, visibility: nextVisibility },
+      });
+      sendJson(response, 200, {
+        collection: {
+          id: collectionId,
+          name: nextName,
+          description: nextDescription,
+          visibility: nextVisibility,
+          updatedAt: upd.rows[0]?.updated_at ?? new Date().toISOString(),
+        },
+      });
+      return true;
+    }
+
     if (method === "DELETE" && !isItems) {
       if (col.owner_oid !== actor.oid && !hasAnyRole(actor, ["admin"])) {
-        throw new ApiError(403, "Only the creator or an admin can delete this campaign collection.");
+        throw new ApiError(403, "Only the creator or an admin can delete this collection.");
       }
       await pool.query(`DELETE FROM team_collections WHERE id = $1::uuid`, [collectionId]);
       sendJson(response, 200, { deleted: true, id: collectionId });
@@ -1675,33 +1822,110 @@ export async function handleTeamRoutes(params: {
         funnel: {
           incidentsDetected: 0,
           incidentsSaved: 0,
-          outreachClaimed: 0,
-          repliedOrWon: 0,
+          rfpsDetected: 0,
+          rfpsGoodFit: 0,
+          rfpsBookmarked: 0,
+          rfpsBriefs: 0,
+          hiringSignals: 0,
+          hiringQualified: 0,
+          hiringSaved: 0,
+          blogsIngested: 0,
           blogsSaved: 0,
+          blogsCreated: 0,
+          newslettersCreated: 0,
+          socialPostsScanned: 0,
+          socialPostsSaved: 0,
+          draftsPending: 0,
           draftsApproved: 0,
+          outreachClaimed: 0,
+          outreachContacted: 0,
+          outreachReplied: 0,
+          outreachWon: 0,
+          outreachClosed: 0,
+          repliedOrWon: 0,
+          subscribersActive: 0,
+          subscribersNew: 0,
+          inquiriesTotal: 0,
+          inquiriesOpen: 0,
+          aiSessions: 0,
+          aiActions: 0,
+          collectionsActive: 0,
+          collectionItemsAdded: 0,
         },
+        outreachBySource: { incident: 0, rfp: 0, hiring: 0, blog: 0, linkedin: 0, other: 0 },
         signalMix: { useful: 0, outreach: 0, content: 0, urgent: 0 },
+        reactionsByModule: { incident: 0, rfp: 0, hiring: 0, blog: 0, linkedin: 0, other: 0 },
         leaderboard: [],
       });
       return true;
     }
 
-    const [funnelRes, signalsRes, boardRes] = await Promise.all([
+    const [funnelRes, signalsRes, reactionsByModRes, outreachSourceRes, boardRes] = await Promise.all([
       pool.query<{
         incidents_detected: number;
         incidents_saved: number;
-        outreach_claimed: number;
-        replied_or_won: number;
+        rfps_detected?: number;
+        rfps_good_fit?: number;
+        rfps_bookmarked?: number;
+        rfps_briefs?: number;
+        hiring_signals?: number;
+        hiring_qualified?: number;
+        hiring_saved?: number;
+        blogs_ingested?: number;
         blogs_saved: number;
+        blogs_created?: number;
+        newsletters_created?: number;
+        social_posts_scanned?: number;
+        social_posts_saved?: number;
+        drafts_pending?: number;
         drafts_approved: number;
+        outreach_claimed: number;
+        outreach_contacted?: number;
+        outreach_replied?: number;
+        outreach_won?: number;
+        outreach_closed?: number;
+        replied_or_won: number;
+        subscribers_active?: number;
+        subscribers_new?: number;
+        inquiries_total?: number;
+        inquiries_open?: number;
+        ai_sessions?: number;
+        ai_actions?: number;
+        collections_active?: number;
+        collection_items_added?: number;
       }>(
         `SELECT
            (SELECT COUNT(*)::int FROM cyber_incidents WHERE first_seen_at >= now() - make_interval(days => $1)) AS incidents_detected,
            (SELECT COUNT(*)::int FROM saved_cyber_incidents WHERE saved_at >= now() - make_interval(days => $1)) AS incidents_saved,
-           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE created_at >= now() - make_interval(days => $1)) AS outreach_claimed,
-           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE claim_status IN ('replied', 'won') AND updated_at >= now() - make_interval(days => $1)) AS replied_or_won,
+           (SELECT COUNT(*)::int FROM rfp_opportunities WHERE archived_at IS NULL AND first_seen_at >= now() - make_interval(days => $1)) AS rfps_detected,
+           (SELECT COUNT(*)::int FROM rfp_opportunities WHERE archived_at IS NULL AND fit_score >= 70 AND (bid_deadline_utc IS NULL OR bid_deadline_utc >= NOW()) AND portal_status NOT IN ('deadline_passed', 'cancelled')) AS rfps_good_fit,
+           (SELECT COUNT(*)::int FROM rfp_opportunities WHERE archived_at IS NULL AND is_bookmarked = true) AS rfps_bookmarked,
+           (SELECT COUNT(*)::int FROM rfp_outreach_briefs WHERE created_at >= now() - make_interval(days => $1)) AS rfps_briefs,
+           (SELECT COUNT(*)::int FROM hiring_signals WHERE first_seen_at >= now() - make_interval(days => $1)) AS hiring_signals,
+           (SELECT COUNT(*)::int FROM hiring_signals WHERE first_seen_at >= now() - make_interval(days => $1) AND triage_status IN ('qualified', 'outreach_planned')) AS hiring_qualified,
+           (SELECT COUNT(*)::int FROM hiring_saved_signals WHERE saved_at >= now() - make_interval(days => $1)) AS hiring_saved,
+           (SELECT COUNT(*)::int FROM blog_articles WHERE created_at >= now() - make_interval(days => $1)) AS blogs_ingested,
            (SELECT COUNT(*)::int FROM saved_blog_articles WHERE saved_at >= now() - make_interval(days => $1)) AS blogs_saved,
-           (SELECT COUNT(*)::int FROM generated_drafts WHERE status = 'approved' AND approved_at >= now() - make_interval(days => $1)) AS drafts_approved`,
+           (SELECT COUNT(*)::int FROM blog_drafts WHERE created_at >= now() - make_interval(days => $1)) AS blogs_created,
+           (SELECT COUNT(*)::int FROM blog_newsletters WHERE created_at >= now() - make_interval(days => $1)) AS newsletters_created,
+           (SELECT COUNT(*)::int FROM social_linkedin_posts WHERE deleted_at IS NULL AND first_seen_at >= now() - make_interval(days => $1)) AS social_posts_scanned,
+           (SELECT COUNT(*)::int FROM social_linkedin_saved_posts WHERE saved_at >= now() - make_interval(days => $1)) AS social_posts_saved,
+           (SELECT COUNT(*)::int FROM generated_drafts WHERE status IN ('pending_review', 'flagged_warning') AND created_at >= now() - make_interval(days => $1)) AS drafts_pending,
+           (SELECT COUNT(*)::int FROM generated_drafts WHERE status = 'approved' AND approved_at >= now() - make_interval(days => $1)) AS drafts_approved,
+           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE created_at >= now() - make_interval(days => $1)) AS outreach_claimed,
+           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE claim_status = 'contacted' AND updated_at >= now() - make_interval(days => $1)) AS outreach_contacted,
+           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE claim_status = 'replied' AND updated_at >= now() - make_interval(days => $1)) AS outreach_replied,
+           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE claim_status = 'won' AND updated_at >= now() - make_interval(days => $1)) AS outreach_won,
+           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE claim_status = 'closed' AND updated_at >= now() - make_interval(days => $1)) AS outreach_closed,
+           (SELECT COUNT(*)::int FROM account_outreach_locks WHERE claim_status IN ('replied', 'won') AND updated_at >= now() - make_interval(days => $1)) AS replied_or_won,
+           (SELECT COUNT(*)::int FROM newsletter_subscribers WHERE status = 'active') AS subscribers_active,
+           (SELECT COUNT(*)::int FROM newsletter_subscribers WHERE status = 'active' AND subscribed_at >= now() - make_interval(days => $1)) AS subscribers_new,
+           (SELECT COUNT(*)::int FROM contact_inquiries WHERE created_at >= now() - make_interval(days => $1)) AS inquiries_total,
+           (SELECT COUNT(*)::int FROM contact_inquiries WHERE status = 'new') AS inquiries_open,
+           (SELECT COUNT(*)::int FROM super_intel_sessions WHERE created_at >= now() - make_interval(days => $1)) AS ai_sessions,
+           (SELECT COUNT(*)::int FROM super_intel_actions WHERE status = 'succeeded' AND created_at >= now() - make_interval(days => $1)) AS ai_actions,
+           (SELECT COUNT(*)::int FROM team_collections WHERE status = 'active') AS collections_active,
+           (SELECT COUNT(*)::int FROM team_collection_items WHERE added_at >= now() - make_interval(days => $1)) AS collection_items_added`,
         [days],
       ),
       pool.query<{ reaction: string; cnt: number }>(
@@ -1711,32 +1935,74 @@ export async function handleTeamRoutes(params: {
           GROUP BY reaction`,
         [days],
       ),
+      pool.query<{ mod_key: string; cnt: number }>(
+        `SELECT
+           CASE
+             WHEN entity_type ILIKE '%cyber%' THEN 'incident'
+             WHEN entity_type ILIKE '%rfp%' THEN 'rfp'
+             WHEN entity_type ILIKE '%hiring%' THEN 'hiring'
+             WHEN entity_type ILIKE '%blog%' THEN 'blog'
+             WHEN entity_type ILIKE '%linkedin%' THEN 'linkedin'
+             ELSE 'other'
+           END AS mod_key,
+           COUNT(*)::int AS cnt
+          FROM entity_reactions
+         WHERE created_at >= now() - make_interval(days => $1)
+         GROUP BY 1`,
+        [days],
+      ),
+      pool.query<{ mod_key: string; cnt: number }>(
+        `SELECT
+           CASE
+             WHEN COALESCE(source_entity_type, '') ILIKE '%cyber%' THEN 'incident'
+             WHEN COALESCE(source_entity_type, '') ILIKE '%rfp%' THEN 'rfp'
+             WHEN COALESCE(source_entity_type, '') ILIKE '%hiring%' THEN 'hiring'
+             WHEN COALESCE(source_entity_type, '') ILIKE '%blog%' THEN 'blog'
+             WHEN COALESCE(source_entity_type, '') ILIKE '%linkedin%' OR COALESCE(source_entity_type, '') ILIKE '%people%' THEN 'linkedin'
+             ELSE 'other'
+           END AS mod_key,
+           COUNT(*)::int AS cnt
+          FROM account_outreach_locks
+         WHERE created_at >= now() - make_interval(days => $1)
+         GROUP BY 1`,
+        [days],
+      ),
       pool.query<{
         oid: string;
         display_name: string;
         department: string;
         saves_count: number;
+        created_count?: number;
         comments_count: number;
         claims_count: number;
+        wins_count?: number;
       }>(
-        `SELECT u.entra_oid AS oid,
-                COALESCE(NULLIF(u.display_name, ''), u.email) AS display_name,
-                COALESCE(u.department, 'GTM / Sales') AS department,
-                (
-                  (SELECT COUNT(*)::int FROM saved_cyber_incidents s WHERE s.owner_oid = u.entra_oid AND s.saved_at >= now() - make_interval(days => $1))
-                  + (SELECT COUNT(*)::int FROM social_linkedin_saved_posts sp WHERE sp.owner_oid = u.entra_oid AND sp.saved_at >= now() - make_interval(days => $1))
-                  + (SELECT COUNT(*)::int FROM saved_blog_articles sb WHERE sb.owner_oid = u.entra_oid AND sb.saved_at >= now() - make_interval(days => $1))
-                ) AS saves_count,
-                (SELECT COUNT(*)::int FROM entity_comments c WHERE c.author_oid = u.entra_oid AND c.deleted_at IS NULL AND c.created_at >= now() - make_interval(days => $1)) AS comments_count,
-                (SELECT COUNT(*)::int FROM account_outreach_locks l WHERE l.claimed_by_oid = u.entra_oid AND l.updated_at >= now() - make_interval(days => $1)) AS claims_count
-           FROM app_users u
-          WHERE u.active = true AND NULLIF(trim(u.email), '') IS NOT NULL
-          ORDER BY (
-            (SELECT COUNT(*) FROM saved_cyber_incidents s WHERE s.owner_oid = u.entra_oid AND s.saved_at >= now() - make_interval(days => $1))
-            + (SELECT COUNT(*) FROM social_linkedin_saved_posts sp WHERE sp.owner_oid = u.entra_oid AND sp.saved_at >= now() - make_interval(days => $1))
-            + (SELECT COUNT(*) FROM entity_comments c WHERE c.author_oid = u.entra_oid AND c.deleted_at IS NULL AND c.created_at >= now() - make_interval(days => $1))
-            + (SELECT COUNT(*) FROM account_outreach_locks l WHERE l.claimed_by_oid = u.entra_oid AND l.updated_at >= now() - make_interval(days => $1))
-          ) DESC, display_name ASC
+        `WITH member_scores AS (
+           SELECT u.entra_oid AS oid,
+                  COALESCE(NULLIF(u.display_name, ''), u.email) AS display_name,
+                  COALESCE(u.department, 'GTM / Sales') AS department,
+                  (
+                    (SELECT COUNT(*)::int FROM saved_cyber_incidents s WHERE s.owner_oid = u.entra_oid AND s.saved_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM hiring_saved_signals hs WHERE hs.owner_oid = u.entra_oid AND hs.saved_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM social_linkedin_saved_posts sp WHERE sp.owner_oid = u.entra_oid AND sp.saved_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM saved_blog_articles sb WHERE sb.owner_oid = u.entra_oid AND sb.saved_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM team_collection_items ci WHERE ci.added_by_oid = u.entra_oid AND ci.added_at >= now() - make_interval(days => $1))
+                  ) AS saves_count,
+                  (
+                    (SELECT COUNT(*)::int FROM blog_drafts bd WHERE bd.author_oid = u.entra_oid AND bd.created_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM blog_newsletters bn WHERE bn.author_oid = u.entra_oid AND bn.created_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM generated_drafts gd WHERE gd.owner_oid = u.entra_oid AND gd.status = 'approved' AND gd.approved_at >= now() - make_interval(days => $1))
+                    + (SELECT COUNT(*)::int FROM rfp_outreach_briefs rb WHERE rb.created_by_oid = u.entra_oid AND rb.created_at >= now() - make_interval(days => $1))
+                  ) AS created_count,
+                  (SELECT COUNT(*)::int FROM entity_comments c WHERE c.author_oid = u.entra_oid AND c.deleted_at IS NULL AND c.created_at >= now() - make_interval(days => $1)) AS comments_count,
+                  (SELECT COUNT(*)::int FROM account_outreach_locks l WHERE l.claimed_by_oid = u.entra_oid AND l.updated_at >= now() - make_interval(days => $1)) AS claims_count,
+                  (SELECT COUNT(*)::int FROM account_outreach_locks lw WHERE lw.claimed_by_oid = u.entra_oid AND lw.claim_status IN ('replied', 'won') AND lw.updated_at >= now() - make_interval(days => $1)) AS wins_count
+             FROM app_users u
+            WHERE u.active = true AND NULLIF(trim(u.email), '') IS NOT NULL
+         )
+         SELECT oid, display_name, department, saves_count, created_count, comments_count, claims_count, wins_count
+           FROM member_scores
+          ORDER BY (saves_count + created_count + comments_count + claims_count) DESC, display_name ASC
           LIMIT 30`,
         [days],
       ),
@@ -1748,26 +2014,86 @@ export async function handleTeamRoutes(params: {
       signalMix[s.reaction] = s.cnt;
     }
 
+    const reactionsByModule: Record<string, number> = {
+      incident: 0,
+      rfp: 0,
+      hiring: 0,
+      blog: 0,
+      linkedin: 0,
+      other: 0,
+    };
+    for (const r of reactionsByModRes.rows) {
+      reactionsByModule[r.mod_key] = r.cnt;
+    }
+
+    const outreachBySource: Record<string, number> = {
+      incident: 0,
+      rfp: 0,
+      hiring: 0,
+      blog: 0,
+      linkedin: 0,
+      other: 0,
+    };
+    for (const o of outreachSourceRes.rows) {
+      outreachBySource[o.mod_key] = o.cnt;
+    }
+
     sendJson(response, 200, {
       days,
       funnel: {
         incidentsDetected: f?.incidents_detected ?? 0,
         incidentsSaved: f?.incidents_saved ?? 0,
-        outreachClaimed: f?.outreach_claimed ?? 0,
-        repliedOrWon: f?.replied_or_won ?? 0,
+        rfpsDetected: f?.rfps_detected ?? 0,
+        rfpsGoodFit: f?.rfps_good_fit ?? 0,
+        rfpsBookmarked: f?.rfps_bookmarked ?? 0,
+        rfpsBriefs: f?.rfps_briefs ?? 0,
+        hiringSignals: f?.hiring_signals ?? 0,
+        hiringQualified: f?.hiring_qualified ?? 0,
+        hiringSaved: f?.hiring_saved ?? 0,
+        blogsIngested: f?.blogs_ingested ?? 0,
         blogsSaved: f?.blogs_saved ?? 0,
+        blogsCreated: f?.blogs_created ?? 0,
+        newslettersCreated: f?.newsletters_created ?? 0,
+        socialPostsScanned: f?.social_posts_scanned ?? 0,
+        socialPostsSaved: f?.social_posts_saved ?? 0,
+        draftsPending: f?.drafts_pending ?? 0,
         draftsApproved: f?.drafts_approved ?? 0,
+        outreachClaimed: f?.outreach_claimed ?? 0,
+        outreachContacted: f?.outreach_contacted ?? 0,
+        outreachReplied: f?.outreach_replied ?? 0,
+        outreachWon: f?.outreach_won ?? 0,
+        outreachClosed: f?.outreach_closed ?? 0,
+        repliedOrWon: f?.replied_or_won ?? 0,
+        subscribersActive: f?.subscribers_active ?? 0,
+        subscribersNew: f?.subscribers_new ?? 0,
+        inquiriesTotal: f?.inquiries_total ?? 0,
+        inquiriesOpen: f?.inquiries_open ?? 0,
+        aiSessions: f?.ai_sessions ?? 0,
+        aiActions: f?.ai_actions ?? 0,
+        collectionsActive: f?.collections_active ?? 0,
+        collectionItemsAdded: f?.collection_items_added ?? 0,
       },
+      outreachBySource,
       signalMix,
-      leaderboard: boardRes.rows.map((b) => ({
-        oid: b.oid,
-        displayName: b.display_name,
-        department: b.department,
-        saves: b.saves_count,
-        comments: b.comments_count,
-        claims: b.claims_count,
-        total: b.saves_count + b.comments_count + b.claims_count,
-      })),
+      reactionsByModule,
+      leaderboard: boardRes.rows.map((b) => {
+        const saves = Number(b.saves_count ?? 0);
+        const created = Number(b.created_count ?? 0);
+        const comments = Number(b.comments_count ?? 0);
+        const claims = Number(b.claims_count ?? 0);
+        const wins = Number(b.wins_count ?? 0);
+        return {
+          oid: b.oid,
+          displayName: b.display_name,
+          department: b.department,
+          saves,
+          created,
+          comments,
+          claims,
+          wins,
+          total: saves + created + comments + claims,
+        };
+      }),
     });
     return true;
   }

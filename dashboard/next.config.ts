@@ -57,6 +57,12 @@ export default async function nextConfig(phase: string): Promise<NextConfig> {
         }, {
           source: "/api/hiring-radar/:path*",
           destination: `${backendUrl}/api/hiring-radar/:path*`,
+        }, {
+          source: "/api/personal",
+          destination: `${backendUrl}/api/personal`,
+        }, {
+          source: "/api/personal/:path*",
+          destination: `${backendUrl}/api/personal/:path*`,
         }],
       };
     },

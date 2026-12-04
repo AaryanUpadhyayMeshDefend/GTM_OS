@@ -330,16 +330,47 @@ test("Phase 4 collections, notification prefs, and team analytics endpoints resp
             {
               incidents_detected: 42,
               incidents_saved: 8,
-              outreach_claimed: 5,
-              replied_or_won: 2,
+              rfps_detected: 12,
+              rfps_good_fit: 5,
+              rfps_bookmarked: 3,
+              rfps_briefs: 4,
+              hiring_signals: 19,
+              hiring_qualified: 6,
+              hiring_saved: 4,
+              blogs_ingested: 24,
               blogs_saved: 6,
+              blogs_created: 3,
+              newsletters_created: 2,
+              social_posts_scanned: 55,
+              social_posts_saved: 9,
+              drafts_pending: 2,
               drafts_approved: 4,
+              outreach_claimed: 5,
+              outreach_contacted: 2,
+              outreach_replied: 1,
+              outreach_won: 1,
+              outreach_closed: 1,
+              replied_or_won: 2,
+              subscribers_active: 140,
+              subscribers_new: 15,
+              inquiries_total: 7,
+              inquiries_open: 2,
+              ai_sessions: 18,
+              ai_actions: 5,
+              collections_active: 4,
+              collection_items_added: 11,
             },
           ],
         };
       }
       if (sql.includes("FROM entity_reactions") && sql.includes("GROUP BY reaction")) {
         return { rows: [{ reaction: "outreach", cnt: 7 }] };
+      }
+      if (sql.includes("FROM entity_reactions") && sql.includes("AS mod_key")) {
+        return { rows: [{ mod_key: "rfp", cnt: 4 }, { mod_key: "incident", cnt: 3 }] };
+      }
+      if (sql.includes("FROM account_outreach_locks") && sql.includes("AS mod_key")) {
+        return { rows: [{ mod_key: "rfp", cnt: 3 }, { mod_key: "hiring", cnt: 2 }] };
       }
       if (sql.includes("AS saves_count")) {
         return {
@@ -349,8 +380,10 @@ test("Phase 4 collections, notification prefs, and team analytics endpoints resp
               display_name: "Aaryan Member",
               department: "GTM / Sales",
               saves_count: 4,
+              created_count: 3,
               comments_count: 3,
               claims_count: 2,
+              wins_count: 1,
             },
           ],
         };
@@ -388,7 +421,231 @@ test("Phase 4 collections, notification prefs, and team analytics endpoints resp
     await handleTeamRoutes({ request: req, response: r.res, url, actor: memberActor, pool: fakePool });
     assert.equal(r.status, 200);
     assert.equal(r.json().funnel.repliedOrWon, 2);
+    assert.equal(r.json().funnel.rfpsGoodFit, 5);
+    assert.equal(r.json().funnel.hiringQualified, 6);
+    assert.equal(r.json().funnel.subscribersActive, 140);
+    assert.equal(r.json().outreachBySource.rfp, 3);
+    assert.equal(r.json().reactionsByModule.rfp, 4);
     assert.equal(r.json().signalMix.outreach, 7);
-    assert.equal(r.json().leaderboard[0].total, 9);
+    assert.equal(r.json().leaderboard[0].created, 3);
+    assert.equal(r.json().leaderboard[0].wins, 1);
+    assert.equal(r.json().leaderboard[0].total, 12);
   }
+});
+
+test("POST /api/team/notifications/clear soft-dismisses individual or all notifications", async () => {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const fakePool = {
+    async query(sql: string, params: unknown[] = []) {
+      queries.push({ sql, params });
+      if (sql.includes("UPDATE team_notifications")) {
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as import("pg").Pool;
+
+  // Clear one notification by UUID
+  {
+    const id = "44444444-4444-4444-8444-444444444444";
+    const { req, url } = makeReq("POST", "/api/team/notifications/clear", { id });
+    const r = makeRes();
+    const handled = await handleTeamRoutes({ request: req, response: r.res, url, actor: memberActor, pool: fakePool });
+    assert.equal(handled, true);
+    assert.equal(r.status, 200);
+    assert.equal(r.json().cleared, 1);
+    const upd = queries.find((q) => q.sql.includes("WHERE id = $1::uuid"));
+    assert.ok(upd);
+    assert.deepEqual(upd.params, [id, "email:member-1"]);
+  }
+
+  // Clear all notifications for recipient
+  {
+    const { req, url } = makeReq("POST", "/api/team/notifications/clear", { all: true });
+    const r = makeRes();
+    const handled = await handleTeamRoutes({ request: req, response: r.res, url, actor: memberActor, pool: fakePool });
+    assert.equal(handled, true);
+    assert.equal(r.status, 200);
+    assert.equal(r.json().cleared, 1);
+    const upd = queries.find((q) => q.sql.includes("WHERE recipient_oid = $1 AND dismissed_at IS NULL"));
+    assert.ok(upd);
+    assert.deepEqual(upd.params, ["email:member-1"]);
+  }
+});
+
+test("GET /api/team/activity expands module groups & supports search, and PATCH /api/team/collections/:id updates collections", async () => {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const fakePool = {
+    async query(sql: string, params: unknown[] = []) {
+      queries.push({ sql, params });
+      if (sql.includes("FROM audit_events")) {
+        return {
+          rows: [
+            {
+              id: "ev-1",
+              actor_oid: "email:member-1",
+              actor_name: "Aaryan Member",
+              actor_email: "aaryan@meshdefend.ai",
+              actor_department: "GTM / Sales",
+              action: "cyber_incident.outreach_approved",
+              entity_type: "cyber_incident",
+              entity_id: "inc-99",
+              details: { company: "Acme Corp" },
+              created_at: "2026-12-04T10:00:00Z",
+            },
+          ],
+        };
+      }
+      if (sql.includes("FROM team_collections") && sql.includes("WHERE id = $1::uuid")) {
+        return {
+          rows: [
+            {
+              id: "22222222-2222-4222-8222-222222222222",
+              name: "Old Name",
+              description: "",
+              owner_oid: "email:member-1",
+              visibility: "team",
+            },
+          ],
+        };
+      }
+      if (sql.includes("UPDATE team_collections")) {
+        return { rows: [{ updated_at: "2026-12-04T12:00:00Z" }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  } as unknown as import("pg").Pool;
+
+  // 1. Activity category expansion ('incidents' matches cyber_incident + cyber_incidents)
+  {
+    const { req, url } = makeReq("GET", "/api/team/activity?entityType=incidents&q=Acme");
+    const r = makeRes();
+    const handled = await handleTeamRoutes({ request: req, response: r.res, url, actor: memberActor, pool: fakePool });
+    assert.equal(handled, true);
+    assert.equal(r.status, 200);
+    assert.equal(r.json().events.length, 1);
+    const evQuery = queries.find((q) => q.sql.includes("FROM audit_events"));
+    assert.ok(evQuery);
+    assert.ok(Array.isArray(evQuery.params[1]));
+    assert.ok((evQuery.params[1] as string[]).includes("cyber_incident"));
+    assert.ok((evQuery.params[1] as string[]).includes("cyber_incidents"));
+    assert.equal(evQuery.params[3], "Acme");
+  }
+
+  // 2. Owner can rename/update collection via PATCH
+  {
+    const { req, url } = makeReq(
+      "PATCH",
+      "/api/team/collections/22222222-2222-4222-8222-222222222222",
+      { name: "Healthcare Security Targets", visibility: "private" },
+    );
+    const r = makeRes();
+    const handled = await handleTeamRoutes({ request: req, response: r.res, url, actor: memberActor, pool: fakePool });
+    assert.equal(handled, true);
+    assert.equal(r.status, 200);
+    assert.equal(r.json().collection.name, "Healthcare Security Targets");
+    assert.equal(r.json().collection.visibility, "private");
+  }
+});
+
+test("GET /api/team/notifications?sweep=1 generates ending-soon To-Do, Claim, and RFP alerts", async () => {
+  const insertedNotifs: Array<{ kind: string; title: string; linkUrl: string }> = [];
+  const fakePool = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("FROM personal_todos")) {
+        return {
+          rows: [
+            {
+              owner_oid: "email:member-1",
+              kind: "todo_due",
+              entity_type: "personal_todo",
+              entity_id: "todo-1",
+              title: "Task due today: Finish deck",
+              body: "Check Q4 slides",
+              link_url: "/personal/todos",
+            },
+          ],
+        };
+      }
+      if (sql.includes("FROM account_outreach_locks")) {
+        return {
+          rows: [
+            {
+              owner_oid: "email:member-1",
+              kind: "claim_expiring",
+              entity_type: "outreach_lock",
+              entity_id: "lock-1",
+              title: "Claim ending soon: Acme Corp",
+              body: "14d outreach lock (claimed) expires within 48h.",
+              link_url: "/personal/follow-ups",
+            },
+          ],
+        };
+      }
+      if (sql.includes("FROM rfp_opportunities")) {
+        return {
+          rows: [
+            {
+              owner_oid: "email:member-1",
+              kind: "rfp_closing",
+              entity_type: "rfp_opportunity",
+              entity_id: "rfp-1",
+              title: "RFP closing soon: Bank of Baroda",
+              body: "SOC RFP",
+              link_url: "/rfp-radar",
+            },
+          ],
+        };
+      }
+      if (sql.includes("INSERT INTO team_notifications")) {
+        insertedNotifs.push({
+          kind: String(params[1] ?? ""),
+          title: String(params[2] ?? ""),
+          linkUrl: String(params[4] ?? ""),
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("FROM team_notifications n")) {
+        return {
+          rows: [
+            {
+              id: "99999999-9999-4999-8999-999999999999",
+              actor_oid: null,
+              actor_name: "System",
+              kind: "todo_due",
+              title: "Task due today: Finish deck",
+              body: "Check Q4 slides",
+              link_url: "/personal/todos",
+              entity_type: "personal_todo",
+              entity_id: "todo-1",
+              read_at: null,
+              created_at: "2026-12-04T18:00:00Z",
+            },
+          ],
+        };
+      }
+      if (sql.includes("SELECT COUNT(*)::int AS cnt FROM team_notifications")) {
+        return { rows: [{ cnt: 1 }] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as import("pg").Pool;
+
+  const { req, url } = makeReq("GET", "/api/team/notifications?sweep=1");
+  const r = makeRes();
+  const handled = await handleTeamRoutes({
+    request: req,
+    response: r.res,
+    url,
+    actor: memberActor,
+    pool: fakePool,
+  });
+
+  assert.equal(handled, true);
+  assert.equal(r.status, 200);
+  assert.equal(r.json().unreadCount, 1);
+  assert.equal(r.json().notifications[0].kind, "todo_due");
+  assert.ok(insertedNotifs.some((n) => n.kind === "todo_due" && n.linkUrl === "/personal/todos"));
+  assert.ok(insertedNotifs.some((n) => n.kind === "claim_expiring" && n.linkUrl === "/personal/follow-ups"));
+  assert.ok(insertedNotifs.some((n) => n.kind === "rfp_closing" && n.linkUrl === "/rfp-radar"));
 });

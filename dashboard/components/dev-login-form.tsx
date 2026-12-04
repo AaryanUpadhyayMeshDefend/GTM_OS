@@ -242,7 +242,7 @@ export function DevLoginForm() {
 
   return (
     <div className="space-y-5">
-      <h1 className="login-reveal-2 mt-6 text-3xl font-bold tracking-tight text-neutral-950">
+      <h1 className="login-reveal-2 mt-6 text-3xl font-bold tracking-tight text-neutral-950 dark:text-zinc-100">
         {mode === "signup"
           ? "Create account"
           : mode === "verify_signup"
@@ -252,14 +252,14 @@ export function DevLoginForm() {
               : "Sign in"}
       </h1>
       {/* Clean Black / White / Orange Mode Tabs */}
-      <div className="grid grid-cols-2 rounded-xl border border-neutral-200 bg-neutral-100 p-1 text-xs font-semibold">
+      <div className="grid grid-cols-2 rounded-xl border border-neutral-200 bg-neutral-100 p-1 text-xs font-semibold dark:border-zinc-800 dark:bg-zinc-900">
         <button
           type="button"
           onClick={() => switchMode("signin")}
           className={`h-8 cursor-pointer rounded-lg transition-all ${
             mode === "signin" || mode === "forgot" || mode === "reset_confirm"
-              ? "bg-white text-neutral-950 shadow-xs"
-              : "text-neutral-500 hover:text-neutral-900"
+              ? "bg-white text-neutral-950 shadow-xs dark:bg-zinc-800 dark:text-zinc-100"
+              : "text-neutral-500 hover:text-neutral-900 dark:text-zinc-400 dark:hover:text-zinc-200"
           }`}
         >
           Sign in
@@ -269,8 +269,8 @@ export function DevLoginForm() {
           onClick={() => switchMode("signup")}
           className={`h-8 cursor-pointer rounded-lg transition-all ${
             mode === "signup" || mode === "verify_signup"
-              ? "bg-white text-neutral-950 shadow-xs"
-              : "text-neutral-500 hover:text-neutral-900"
+              ? "bg-white text-neutral-950 shadow-xs dark:bg-zinc-800 dark:text-zinc-100"
+              : "text-neutral-500 hover:text-neutral-900 dark:text-zinc-400 dark:hover:text-zinc-200"
           }`}
         >
           Create account
@@ -278,7 +278,7 @@ export function DevLoginForm() {
       </div>
 
       {notice && (
-        <p className="rounded-xl border border-neutral-900/15 bg-neutral-950 px-3 py-2.5 text-xs font-medium text-white">
+        <p className="rounded-xl border border-neutral-900/15 bg-neutral-950 px-3 py-2.5 text-xs font-medium text-white dark:border-zinc-700 dark:bg-zinc-900">
           {notice}
         </p>
       )}
@@ -286,7 +286,7 @@ export function DevLoginForm() {
       {mode === "signin" && (
         <form className="space-y-4" onSubmit={handleSignIn}>
           <div className="space-y-1.5">
-            <label htmlFor="auth-email" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="auth-email" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               Work Email
             </label>
             <input
@@ -298,19 +298,19 @@ export function DevLoginForm() {
               value={email}
               onChange={(e) => persistEmail(e.target.value)}
               required
-              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-700"
             />
           </div>
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label htmlFor="auth-password" className="block text-xs font-medium text-neutral-700">
+              <label htmlFor="auth-password" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
                 Password
               </label>
               <button
                 type="button"
                 onClick={() => switchMode("forgot")}
-                className="cursor-pointer text-[11px] font-medium text-neutral-500 transition-colors hover:text-[#f97316]"
+                className="cursor-pointer text-[11px] font-medium text-neutral-500 transition-colors hover:text-[#f97316] dark:text-zinc-400"
               >
                 Forgot password?
               </button>
@@ -325,13 +325,13 @@ export function DevLoginForm() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                className="h-11 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+                className="h-11 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-700"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
@@ -341,7 +341,7 @@ export function DevLoginForm() {
           {error && (
             <p
               role="alert"
-              className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c]"
+              className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c] dark:border-[#f97316]/35 dark:bg-[#f97316]/12 dark:text-orange-300"
             >
               {error}
             </p>
@@ -350,7 +350,7 @@ export function DevLoginForm() {
           <button
             type="submit"
             disabled={pending}
-            className="group relative flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#f97316] hover:shadow-lg hover:shadow-[#f97316]/25 active:translate-y-0 disabled:cursor-wait disabled:opacity-75"
+            className="group relative flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#f97316] hover:shadow-lg hover:shadow-[#f97316]/25 active:translate-y-0 disabled:cursor-wait disabled:opacity-75 dark:bg-white dark:text-zinc-950 dark:hover:bg-[#f97316] dark:hover:text-white"
           >
             <span>{pending ? "Signing in…" : "Sign in"}</span>
             {pending ? (
@@ -365,7 +365,7 @@ export function DevLoginForm() {
       {mode === "signup" && (
         <form className="space-y-3.5" onSubmit={handleRequestSignupOtp}>
           <div className="space-y-1">
-            <label htmlFor="signup-name" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="signup-name" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               Full Name
             </label>
             <input
@@ -377,13 +377,13 @@ export function DevLoginForm() {
               onChange={(e) => setName(e.target.value)}
               minLength={2}
               required
-              className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-700"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="signup-email" className="block text-xs font-medium text-neutral-700">
-              MeshDefend Email <span className="text-[11px] font-normal text-neutral-400">(@meshdefend.ai)</span>
+            <label htmlFor="signup-email" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
+              MeshDefend Email <span className="text-[11px] font-normal text-neutral-400 dark:text-zinc-500">(@meshdefend.ai)</span>
             </label>
             <input
               id="signup-email"
@@ -393,19 +393,19 @@ export function DevLoginForm() {
               value={email}
               onChange={(e) => persistEmail(e.target.value)}
               required
-              className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-700"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="signup-dept" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="signup-dept" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               Team / Department
             </label>
             <select
               id="signup-dept"
               value={department}
               onChange={(e) => setDepartment(e.target.value)}
-              className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700"
             >
               {DEPARTMENTS.map((dept) => (
                 <option key={dept} value={dept}>
@@ -416,8 +416,8 @@ export function DevLoginForm() {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="signup-password" className="block text-xs font-medium text-neutral-700">
-              Password <span className="text-[11px] font-normal text-neutral-400">(10+ characters)</span>
+            <label htmlFor="signup-password" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
+              Password <span className="text-[11px] font-normal text-neutral-400 dark:text-zinc-500">(10+ characters)</span>
             </label>
             <div className="relative">
               <input
@@ -429,13 +429,13 @@ export function DevLoginForm() {
                 onChange={(e) => setPassword(e.target.value)}
                 minLength={10}
                 required
-                className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+                className="h-10.5 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-700"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
@@ -443,7 +443,7 @@ export function DevLoginForm() {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="signup-confirm-password" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="signup-confirm-password" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               Confirm Password
             </label>
             <div className="relative">
@@ -456,23 +456,23 @@ export function DevLoginForm() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 minLength={10}
                 required
-                className={`h-10.5 w-full rounded-xl border bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 focus:ring-4 ${
+                className={`h-10.5 w-full rounded-xl border bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 focus:ring-4 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
                   confirmPassword.length > 0 && password !== confirmPassword
                     ? "border-[#f97316] focus:border-[#f97316] focus:ring-[#f97316]/15"
-                    : "border-neutral-200 hover:border-neutral-400 focus:border-[#f97316] focus:ring-[#f97316]/15"
+                    : "border-neutral-200 hover:border-neutral-400 focus:border-[#f97316] focus:ring-[#f97316]/15 dark:border-zinc-800 dark:hover:border-zinc-700"
                 }`}
               />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword((prev) => !prev)}
                 aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
             {confirmPassword.length > 0 && password !== confirmPassword && (
-              <p className="text-[11px] font-medium text-[#c2410c]">
+              <p className="text-[11px] font-medium text-[#c2410c] dark:text-orange-400">
                 Passwords do not match.
               </p>
             )}
@@ -481,7 +481,7 @@ export function DevLoginForm() {
           {error && (
             <p
               role="alert"
-              className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c]"
+              className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c] dark:border-[#f97316]/35 dark:bg-[#f97316]/12 dark:text-orange-300"
             >
               {error}
             </p>
@@ -490,7 +490,7 @@ export function DevLoginForm() {
           <button
             type="submit"
             disabled={pending}
-            className="group flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#f97316] hover:shadow-lg hover:shadow-[#f97316]/25 disabled:cursor-wait disabled:opacity-75"
+            className="group flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#f97316] hover:shadow-lg hover:shadow-[#f97316]/25 disabled:cursor-wait disabled:opacity-75 dark:bg-white dark:text-zinc-950 dark:hover:bg-[#f97316] dark:hover:text-white"
           >
             <span>{pending ? "Sending verification code…" : "Continue with Email Code"}</span>
             {pending ? <LoaderCircle size={16} className="animate-spin" /> : <ArrowRight size={16} />}
@@ -501,7 +501,7 @@ export function DevLoginForm() {
       {mode === "verify_signup" && (
         <form className="space-y-4" onSubmit={handleVerifySignup}>
           <div className="space-y-1.5">
-            <label htmlFor="signup-otp" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="signup-otp" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               6-Digit Verification Code
             </label>
             <input
@@ -514,12 +514,12 @@ export function DevLoginForm() {
               value={otpCode}
               onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, "").slice(0, 6))}
               required
-              className="h-12 w-full rounded-xl border border-neutral-200 bg-white px-4 text-center font-mono text-lg tracking-[0.35em] text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-12 w-full rounded-xl border border-neutral-200 bg-white px-4 text-center font-mono text-lg tracking-[0.35em] text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
             />
           </div>
 
           {error && (
-            <p role="alert" className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c]">
+            <p role="alert" className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c] dark:border-[#f97316]/35 dark:bg-[#f97316]/12 dark:text-orange-300">
               {error}
             </p>
           )}
@@ -527,7 +527,7 @@ export function DevLoginForm() {
           <button
             type="submit"
             disabled={pending || otpCode.length !== 6}
-            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all hover:bg-[#f97316] disabled:cursor-not-allowed disabled:opacity-65"
+            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all hover:bg-[#f97316] disabled:cursor-not-allowed disabled:opacity-65 dark:bg-white dark:text-zinc-950 dark:hover:bg-[#f97316] dark:hover:text-white"
           >
             {pending ? <LoaderCircle size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
             <span>{pending ? "Joining workspace…" : "Verify & Join MeshDefend"}</span>
@@ -537,7 +537,7 @@ export function DevLoginForm() {
             <button
               type="button"
               onClick={() => switchMode("signup")}
-              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950"
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
               <ArrowLeft size={13} />
               Back to details
@@ -557,7 +557,7 @@ export function DevLoginForm() {
       {mode === "forgot" && (
         <form className="space-y-4" onSubmit={handleRequestResetOtp}>
           <div className="space-y-1.5">
-            <label htmlFor="forgot-email" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="forgot-email" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               Registered Work Email
             </label>
             <input
@@ -568,12 +568,12 @@ export function DevLoginForm() {
               value={email}
               onChange={(e) => persistEmail(e.target.value)}
               required
-              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
           </div>
 
           {error && (
-            <p role="alert" className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c]">
+            <p role="alert" className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c] dark:border-[#f97316]/35 dark:bg-[#f97316]/12 dark:text-orange-300">
               {error}
             </p>
           )}
@@ -581,7 +581,7 @@ export function DevLoginForm() {
           <button
             type="submit"
             disabled={pending}
-            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all hover:bg-[#f97316] disabled:opacity-70"
+            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all hover:bg-[#f97316] disabled:opacity-70 dark:bg-white dark:text-zinc-950 dark:hover:bg-[#f97316] dark:hover:text-white"
           >
             {pending ? <LoaderCircle size={16} className="animate-spin" /> : <KeyRound size={15} />}
             <span>{pending ? "Sending reset code…" : "Send Reset Code"}</span>
@@ -590,7 +590,7 @@ export function DevLoginForm() {
           <button
             type="button"
             onClick={() => switchMode("signin")}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             <ArrowLeft size={13} />
             Back to Sign in
@@ -601,7 +601,7 @@ export function DevLoginForm() {
       {mode === "reset_confirm" && (
         <form className="space-y-4" onSubmit={handleResetPassword}>
           <div className="space-y-1.5">
-            <label htmlFor="reset-otp" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="reset-otp" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               6-Digit Reset Code
             </label>
             <input
@@ -613,13 +613,13 @@ export function DevLoginForm() {
               value={otpCode}
               onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, "").slice(0, 6))}
               required
-              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-4 text-center font-mono text-base tracking-[0.3em] text-neutral-950 outline-none focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+              className="h-11 w-full rounded-xl border border-neutral-200 bg-white px-4 text-center font-mono text-base tracking-[0.3em] text-neutral-950 outline-none focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="reset-new-pw" className="block text-xs font-medium text-neutral-700">
-              New Password <span className="text-[11px] font-normal text-neutral-400">(10+ characters)</span>
+            <label htmlFor="reset-new-pw" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
+              New Password <span className="text-[11px] font-normal text-neutral-400 dark:text-zinc-500">(10+ characters)</span>
             </label>
             <div className="relative">
               <input
@@ -631,13 +631,13 @@ export function DevLoginForm() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 minLength={10}
                 required
-                className="h-11 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15"
+                className="h-11 w-full rounded-xl border border-neutral-200 bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all hover:border-neutral-400 focus:border-[#f97316] focus:ring-4 focus:ring-[#f97316]/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
@@ -645,7 +645,7 @@ export function DevLoginForm() {
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="reset-confirm-pw" className="block text-xs font-medium text-neutral-700">
+            <label htmlFor="reset-confirm-pw" className="block text-xs font-medium text-neutral-700 dark:text-zinc-300">
               Confirm New Password
             </label>
             <div className="relative">
@@ -658,30 +658,30 @@ export function DevLoginForm() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 minLength={10}
                 required
-                className={`h-11 w-full rounded-xl border bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 focus:ring-4 ${
+                className={`h-11 w-full rounded-xl border bg-white pl-3.5 pr-10 text-sm text-neutral-950 outline-none transition-all placeholder:text-neutral-400 focus:ring-4 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
                   confirmPassword.length > 0 && newPassword !== confirmPassword
                     ? "border-[#f97316] focus:border-[#f97316] focus:ring-[#f97316]/15"
-                    : "border-neutral-200 hover:border-neutral-400 focus:border-[#f97316] focus:ring-[#f97316]/15"
+                    : "border-neutral-200 hover:border-neutral-400 focus:border-[#f97316] focus:ring-[#f97316]/15 dark:border-zinc-800"
                 }`}
               />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword((prev) => !prev)}
                 aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
             {confirmPassword.length > 0 && newPassword !== confirmPassword && (
-              <p className="text-[11px] font-medium text-[#c2410c]">
+              <p className="text-[11px] font-medium text-[#c2410c] dark:text-orange-400">
                 Passwords do not match.
               </p>
             )}
           </div>
 
           {error && (
-            <p role="alert" className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c]">
+            <p role="alert" className="rounded-xl border border-[#f97316]/40 bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#c2410c] dark:border-[#f97316]/35 dark:bg-[#f97316]/12 dark:text-orange-300">
               {error}
             </p>
           )}
@@ -689,7 +689,7 @@ export function DevLoginForm() {
           <button
             type="submit"
             disabled={pending || otpCode.length !== 6}
-            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all hover:bg-[#f97316] disabled:opacity-65"
+            className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-all hover:bg-[#f97316] disabled:opacity-65 dark:bg-white dark:text-zinc-950 dark:hover:bg-[#f97316] dark:hover:text-white"
           >
             {pending && <LoaderCircle size={16} className="animate-spin" />}
             <span>{pending ? "Updating password…" : "Reset Password & Sign in"}</span>
@@ -699,7 +699,7 @@ export function DevLoginForm() {
             <button
               type="button"
               onClick={() => switchMode("forgot")}
-              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950"
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
               <ArrowLeft size={13} />
               Change email

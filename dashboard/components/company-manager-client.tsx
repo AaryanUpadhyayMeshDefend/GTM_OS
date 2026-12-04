@@ -921,19 +921,19 @@ export function CompanyManagerClient({
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 pb-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 dark:border-zinc-800 pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <CreatePublishBackLink />
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 dark:border-indigo-500/30 bg-[#EEF2FF] dark:bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#4F46E5] dark:text-indigo-300">
               <Building2 size={12} />
               Public Website CMS · meshdefend.ai
             </div>
           </div>
-          <h1 className="mt-2 text-[22px] font-semibold tracking-tight text-slate-900">
+          <h1 className="mt-2 text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
             Company &amp; Careers Manager
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
             Manage career departments, open roles, recruiting routing, and About Us story chapters synced live to meshdefend.ai.
           </p>
         </div>
@@ -952,7 +952,7 @@ export function CompanyManagerClient({
             href="/api/company/public"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 hover:bg-slate-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-[12px] font-medium text-slate-700 dark:text-zinc-300 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900"
           >
             <ExternalLink size={12} />
             Live JSON Feed
@@ -970,7 +970,7 @@ export function CompanyManagerClient({
               <Button
                 size="sm"
                 onClick={() => openCreateJobModal()}
-                className="bg-slate-950 text-white hover:bg-slate-800"
+                className="bg-slate-950 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
               >
                 <Plus size={13} />
                 Add Role
@@ -981,18 +981,18 @@ export function CompanyManagerClient({
       </div>
 
       {previewMode && (
-        <div className="rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+        <div className="rounded-xl border border-amber-200/80 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
           Preview mode is read-only. Sign in with a workspace account to modify departments, roles, or company copy.
         </div>
       )}
 
       {errorMsg && (
-        <div role="alert" className="rounded-xl border border-rose-200/80 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+        <div role="alert" className="rounded-xl border border-rose-200/80 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
           {errorMsg}
         </div>
       )}
       {noticeMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200/80 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
           <CheckCircle2 size={14} className="shrink-0" />
           <span>{noticeMsg}</span>
         </div>
@@ -1001,43 +1001,43 @@ export function CompanyManagerClient({
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Live Active Roles</div>
-          <div className="mt-1 text-2xl font-semibold text-emerald-600">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Live Active Roles</div>
+          <div className="mt-1 text-2xl font-semibold text-emerald-600 dark:text-emerald-400">
             {summary.activeJobs}
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Active Departments</div>
-          <div className="mt-1 text-2xl font-semibold text-[#4F46E5]">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Active Departments</div>
+          <div className="mt-1 text-2xl font-semibold text-[#4F46E5] dark:text-indigo-300">
             {summary.activeDepartments}
-            <span className="ml-1.5 text-xs font-normal text-slate-400">
+            <span className="ml-1.5 text-xs font-normal text-slate-400 dark:text-zinc-500">
               / {summary.totalDepartments}
             </span>
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Paused / Draft / Closed</div>
-          <div className="mt-1 text-2xl font-semibold text-slate-700">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Paused / Draft / Closed</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-700 dark:text-zinc-300">
             {summary.inactiveJobs}
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[11px] font-medium text-slate-500">Published Story Chapters</div>
-          <div className="mt-1 text-2xl font-semibold text-slate-900">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Published Story Chapters</div>
+          <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-zinc-100">
             {summary.publishedMilestones}
           </div>
         </Card>
       </div>
 
       {/* Mode Switcher */}
-      <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+      <div className="inline-flex flex-wrap rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
         <button
           type="button"
           onClick={() => setActiveTab("jobs")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
             activeTab === "jobs"
-              ? "bg-[#EEF2FF] text-[#4F46E5]"
-              : "text-slate-600 hover:text-slate-950"
+              ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+              : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-zinc-100"
           }`}
         >
           <Briefcase size={13} />
@@ -1048,8 +1048,8 @@ export function CompanyManagerClient({
           onClick={() => setActiveTab("departments")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
             activeTab === "departments"
-              ? "bg-[#EEF2FF] text-[#4F46E5]"
-              : "text-slate-600 hover:text-slate-950"
+              ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+              : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-zinc-100"
           }`}
         >
           <FolderTree size={13} />
@@ -1060,8 +1060,8 @@ export function CompanyManagerClient({
           onClick={() => setActiveTab("copy")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
             activeTab === "copy"
-              ? "bg-[#EEF2FF] text-[#4F46E5]"
-              : "text-slate-600 hover:text-slate-950"
+              ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+              : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-zinc-100"
           }`}
         >
           <BookOpenText size={13} />
@@ -1077,18 +1077,18 @@ export function CompanyManagerClient({
               <div className="relative min-w-[240px] flex-1 sm:max-w-sm">
                 <Search
                   size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                 />
                 <input
                   type="search"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search title, slug, department, location..."
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.02)] placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] pl-8 pr-3 text-xs text-slate-900 dark:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.02)] placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
-              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
                 {(["all", "active", "paused", "draft", "closed"] as const).map((status) => (
                   <button
                     key={status}
@@ -1096,8 +1096,8 @@ export function CompanyManagerClient({
                     onClick={() => setStatusFilter(status)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
                       statusFilter === status
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "text-slate-600 hover:text-slate-900"
+                        ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+                        : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                     }`}
                   >
                     {status}
@@ -1108,14 +1108,14 @@ export function CompanyManagerClient({
 
             {departments.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-[11px] font-medium text-slate-500">Department:</span>
+                <span className="mr-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">Department:</span>
                 <button
                   type="button"
                   onClick={() => setDepartmentFilter("all")}
                   className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                     departmentFilter === "all"
-                      ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                      ? "border-indigo-200 dark:border-indigo-500/30 bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+                      : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   All ({jobs.length})
@@ -1127,8 +1127,8 @@ export function CompanyManagerClient({
                     onClick={() => setDepartmentFilter(dept.id)}
                     className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                       departmentFilter === dept.id
-                        ? "border-indigo-200 bg-[#EEF2FF] text-[#4F46E5]"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                        ? "border-indigo-200 dark:border-indigo-500/30 bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700 hover:text-slate-900 dark:hover:text-zinc-100"
                     }`}
                   >
                     {dept.name} ({dept.total_job_count})
@@ -1144,7 +1144,7 @@ export function CompanyManagerClient({
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     <th className="px-4 py-3">Order</th>
                     <th className="px-4 py-3">Role &amp; Metadata</th>
                     <th className="px-4 py-3">Apply Target</th>
@@ -1155,16 +1155,16 @@ export function CompanyManagerClient({
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={5} className="px-3 py-10 text-center text-xs text-slate-500">
+                      <td colSpan={5} className="px-3 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
                         <span className="inline-flex items-center gap-2">
-                          <LoaderCircle size={14} className="animate-spin text-[#4F46E5]" />
+                          <LoaderCircle size={14} className="animate-spin text-[#4F46E5] dark:text-indigo-300" />
                           Loading positions...
                         </span>
                       </td>
                     </tr>
                   ) : filteredJobs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-3 py-10 text-center text-xs text-slate-500">
+                      <td colSpan={5} className="px-3 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
                         {jobs.length === 0
                           ? "No roles configured yet. Click \"Add Role\" to publish one."
                           : "No positions match your search or filter."}
@@ -1183,11 +1183,11 @@ export function CompanyManagerClient({
                       return (
                         <tr
                           key={job.id}
-                          className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50/70"
+                          className="border-b border-slate-200 dark:border-zinc-800 last:border-b-0 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70"
                         >
                           <td className="px-3 py-2.5 align-top">
                             <div className="flex items-center gap-1">
-                              <span className="w-7 font-mono text-[11px] text-slate-500">
+                              <span className="w-7 font-mono text-[11px] text-slate-500 dark:text-zinc-400">
                                 {job.sort_order}
                               </span>
                               {canEdit && (
@@ -1197,7 +1197,7 @@ export function CompanyManagerClient({
                                     disabled={reordering || idx === 0}
                                     onClick={() => void handleMoveJobOrder(job.id, "up")}
                                     aria-label={`Move ${job.title} up`}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-30"
+                                    className="rounded p-0.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-200/70 dark:hover:bg-zinc-700/70 hover:text-slate-900 dark:hover:text-zinc-100 disabled:opacity-30"
                                   >
                                     <ArrowUp size={11} />
                                   </button>
@@ -1206,7 +1206,7 @@ export function CompanyManagerClient({
                                     disabled={reordering || idx === filteredJobs.length - 1}
                                     onClick={() => void handleMoveJobOrder(job.id, "down")}
                                     aria-label={`Move ${job.title} down`}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-30"
+                                    className="rounded p-0.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-200/70 dark:hover:bg-zinc-700/70 hover:text-slate-900 dark:hover:text-zinc-100 disabled:opacity-30"
                                   >
                                     <ArrowDown size={11} />
                                   </button>
@@ -1216,7 +1216,7 @@ export function CompanyManagerClient({
                           </td>
                           <td className="px-3 py-2.5 align-top">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold text-slate-900">{job.title}</span>
+                              <span className="font-semibold text-slate-900 dark:text-zinc-100">{job.title}</span>
                               {job.is_featured && (
                                 <Badge variant="warning" className="gap-1 text-[10px]">
                                   <Star size={10} />
@@ -1230,36 +1230,36 @@ export function CompanyManagerClient({
                                 </Badge>
                               )}
                             </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                            <div className="mt-0.5 font-mono text-[11px] text-slate-400 dark:text-zinc-500">
                               /{job.slug}
                             </div>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                              <span className="rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                                 {job.department}
                                 {isDeptHidden ? " (Tab Hidden)" : ""}
                               </span>
-                              <span className="text-slate-500">
+                              <span className="text-slate-500 dark:text-zinc-400">
                                 {job.location} · {WORK_MODE_LABEL[job.work_mode]} ·{" "}
                                 {job.employment_type}
                               </span>
                               {job.experience_range && (
-                                <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[#4F46E5]">
+                                <span className="rounded-full bg-[#EEF2FF] dark:bg-indigo-500/15 px-2 py-0.5 text-[#4F46E5] dark:text-indigo-300">
                                   {job.experience_range}
                                 </span>
                               )}
                               {job.compensation_text && (
-                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
+                                <span className="rounded bg-emerald-50 dark:bg-emerald-500/12 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
                                   {job.compensation_text}
                                 </span>
                               )}
                               {job.application_deadline && !isExpired && (
-                                <span className="text-slate-500">
+                                <span className="text-slate-500 dark:text-zinc-400">
                                   · Closes {job.application_deadline}
                                 </span>
                               )}
                             </div>
                             {job.summary && (
-                              <div className="mt-1 line-clamp-1 max-w-lg text-[11px] text-slate-500">
+                              <div className="mt-1 line-clamp-1 max-w-lg text-[11px] text-slate-500 dark:text-zinc-400">
                                 {job.summary}
                               </div>
                             )}
@@ -1270,15 +1270,15 @@ export function CompanyManagerClient({
                                 href={job.apply_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+                                className="inline-flex items-center gap-1 rounded border border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-sky-300 hover:bg-blue-100 dark:hover:bg-sky-500/25"
                               >
                                 <Globe size={11} />
                                 External URL
                                 <ExternalLink size={10} />
                               </a>
                             ) : (
-                              <div className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700">
-                                <Mail size={11} className="text-slate-500" />
+                              <div className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-2 py-0.5 text-[11px] text-slate-700 dark:text-zinc-300">
+                                <Mail size={11} className="text-slate-500 dark:text-zinc-400" />
                                 <span className="max-w-[160px] truncate">{job.apply_email}</span>
                               </div>
                             )}
@@ -1338,15 +1338,15 @@ export function CompanyManagerClient({
                                   size="xs"
                                   disabled={isBusy}
                                   onClick={() => setConfirmDeleteJobId(job.id)}
-                                  className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                                  className="text-red-600 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-700 dark:hover:text-rose-300"
                                   aria-label={`Delete ${job.title}`}
                                 >
                                   <Trash2 size={12} />
                                 </Button>
                               )}
                               {canDelete && confirming && (
-                                <div className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5">
-                                  <span className="text-[11px] font-medium text-red-700">
+                                <div className="inline-flex items-center gap-1 rounded border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-1.5 py-0.5">
+                                  <span className="text-[11px] font-medium text-red-700 dark:text-rose-300">
                                     Delete?
                                   </span>
                                   <Button
@@ -1386,12 +1386,12 @@ export function CompanyManagerClient({
 
       {activeTab === "departments" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-4 py-3 text-xs text-slate-600 dark:text-zinc-400">
             <div>
-              <span className="font-semibold text-slate-900">Website Filter Tab Order: </span>
+              <span className="font-semibold text-slate-900 dark:text-zinc-100">Website Filter Tab Order: </span>
               Active departments below appear as live filter tabs (
-              <span className="font-mono text-slate-800">All | Engineering | Go-To-Market | ...</span>
-              ) on <span className="font-mono text-slate-800">meshdefend.ai/company/careers</span>.
+              <span className="font-mono text-slate-800 dark:text-zinc-200">All | Engineering | Go-To-Market | ...</span>
+              ) on <span className="font-mono text-slate-800 dark:text-zinc-200">meshdefend.ai/company/careers</span>.
             </div>
             {canEdit && (
               <Button size="xs" onClick={openCreateDepartmentModal}>
@@ -1405,7 +1405,7 @@ export function CompanyManagerClient({
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     <th className="px-3 py-2.5">Tab Order</th>
                     <th className="px-3 py-2.5">Department &amp; Slug</th>
                     <th className="px-3 py-2.5">Linked Roles</th>
@@ -1417,16 +1417,16 @@ export function CompanyManagerClient({
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="px-3 py-10 text-center text-xs text-slate-500">
+                      <td colSpan={6} className="px-3 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
                         <span className="inline-flex items-center gap-2">
-                          <LoaderCircle size={14} className="animate-spin text-[#4F46E5]" />
+                          <LoaderCircle size={14} className="animate-spin text-[#4F46E5] dark:text-indigo-300" />
                           Loading departments...
                         </span>
                       </td>
                     </tr>
                   ) : departments.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-3 py-10 text-center text-xs text-slate-500">
+                      <td colSpan={6} className="px-3 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
                         No departments configured yet. Click &quot;Add Department&quot; to create one.
                       </td>
                     </tr>
@@ -1437,11 +1437,11 @@ export function CompanyManagerClient({
                       return (
                         <tr
                           key={dept.id}
-                          className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50/70"
+                          className="border-b border-slate-200 dark:border-zinc-800 last:border-b-0 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70"
                         >
                           <td className="px-3 py-2.5">
                             <div className="flex items-center gap-1">
-                              <span className="w-7 font-mono text-[11px] text-slate-500">
+                              <span className="w-7 font-mono text-[11px] text-slate-500 dark:text-zinc-400">
                                 {dept.sort_order}
                               </span>
                               {canEdit && (
@@ -1451,7 +1451,7 @@ export function CompanyManagerClient({
                                     disabled={reordering || idx === 0}
                                     onClick={() => void handleMoveDepartmentOrder(dept.id, "up")}
                                     aria-label={`Move ${dept.name} up`}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-30"
+                                    className="rounded p-0.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-200/70 dark:hover:bg-zinc-700/70 hover:text-slate-900 dark:hover:text-zinc-100 disabled:opacity-30"
                                   >
                                     <ArrowUp size={11} />
                                   </button>
@@ -1460,7 +1460,7 @@ export function CompanyManagerClient({
                                     disabled={reordering || idx === departments.length - 1}
                                     onClick={() => void handleMoveDepartmentOrder(dept.id, "down")}
                                     aria-label={`Move ${dept.name} down`}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-30"
+                                    className="rounded p-0.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-200/70 dark:hover:bg-zinc-700/70 hover:text-slate-900 dark:hover:text-zinc-100 disabled:opacity-30"
                                   >
                                     <ArrowDown size={11} />
                                   </button>
@@ -1469,12 +1469,12 @@ export function CompanyManagerClient({
                             </div>
                           </td>
                           <td className="px-3 py-2.5">
-                            <div className="font-semibold text-slate-900">{dept.name}</div>
-                            <div className="font-mono text-[11px] text-slate-400">
+                            <div className="font-semibold text-slate-900 dark:text-zinc-100">{dept.name}</div>
+                            <div className="font-mono text-[11px] text-slate-400 dark:text-zinc-500">
                               slug: {dept.slug}
                             </div>
                             {dept.description && (
-                              <div className="mt-0.5 line-clamp-1 max-w-md text-[11px] text-slate-500">
+                              <div className="mt-0.5 line-clamp-1 max-w-md text-[11px] text-slate-500 dark:text-zinc-400">
                                 {dept.description}
                               </div>
                             )}
@@ -1484,7 +1484,7 @@ export function CompanyManagerClient({
                               <Badge variant={dept.active_job_count > 0 ? "success" : "secondary"}>
                                 {dept.active_job_count} active
                               </Badge>
-                              <span className="text-[11px] text-slate-500">
+                              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
                                 / {dept.total_job_count} total
                               </span>
                             </div>
@@ -1496,8 +1496,8 @@ export function CompanyManagerClient({
                               onClick={() => void handleToggleDepartmentFlag(dept, "is_active")}
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                 dept.is_active
-                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                  : "border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                  ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25"
+                                  : "border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200 dark:hover:bg-zinc-700"
                               } disabled:cursor-not-allowed disabled:opacity-60`}
                             >
                               {dept.is_active ? <Eye size={11} /> : <EyeOff size={11} />}
@@ -1513,8 +1513,8 @@ export function CompanyManagerClient({
                               }
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                 dept.show_when_empty
-                                  ? "border-indigo-200/80 bg-[#EEF2FF] text-[#4F46E5] hover:bg-indigo-100/70"
-                                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                  ? "border-indigo-200/80 dark:border-indigo-500/30 bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 hover:bg-indigo-100/70"
+                                  : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
                               } disabled:cursor-not-allowed disabled:opacity-60`}
                             >
                               {dept.show_when_empty ? "Show When 0 Jobs" : "Hide When Empty"}
@@ -1553,15 +1553,15 @@ export function CompanyManagerClient({
                                   size="xs"
                                   disabled={isBusy}
                                   onClick={() => handleRequestDeleteDepartment(dept)}
-                                  className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                                  className="text-red-600 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-700 dark:hover:text-rose-300"
                                   aria-label={`Delete ${dept.name}`}
                                 >
                                   <Trash2 size={12} />
                                 </Button>
                               )}
                               {canDelete && confirming && (
-                                <div className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5">
-                                  <span className="text-[11px] font-medium text-red-700">
+                                <div className="inline-flex items-center gap-1 rounded border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-1.5 py-0.5">
+                                  <span className="text-[11px] font-medium text-red-700 dark:text-rose-300">
                                     Delete?
                                   </span>
                                   <Button
@@ -1599,12 +1599,12 @@ export function CompanyManagerClient({
         <div className="space-y-5">
           {/* Careers Page Settings */}
           <Card className="p-5 shadow-sm">
-            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   Careers Page Copy &amp; Recruiting Routing
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
                   Synced directly to meshdefend.ai/company/careers.
                 </p>
               </div>
@@ -1626,7 +1626,7 @@ export function CompanyManagerClient({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Careers Hero Headline
                 </label>
                 <input
@@ -1634,11 +1634,11 @@ export function CompanyManagerClient({
                   value={profile.careers_heading}
                   onChange={(e) => setProfile({ ...profile, careers_heading: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Default Recruiting Email
                 </label>
                 <input
@@ -1646,11 +1646,11 @@ export function CompanyManagerClient({
                   value={profile.recruiting_email}
                   onChange={(e) => setProfile({ ...profile, recruiting_email: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Careers Hero Subtitle
                 </label>
                 <textarea
@@ -1658,11 +1658,11 @@ export function CompanyManagerClient({
                   value={profile.careers_subtitle}
                   onChange={(e) => setProfile({ ...profile, careers_subtitle: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   LinkedIn Jobs URL
                 </label>
                 <input
@@ -1670,11 +1670,11 @@ export function CompanyManagerClient({
                   value={profile.linkedin_jobs_url}
                   onChange={(e) => setProfile({ ...profile, linkedin_jobs_url: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Footer Recruiting Note
                 </label>
                 <input
@@ -1682,11 +1682,11 @@ export function CompanyManagerClient({
                   value={profile.careers_note}
                   onChange={(e) => setProfile({ ...profile, careers_note: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Empty Listings Message
                 </label>
                 <input
@@ -1696,7 +1696,7 @@ export function CompanyManagerClient({
                     setProfile({ ...profile, careers_empty_message: e.target.value })
                   }
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
             </div>
@@ -1704,12 +1704,12 @@ export function CompanyManagerClient({
 
           {/* Story Chapters Table */}
           <Card className="overflow-hidden shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-zinc-800 px-4 py-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   About Us Journey Chapters (&quot;Our journey&quot;)
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
                   Ordered timeline chapters shown in the storytelling scroll on /company/About-Us.
                 </p>
               </div>
@@ -1724,7 +1724,7 @@ export function CompanyManagerClient({
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                     <th className="px-3 py-2.5">Order</th>
                     <th className="px-3 py-2.5">Era / Date</th>
                     <th className="px-3 py-2.5">Chapter Title</th>
@@ -1739,16 +1739,16 @@ export function CompanyManagerClient({
                     return (
                       <tr
                         key={item.id}
-                        className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50/70"
+                        className="border-b border-slate-200 dark:border-zinc-800 last:border-b-0 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70"
                       >
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 dark:text-zinc-400">
                           {item.sort_order}
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-[#4F46E5]">
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-[#4F46E5] dark:text-indigo-300">
                           {item.date_label}
                         </td>
                         <td className="px-3 py-2.5">
-                          <div className="flex items-center gap-1.5 font-medium text-slate-900">
+                          <div className="flex items-center gap-1.5 font-medium text-slate-900 dark:text-zinc-100">
                             <span>{item.title}</span>
                             {item.is_highlight && (
                               <Badge variant="warning" className="gap-1 text-[10px]">
@@ -1757,7 +1757,7 @@ export function CompanyManagerClient({
                               </Badge>
                             )}
                           </div>
-                          <div className="mt-0.5 line-clamp-1 max-w-md text-[11px] text-slate-500">
+                          <div className="mt-0.5 line-clamp-1 max-w-md text-[11px] text-slate-500 dark:text-zinc-400">
                             {item.description}
                           </div>
                         </td>
@@ -1796,13 +1796,13 @@ export function CompanyManagerClient({
                                 size="xs"
                                 disabled={isBusy}
                                 onClick={() => setConfirmDeleteMilestoneId(item.id)}
-                                className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                                className="text-red-600 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-700 dark:hover:text-rose-300"
                               >
                                 <Trash2 size={12} />
                               </Button>
                             )}
                             {canDelete && confirming && (
-                              <div className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5">
+                              <div className="inline-flex items-center gap-1 rounded border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-1.5 py-0.5">
                                 <Button
                                   variant="destructive"
                                   size="xs"
@@ -1832,12 +1832,12 @@ export function CompanyManagerClient({
 
           {/* Narrative Copy Form */}
           <Card className="p-5 shadow-sm">
-            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   About Us Narrative, Mission &amp; Vision
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
                   Editorial storytelling copy displayed on /company/About-Us.
                 </p>
               </div>
@@ -1859,7 +1859,7 @@ export function CompanyManagerClient({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Prologue Headline
                 </label>
                 <input
@@ -1867,11 +1867,11 @@ export function CompanyManagerClient({
                   value={profile.about_hero_title}
                   onChange={(e) => setProfile({ ...profile, about_hero_title: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Origin Story Heading
                 </label>
                 <input
@@ -1879,11 +1879,11 @@ export function CompanyManagerClient({
                   value={profile.story_heading}
                   onChange={(e) => setProfile({ ...profile, story_heading: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Prologue Subtitle
                 </label>
                 <textarea
@@ -1893,31 +1893,31 @@ export function CompanyManagerClient({
                     setProfile({ ...profile, about_hero_subtitle: e.target.value })
                   }
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Our Mission</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">Our Mission</label>
                 <textarea
                   rows={2}
                   value={profile.mission_text}
                   onChange={(e) => setProfile({ ...profile, mission_text: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Our Vision</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">Our Vision</label>
                 <textarea
                   rows={2}
                   value={profile.vision_text}
                   onChange={(e) => setProfile({ ...profile, vision_text: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Origin Story Lead Line
                 </label>
                 <textarea
@@ -1925,11 +1925,11 @@ export function CompanyManagerClient({
                   value={profile.story_lead}
                   onChange={(e) => setProfile({ ...profile, story_lead: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Story Paragraphs (separate paragraphs with a blank line)
                 </label>
                 <textarea
@@ -1937,11 +1937,11 @@ export function CompanyManagerClient({
                   value={paragraphsText}
                   onChange={(e) => setParagraphsText(e.target.value)}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Name Origin Title
                 </label>
                 <input
@@ -1949,11 +1949,11 @@ export function CompanyManagerClient({
                   value={profile.why_name_title}
                   onChange={(e) => setProfile({ ...profile, why_name_title: e.target.value })}
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   LinkedIn Company URL
                 </label>
                 <input
@@ -1963,11 +1963,11 @@ export function CompanyManagerClient({
                     setProfile({ ...profile, linkedin_company_url: e.target.value })
                   }
                   disabled={!canEdit}
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Why the Name MeshDefend? Body
                 </label>
                 <textarea
@@ -1975,7 +1975,7 @@ export function CompanyManagerClient({
                   value={profile.why_name_body}
                   onChange={(e) => setProfile({ ...profile, why_name_body: e.target.value })}
                   disabled={!canEdit}
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
             </div>
@@ -1985,21 +1985,21 @@ export function CompanyManagerClient({
 
       {/* Create/Edit Role Dialog (4 Structured Groups) */}
       {jobModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-3.5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/70 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-zinc-800 px-5 py-3.5">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   {jobDraft.id ? "Edit Open Position" : "Add Open Position"}
                 </h2>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                   Configure role basics, work setup, optional JD bullets, and application routing.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setJobModalOpen(false)}
-                className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                className="grid size-7 place-items-center rounded-md text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
               >
                 <X size={15} />
               </button>
@@ -2013,20 +2013,20 @@ export function CompanyManagerClient({
                 {jobModalError && (
                   <div
                     role="alert"
-                    className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                    className="rounded-md border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-red-700 dark:text-rose-300"
                   >
                     {jobModalError}
                   </div>
                 )}
 
                 {/* Group 1: Role Basics */}
-                <section className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <section className="space-y-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                     1. Role Basics
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Role Title *
                       </label>
                       <input
@@ -2035,11 +2035,11 @@ export function CompanyManagerClient({
                         value={jobDraft.title}
                         onChange={(e) => setJobDraft({ ...jobDraft, title: e.target.value })}
                         placeholder="e.g., Staff AI Systems Engineer"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         URL Slug
                       </label>
                       <input
@@ -2047,10 +2047,10 @@ export function CompanyManagerClient({
                         value={jobDraft.slug}
                         onChange={(e) => setJobDraft({ ...jobDraft, slug: e.target.value })}
                         placeholder={autoJobSlugPreview}
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 font-mono text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                       {!jobDraft.slug.trim() && (
-                        <p className="mt-1 text-[10.5px] text-slate-400">
+                        <p className="mt-1 text-[10.5px] text-slate-400 dark:text-zinc-500">
                           Auto-generated: /{autoJobSlugPreview}
                         </p>
                       )}
@@ -2059,7 +2059,7 @@ export function CompanyManagerClient({
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="sm:col-span-2">
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Managed Department *
                       </label>
                       <select
@@ -2068,7 +2068,7 @@ export function CompanyManagerClient({
                         onChange={(e) =>
                           setJobDraft({ ...jobDraft, department_id: e.target.value })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         <option value="" disabled>
                           Select a department...
@@ -2082,7 +2082,7 @@ export function CompanyManagerClient({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Sort Order
                       </label>
                       <input
@@ -2093,12 +2093,12 @@ export function CompanyManagerClient({
                         onChange={(e) =>
                           setJobDraft({ ...jobDraft, sort_order: Number(e.target.value) || 0 })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300">
                     <input
                       type="checkbox"
                       checked={jobDraft.is_featured}
@@ -2107,20 +2107,20 @@ export function CompanyManagerClient({
                       }
                     />
                     <span className="font-medium">Feature this role</span>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-slate-500 dark:text-zinc-400">
                       (Pinned ahead of standard openings on the website)
                     </span>
                   </label>
                 </section>
 
                 {/* Group 2: Work Setup & Level */}
-                <section className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <section className="space-y-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                     2. Work Setup &amp; Compensation
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Location *
                       </label>
                       <input
@@ -2129,11 +2129,11 @@ export function CompanyManagerClient({
                         value={jobDraft.location}
                         onChange={(e) => setJobDraft({ ...jobDraft, location: e.target.value })}
                         placeholder="Bengaluru / Remote (US)"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Work Mode *
                       </label>
                       <select
@@ -2144,7 +2144,7 @@ export function CompanyManagerClient({
                             work_mode: e.target.value as CompanyWorkMode,
                           })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         {WORK_MODES.map((mode) => (
                           <option key={mode} value={mode}>
@@ -2154,7 +2154,7 @@ export function CompanyManagerClient({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Employment Type *
                       </label>
                       <select
@@ -2165,7 +2165,7 @@ export function CompanyManagerClient({
                             employment_type: e.target.value as CompanyEmploymentType,
                           })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         {EMPLOYMENT_TYPES.map((type) => (
                           <option key={type} value={type}>
@@ -2178,7 +2178,7 @@ export function CompanyManagerClient({
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Experience Range (optional)
                       </label>
                       <input
@@ -2188,11 +2188,11 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, experience_range: e.target.value })
                         }
                         placeholder="e.g., 3–6 years"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Compensation Range (optional)
                       </label>
                       <input
@@ -2202,24 +2202,24 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, compensation_text: e.target.value })
                         }
                         placeholder="e.g., Competitive + equity"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
                 </section>
 
                 {/* Group 3: Role Content */}
-                <section className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+                <section className="space-y-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3.5">
                   <div className="flex items-center justify-between">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                       3. Role Content (Optional)
                     </div>
-                    <span className="text-[10.5px] text-slate-400">
+                    <span className="text-[10.5px] text-slate-400 dark:text-zinc-500">
                       Leave blank for clean title-only listing
                     </span>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                       Short Role Summary
                     </label>
                     <textarea
@@ -2227,13 +2227,13 @@ export function CompanyManagerClient({
                       value={jobDraft.summary}
                       onChange={(e) => setJobDraft({ ...jobDraft, summary: e.target.value })}
                       placeholder="Concise overview of scope and mission..."
-                      className="w-full rounded-md border border-slate-200 bg-white p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                      className="w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                     />
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Responsibilities <span className="font-normal text-slate-400">(1/line)</span>
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
+                        Responsibilities <span className="font-normal text-slate-400 dark:text-zinc-500">(1/line)</span>
                       </label>
                       <textarea
                         rows={4}
@@ -2242,12 +2242,12 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, responsibilitiesText: e.target.value })
                         }
                         placeholder={"Design Agent Mesh orchestration\nPartner with enterprise CISOs"}
-                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Requirements <span className="font-normal text-slate-400">(1/line)</span>
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
+                        Requirements <span className="font-normal text-slate-400 dark:text-zinc-500">(1/line)</span>
                       </label>
                       <textarea
                         rows={4}
@@ -2256,12 +2256,12 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, requirementsText: e.target.value })
                         }
                         placeholder={"4+ years distributed systems\nStrong TypeScript or Python"}
-                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Nice-to-Have <span className="font-normal text-slate-400">(1/line)</span>
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
+                        Nice-to-Have <span className="font-normal text-slate-400 dark:text-zinc-500">(1/line)</span>
                       </label>
                       <textarea
                         rows={4}
@@ -2270,20 +2270,20 @@ export function CompanyManagerClient({
                           setJobDraft({ ...jobDraft, niceToHaveText: e.target.value })
                         }
                         placeholder={"Backup/DR or SIEM background\nLLM eval experience"}
-                        className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2 text-xs leading-relaxed focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
                 </section>
 
                 {/* Group 4: Application & Publishing */}
-                <section className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <section className="space-y-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                     4. Application &amp; Publishing
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Publishing Status
                       </label>
                       <select
@@ -2294,7 +2294,7 @@ export function CompanyManagerClient({
                             status: e.target.value as CompanyJobStatus,
                           })
                         }
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       >
                         <option value="active">Active (live on website)</option>
                         <option value="paused">Paused (hidden)</option>
@@ -2303,7 +2303,7 @@ export function CompanyManagerClient({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         Application Deadline (optional)
                       </label>
                       <div className="flex items-center gap-1.5">
@@ -2313,7 +2313,7 @@ export function CompanyManagerClient({
                           onChange={(e) =>
                             setJobDraft({ ...jobDraft, application_deadline: e.target.value })
                           }
-                          className="h-9 flex-1 rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                          className="h-9 flex-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                         />
                         {jobDraft.application_deadline && (
                           <Button
@@ -2332,17 +2332,17 @@ export function CompanyManagerClient({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                       Apply Mode
                     </label>
-                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                    <div className="inline-flex rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-0.5">
                       <button
                         type="button"
                         onClick={() => setJobDraft({ ...jobDraft, apply_mode: "email" })}
                         className={`inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors ${
                           jobDraft.apply_mode === "email"
-                            ? "bg-slate-900 text-white"
-                            : "text-slate-600 hover:text-slate-900"
+                            ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                            : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         }`}
                       >
                         <Mail size={12} />
@@ -2353,8 +2353,8 @@ export function CompanyManagerClient({
                         onClick={() => setJobDraft({ ...jobDraft, apply_mode: "external_url" })}
                         className={`inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors ${
                           jobDraft.apply_mode === "external_url"
-                            ? "bg-slate-900 text-white"
-                            : "text-slate-600 hover:text-slate-900"
+                            ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                            : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         }`}
                       >
                         <Globe size={12} />
@@ -2365,7 +2365,7 @@ export function CompanyManagerClient({
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         External Apply URL{" "}
                         {jobDraft.apply_mode === "external_url" ? "*" : "(optional)"}
                       </label>
@@ -2375,11 +2375,11 @@ export function CompanyManagerClient({
                         value={jobDraft.apply_url}
                         onChange={(e) => setJobDraft({ ...jobDraft, apply_url: e.target.value })}
                         placeholder="https://www.linkedin.com/jobs/..."
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                         {jobDraft.apply_mode === "email"
                           ? "Recruiting Email *"
                           : "Fallback Recruiting Email"}
@@ -2390,14 +2390,14 @@ export function CompanyManagerClient({
                         value={jobDraft.apply_email}
                         onChange={(e) => setJobDraft({ ...jobDraft, apply_email: e.target.value })}
                         placeholder="careers@meshdefend.ai"
-                        className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                        className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                       />
                     </div>
                   </div>
                 </section>
               </div>
 
-              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 bg-white px-5 py-3">
+              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-5 py-3">
                 <Button variant="outline" size="sm" onClick={() => setJobModalOpen(false)}>
                   Cancel
                 </Button>
@@ -2405,7 +2405,7 @@ export function CompanyManagerClient({
                   type="submit"
                   size="sm"
                   disabled={savingJob}
-                  className="bg-slate-950 text-white hover:bg-slate-800"
+                  className="bg-slate-950 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                 >
                   {savingJob && <LoaderCircle size={13} className="animate-spin" />}
                   {jobDraft.id ? "Save Changes" : "Create Position"}
@@ -2418,21 +2418,21 @@ export function CompanyManagerClient({
 
       {/* Create/Edit Department Modal */}
       {departmentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   {departmentDraft.id ? "Edit / Rename Department" : "Add Department"}
                 </h2>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                   Controls career category filter tabs on meshdefend.ai/company/careers.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDepartmentModalOpen(false)}
-                className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                className="grid size-7 place-items-center rounded-md text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
               >
                 <X size={15} />
               </button>
@@ -2442,7 +2442,7 @@ export function CompanyManagerClient({
               {departmentModalError && (
                 <div
                   role="alert"
-                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                  className="rounded-md border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-red-700 dark:text-rose-300"
                 >
                   {departmentModalError}
                 </div>
@@ -2450,7 +2450,7 @@ export function CompanyManagerClient({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                     Department Name *
                   </label>
                   <input
@@ -2461,16 +2461,16 @@ export function CompanyManagerClient({
                       setDepartmentDraft({ ...departmentDraft, name: e.target.value })
                     }
                     placeholder="e.g., Security Research"
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                   {departmentDraft.id && (
-                    <p className="mt-1 text-[10.5px] text-slate-400">
+                    <p className="mt-1 text-[10.5px] text-slate-400 dark:text-zinc-500">
                       Renaming automatically updates linked roles.
                     </p>
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">URL Slug</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">URL Slug</label>
                   <input
                     type="text"
                     value={departmentDraft.slug}
@@ -2478,13 +2478,13 @@ export function CompanyManagerClient({
                       setDepartmentDraft({ ...departmentDraft, slug: e.target.value })
                     }
                     placeholder={autoDeptSlugPreview}
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 font-mono text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 font-mono text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Description (optional)
                 </label>
                 <textarea
@@ -2494,12 +2494,12 @@ export function CompanyManagerClient({
                     setDepartmentDraft({ ...departmentDraft, description: e.target.value })
                   }
                   placeholder="Optional internal or public department subtitle..."
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300">
                   <input
                     type="checkbox"
                     checked={departmentDraft.is_active}
@@ -2509,7 +2509,7 @@ export function CompanyManagerClient({
                   />
                   Active on Website
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300">
                   <input
                     type="checkbox"
                     checked={departmentDraft.show_when_empty}
@@ -2523,7 +2523,7 @@ export function CompanyManagerClient({
                   Show When 0 Jobs
                 </label>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">
                     Tab Order
                   </label>
                   <input
@@ -2537,7 +2537,7 @@ export function CompanyManagerClient({
                         sort_order: Number(e.target.value) || 0,
                       })
                     }
-                    className="h-8 w-full rounded-md border border-slate-200 px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                    className="h-8 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>
@@ -2554,7 +2554,7 @@ export function CompanyManagerClient({
                   type="submit"
                   size="sm"
                   disabled={savingDepartment}
-                  className="bg-slate-950 text-white hover:bg-slate-800"
+                  className="bg-slate-950 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                 >
                   {savingDepartment && <LoaderCircle size={13} className="animate-spin" />}
                   {departmentDraft.id ? "Save Department" : "Create Department"}
@@ -2567,18 +2567,18 @@ export function CompanyManagerClient({
 
       {/* Reassign & Delete Guard Modal */}
       {reassignDeleteDept && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-zinc-800/70 pb-3">
               <div className="flex items-center gap-2">
-                <div className="grid size-8 place-items-center rounded-lg bg-amber-50 text-amber-600">
+                <div className="grid size-8 place-items-center rounded-lg bg-amber-50 dark:bg-amber-500/12 text-amber-600 dark:text-amber-400">
                   <AlertTriangle size={16} />
                 </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                     Reassign Roles Before Deleting
                   </h2>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                     &quot;{reassignDeleteDept.name}&quot; currently has{" "}
                     {reassignDeleteDept.total_job_count} linked role(s).
                   </p>
@@ -2587,17 +2587,17 @@ export function CompanyManagerClient({
               <button
                 type="button"
                 onClick={() => setReassignDeleteDept(null)}
-                className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                className="grid size-7 place-items-center rounded-md text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
               >
                 <X size={15} />
               </button>
             </div>
 
-            <div className="mt-4 space-y-3 text-xs text-slate-600">
+            <div className="mt-4 space-y-3 text-xs text-slate-600 dark:text-zinc-400">
               {reassignModalError && (
                 <div
                   role="alert"
-                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                  className="rounded-md border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-red-700 dark:text-rose-300"
                 >
                   {reassignModalError}
                 </div>
@@ -2610,13 +2610,13 @@ export function CompanyManagerClient({
                     them individually first.
                   </p>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                       Move Linked Roles To
                     </label>
                     <select
                       value={reassignTargetId}
                       onChange={(e) => setReassignTargetId(e.target.value)}
-                      className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                      className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                     >
                       {otherDepartmentsForReassign.map((dept) => (
                         <option key={dept.id} value={dept.id}>
@@ -2627,7 +2627,7 @@ export function CompanyManagerClient({
                   </div>
                 </>
               ) : (
-                <p className="text-amber-800">
+                <p className="text-amber-800 dark:text-amber-300">
                   Create another department or delete/reassign the attached roles first before
                   removing the last department.
                 </p>
@@ -2662,16 +2662,16 @@ export function CompanyManagerClient({
 
       {/* Create/Edit Story Chapter Modal */}
       {milestoneModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-semibold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                 {milestoneDraft.id ? "Edit Story Chapter" : "Add Story Chapter"}
               </h2>
               <button
                 type="button"
                 onClick={() => setMilestoneModalOpen(false)}
-                className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                className="grid size-7 place-items-center rounded-md text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
               >
                 <X size={15} />
               </button>
@@ -2681,7 +2681,7 @@ export function CompanyManagerClient({
               {milestoneModalError && (
                 <div
                   role="alert"
-                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                  className="rounded-md border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-red-700 dark:text-rose-300"
                 >
                   {milestoneModalError}
                 </div>
@@ -2689,7 +2689,7 @@ export function CompanyManagerClient({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                     Chapter Stamp
                   </label>
                   <input
@@ -2699,11 +2699,11 @@ export function CompanyManagerClient({
                       setMilestoneDraft({ ...milestoneDraft, chapter_label: e.target.value })
                     }
                     placeholder="Chapter 06"
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                     Era / Date Label
                   </label>
                   <input
@@ -2714,13 +2714,13 @@ export function CompanyManagerClient({
                       setMilestoneDraft({ ...milestoneDraft, date_label: e.target.value })
                     }
                     placeholder="Late 2026"
-                    className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Chapter Title
                 </label>
                 <input
@@ -2730,12 +2730,12 @@ export function CompanyManagerClient({
                   onChange={(e) =>
                     setMilestoneDraft({ ...milestoneDraft, title: e.target.value })
                   }
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Narrative Summary
                 </label>
                 <textarea
@@ -2745,12 +2745,12 @@ export function CompanyManagerClient({
                   onChange={(e) =>
                     setMilestoneDraft({ ...milestoneDraft, description: e.target.value })
                   }
-                  className="w-full rounded-md border border-slate-200 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                  className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-3 items-center gap-3">
-                <label className="inline-flex items-center gap-2 text-xs text-slate-700">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-zinc-300">
                   <input
                     type="checkbox"
                     checked={milestoneDraft.is_highlight}
@@ -2760,7 +2760,7 @@ export function CompanyManagerClient({
                   />
                   Highlight (Current)
                 </label>
-                <label className="inline-flex items-center gap-2 text-xs text-slate-700">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-zinc-300">
                   <input
                     type="checkbox"
                     checked={milestoneDraft.is_published}
@@ -2771,7 +2771,7 @@ export function CompanyManagerClient({
                   Published
                 </label>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">
                     Sort Order
                   </label>
                   <input
@@ -2785,7 +2785,7 @@ export function CompanyManagerClient({
                         sort_order: Number(e.target.value) || 0,
                       })
                     }
-                    className="h-8 w-full rounded-md border border-slate-200 px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+                    className="h-8 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-2.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
                   />
                 </div>
               </div>

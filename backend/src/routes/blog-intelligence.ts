@@ -186,6 +186,7 @@ export async function handleBlogIntelligence(
     const search = url.searchParams.get("search")?.toLowerCase().trim() || "";
     const filter = url.searchParams.get("filter") || "all";
     const savedScope = url.searchParams.get("savedScope")?.trim().toLowerCase() === "my" ? "my" : "team";
+    const summaryOnly = url.searchParams.get("summaryOnly") === "1";
     const limit = Math.min(Number.parseInt(url.searchParams.get("limit") || "2000", 10), 5000);
 
     if (pool) {
@@ -194,7 +195,7 @@ export async function handleBlogIntelligence(
         const lookbackDays = brain?.brand.blogLookbackDays ?? 95;
         const ownedDomains = (brain?.brand.ownedDomains ?? ["meshdefend.ai", "meshdefend.com"]).map((d) => d.toLowerCase());
         let query = `SELECT a.id, a.source_id, a.domain, a.canonical_url, a.title, a.author, a.published_at,
-                            a.summary, a.content_markdown, a.reading_time_minutes,
+                            a.summary, ${summaryOnly ? "''::text AS content_markdown" : "a.content_markdown"}, a.reading_time_minutes,
                             (EXISTS (SELECT 1 FROM saved_blog_articles my_s WHERE my_s.article_id = a.id AND my_s.owner_oid = $2)
                              OR EXISTS (SELECT 1 FROM saved_blog_articles ts WHERE ts.article_id = a.id AND COALESCE(ts.visibility, 'team') = 'team')
                              OR a.is_saved) AS is_saved,
@@ -221,7 +222,7 @@ export async function handleBlogIntelligence(
         const conditions: string[] = [];
 
         // Dynamic lookback window configured in Knowledge Brain
-        conditions.push(`a.published_at >= NOW() - make_interval(days => $1)`);
+        conditions.push(`a.published_at >= NOW() - make_interval(days => $1::int)`);
 
         if (filter === "saved") {
           if (savedScope === "my") {
@@ -268,9 +269,13 @@ export async function handleBlogIntelligence(
       })
       .map((a) => ({
         ...a,
+        ...(summaryOnly ? { content_markdown: "" } : {}),
         tags: Array.isArray(a.tags) ? a.tags : Array.isArray(a.saved_tags) ? a.saved_tags : [],
       }));
     if (filter === "saved") list = list.filter((a) => a.is_saved);
+    if (filter === "competitor") {
+      list = list.filter((a) => !["meshdefend.ai", "meshdefend.com"].includes((a.domain || "").toLowerCase()));
+    }
     if (search) {
       list = list.filter(
         (a) =>

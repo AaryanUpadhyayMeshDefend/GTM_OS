@@ -3,11 +3,11 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {
-  chatClientConfig,
+  isRfpLlmConfigured,
   modelFor,
   parseGroqJsonObjectPayload,
   resolveGroqEnrichModels,
-  runWithGroqPool,
+  runRfpModelWithFallback,
   stripReasoningBlocks,
 } from "../lib/llm.js";
 import {
@@ -134,7 +134,20 @@ const LlmClauseBatchSchema = z.object({
         clause_id: z.string().trim().optional().default("").transform((s) => s.slice(0, 40)),
         section_ref: z.string().trim().optional().default("").transform((s) => s.slice(0, 160)),
         doc_name: z.string().trim().optional().default("").transform((s) => s.slice(0, 160)),
-        page_number: z.number().int().min(0).nullable().optional().default(null),
+        page_number: z.preprocess(
+          (val) => {
+            if (val === null || val === undefined || val === "") return null;
+            if (typeof val === "number") return Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null;
+            if (typeof val === "string") {
+              const match = /\d+/.exec(val);
+              if (!match) return null;
+              const parsed = Number.parseInt(match[0], 10);
+              return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+            }
+            return null;
+          },
+          z.number().int().min(0).nullable().optional().default(null),
+        ),
         requirement: z.string().trim().min(8).transform((s) => s.slice(0, 700)),
         source_quote: z.string().trim().min(6).transform((s) => s.slice(0, 360)),
         category: z
@@ -169,9 +182,39 @@ export type ClauseBatchLlmFn = (args: {
   systemPrompt: string;
 }) => Promise<Record<string, unknown>>;
 
+export const MESHDEFEND_RFP_KNOWLEDGE_CORE = [
+  "Brand & Category: MeshDefend (https://www.meshdefend.ai/) — Agentic Resilience Operations Platform powered by Agent Mesh™ (AI ResOps Engineer), defining ResOC™ (Resilience Operations Centre).",
+  "Core Problem & Mission: Data restoration is a technical milestone; business recovery is a business outcome. Enterprises invest separately in backup, DR, cybersecurity, and IT infrastructure ops — creating a recovery readiness gap across TBs–PBs of heterogeneous hybrid-cloud, multi-cloud, and on-premises digital estates.",
+  "ResOC Operating Model (Observe · Act · Evidence · Improve): Complementary, vendor-agnostic layer (NO rip-and-replace) connecting business services (BIA, Crown Jewels, MVC / PMVC) with IT infrastructure (Application View downward dependency & upward blast-radius mapping), data protection/backup platforms, ITSM/CMDB, and human-governed security/recovery operations (HITL/HIOL).",
+  "Target Buyers & Delivery Channels: Enterprise CISOs, CIOs, CROs, CTOs, IT Ops, and BC/DR leaders across Banking/FS, Healthcare, Manufacturing, Retail, and Public Sector; also Advisory/Consulting firms, Systems Integrators (SIs), and MSPs.",
+  "Hard Boundaries (What MeshDefend is NOT): NOT a backup storage appliance vendor, NOT an EDR/XDR/antivirus replacement, NOT a standalone SOC/NOC staffing provider, NOT single-application/portal/mobile development, NOT L1 helpdesk/user support or IT manpower staffing, NOT penetration-testing-only audits, and NOT physical hardware box AMC or unrestricted autonomous recovery.",
+].join("\n");
+
+function extractKnowledgeSummaryText(title: string, rawMarkdown: string): string {
+  const withoutFrontmatter = String(rawMarkdown ?? "").replace(/^---[\s\S]*?---\s*/m, "");
+  if (/Marketing Knowledge Base/i.test(title)) {
+    const sections = withoutFrontmatter.split(/\n(?=##\s+)/);
+    const prioritySections = sections.filter((s) =>
+      /^##\s*(?:2\.|3\.|4\.|5\.|6\.|8\.|9\.|16\.)/.test(s.trim()),
+    );
+    const chosen = (prioritySections.length > 0 ? prioritySections : sections).join("\n");
+    return chosen
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[#*_`>|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 2_200);
+  }
+  return withoutFrontmatter
+    .replace(/[#*_`>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 900);
+}
+
 /**
  * Loads live MeshDefend capabilities from `cyber_capability_registry` (or built-in fallback)
- * along with workspace knowledge snippets and computes a deterministic hash for cache invalidation.
+ * along with authoritative MeshDefend Knowledge Base context and computes a deterministic hash for cache invalidation.
  */
 export async function loadProposalCapabilitySnapshot(
   pool?: Pool | null,
@@ -214,27 +257,38 @@ export async function loadProposalCapabilitySnapshot(
     }
 
     try {
-      const wsRes = await pool.query<{ title: string; content_markdown: string }>(
-        `SELECT title, left(content_markdown, 500) AS content_markdown
+      const wsRes = await pool.query<{ title: string; category: string; content_markdown: string }>(
+        `SELECT DISTINCT ON (title) title, category, content_markdown
            FROM workspace_knowledge_docs
           WHERE (owner_oid = $1 OR owner_oid = 'workspace')
             AND is_active = true
-            AND category IN ('company_product', 'approved_claims', 'case_study')
-          ORDER BY updated_at DESC
-          LIMIT 3`,
+            AND category IN ('company_product', 'approved_claims', 'case_study', 'audience_icp')
+          ORDER BY title, updated_at DESC
+          LIMIT 6`,
         [ownerOid],
       );
       for (const r of wsRes.rows) {
-        const cleaned = String(r.content_markdown ?? "")
-          .replace(/^---[\s\S]*?---\s*/m, "")
-          .replace(/[#*_`>|]+/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 220);
+        const cleaned = extractKnowledgeSummaryText(r.title, r.content_markdown);
         if (cleaned.length >= 25) kbHighlights.push(`${r.title}: ${cleaned}`);
       }
     } catch {
       // Optional enrichment
+    }
+
+    try {
+      const tejasRes = await pool.query<{ source_file: string; claim_type: string; content: string }>(
+        `SELECT source_file, claim_type, left(content, 450) AS content
+           FROM tejas_knowledge_base
+          WHERE claim_type IN ('positioning', 'approved_claim')
+          ORDER BY updated_at DESC
+          LIMIT 3`,
+      );
+      for (const r of tejasRes.rows) {
+        const cleaned = String(r.content ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
+        if (cleaned.length >= 25) kbHighlights.push(`Verified Claim (${r.source_file}): ${cleaned}`);
+      }
+    } catch {
+      // Optional enrichment when table is absent in unit mocks
     }
   }
 
@@ -257,26 +311,74 @@ export async function loadProposalCapabilitySnapshot(
   };
 }
 
-const NON_IT_FALSE_POSITIVE_RE =
-  /\b(?:water\s+supply|debris\s+management|standoff\s+defeat|explosive\s+hazards?|munitions|ammunition|ordnance|janitorial|custodial|landscaping|road\s+paving|asphalt|catering|plumbing|roofing|hvac\s+(?:duct|filter|chiller)|office\s+furniture|uniforms|medical\s+consumables|concrete\s+work|excavation)\b/i;
+export const NON_IT_FALSE_POSITIVE_RE =
+  /\b(?:water\s+supply|debris\s+management|standoff\s+defeat|explosive\s+hazards?|munitions|ammunition|ordnance|janitorial|custodial|landscaping|road\s+paving|asphalt|catering|plumbing|roofing|hvac\s+(?:duct|filter|chiller|maintenance)|office\s+furniture|uniforms|medical\s+consumables|concrete\s+work|excavation|energy\s+control\s+procedures|\bloto\b|lockout[\s/-]+tagout|long-duration\s+energy\s+storage|\bldes\b|battery\s+system|hazardous\s+material\s+storage\s+shed|storage\s+shed|parking\s+gate|piv\s+badge\s+reader|clinical\s+trials?|immune\s+tolerance|vestibular\s+disorders?|hiv\/aids|scholarship\s+for\s+service|cyberai\s+sfs|agilent\s+biotek|assaymap|multimode\s+reader|nano-aerosol|hygroscopicity|alaris|olympus\s+oer|gage,\s*(?:pressure|dp)|calibrator,\s+digital|mech\s+plate|anion\s+guard\s+column|hose\s+assembly|\binductor\b|sonar\s+wiz|synthetic\s+precipitation|crada\s+opportunity|dredging|demolition|bridge\s+repair|bulk\s+fuel|storage\s+tanks?|fleet\s+vehicles)\b/i;
 
-const PHYSICAL_HARDWARE_BOX_RE =
-  /\b(?:(?:supply|delivery|procure(?:ment)?)\s+(?:and\s+)?(?:install(?:ation)?|delivery|deployment)?(?:\s+of)?\s+(?:[a-z0-9()-]+\s+){0,5}?(?:ngfw|next[\s-]+generation\s+firewalls?|firewalls?|switches|routers|laptops|desktops|printers|appliances|physical\s+servers|ups|racks?)|hardware\s+(?:supply|procurement|amc)|blanket\s+purchase\s+of\s+laptops|physical\s+cabling|earthing|structured\s+cabling|dg\s+set|rack\s+mount)\b/i;
+export const SINGLE_APP_OR_SUPPORT_EXCLUDE_RE =
+  /\b(?:e-?mobility\s+portal|portal\s+and\s+(?:mobile\s+)?app|(?:design|development|deployment|sustainment|maintenance|operation|load\s+testing|performance\s+testing|testing\s+services?)\s+(?:and\s+[a-z]+\s+){0,3}(?:of|for)\s+(?:the\s+|a\s+|an\s+)?(?:[a-z0-9().-]+\s+){0,4}?(?:portal|web(?:site)?|mobile\s+app|upi\s+application|applications?)|full-stack\s+application\s+development|application\s+development\s+and\s+sustainment|application\s+development|post-go-live\s+l1|l[12]\s+(?:application\s+)?(?:support|helpdesk)|service\s+desk|help[\s-]?desk|user\s+assistance\s+and\s+training|it\s+support\s+resources|managed\s+services\s+for\s+applications|it\s+manpower|staff\s+augmentation|manpower\s+for\s+software|niche\s+technology\s+resources|empanelment\s+of\s+it\s+companies\s+for\s+providing|enterprise\s+wide\s+it\s+support\s+services|party\s+bus\s+operation|rapid\s+gate\s+services|penetration\s+testing\s+of\s+(?:bank\s+)?applications|software\s+assurance\s+for\s+microsoft|software\s+subscription\s+licen[cs]es?|pension\s+and\s+fiduciary\s+service\s+automation|appeals\s+innovation\s+and\s+integration|intelligent\s+transportation\s+system|truthpoint)\b/i;
 
-const DIRECT_RESILIENCE_OBS_RE =
-  /\b(?:backup\s+(?:monitoring|verification|validation|audit|readiness|reporting)|immutable\s+backup|immutability|air[\s-]?gap(?:ped)?|cyber\s+resilien(?:ce|t)|resoc|recovery\s+(?:readiness|posture|testing|validation|assurance|verification)|rpo\b|rto\b|disaster\s+recovery|bcdr|application\s+dependency|service\s+dependency|crown\s+jewels|minimum\s+viable|observability|multi[\s-]?vendor\s+(?:monitoring|visibility|telemetry)|correlat(?:e|ing)\s+.*(?:signals?|alerts?|failures?)|incident\s+(?:triage|root\s+cause|correlation|troubleshooting)|veeam|rubrik|cohesity|commvault)\b/i;
+export const HARDWARE_BOX_OR_AMC_EXCLUDE_RE =
+  /\b(?:comprehensive\s+annual\s+maintenance\s+contract\s+of\s+computer\s+systems|hardware\s+amc\s+of\s+ibm|system\s+peripherals,\s+printers|belanja\s+modal\s+komputer|procurement\s+of\s+storage\s+for\s+dc\s+co-?location|renewal\s+of\s+amc\s+of\s+ibm\s+qradar|hardware\s+supply\s+only|license\s+renewal\s+only|supply\s+of\s+laptops|switch\s+procurement|printer\s+toner|file\s+compactor)\b/i;
 
-const PARTIAL_IT_OPS_RE =
-  /\b(?:24\s*[x×]\s*7\s+(?:monitoring|soc|noc|support|operations)|siem|soar|mdr|edr|xdr|noc|soc\b|telemetry|syslog|snmp|integration\s+with\s+(?:siem|soc|itsm|cmdb|existing)|managed\s+(?:security|services)|sla\s+(?:monitoring|uptime|reporting)|availability\s+(?:99|monitoring)|cmdb|asset\s+discovery|vulnerability\s+remediation|maintenance\s+and\s+support)\b/i;
+export const PHYSICAL_HARDWARE_BOX_RE =
+  /\b(?:(?:supply|delivery|procure(?:ment)?)\s+(?:and\s+)?(?:install(?:ation)?|delivery|deployment)?(?:\s+of)?\s+(?:[a-z0-9()-]+\s+){0,5}?(?:ngfw|next[\s-]+generation\s+firewalls?|firewalls?|switches|routers|laptops|desktops|printers|appliances|physical\s+servers|ups|racks?|storage\s+arrays?|exadata)|hardware\s+(?:supply|procurement|amc)|blanket\s+purchase\s+of\s+laptops|physical\s+cabling|earthing|structured\s+cabling|dg\s+set|rack\s+mount)\b/i;
 
-const ADJACENT_IT_RE =
-  /\b(?:software\s+(?:subscription|licensing|deployment)|authorization\s+and\s+assessment|ato\b|nist\s+800|iso\s*27001|fedramp|cmmc|penetration\s+test|vapt|varonis|data\s+governance|cybersecurity\s+assessment|cloud\s+(?:infrastructure|security|migration)|data\s+cent(?:er|re)|co-?location|root\s+ca|pki|websites?\s+and\s+mobile|management\s+information\s+system|intelligent\s+transportation|keamanan\s+siber|keamanan\s+informasi|pusat\s+data|pemeliharaan\s+server|sistem\s+informasi|perangkat\s+lunak|lisensi\s+(?:aplikasi|software)|alat\s+pengolah\s+data)\b/i;
+export const DIRECT_RESILIENCE_OBS_RE =
+  /\b(?:business\s+resilience|cyber\s+resilien(?:ce|t)|resoc|resilience\s+operations?\s+cent(?:er|re)|business\s+impact\s+analysis|\bbia\b|minimum\s+viable\s+company|\bmvc\b|crown\s+jewels|disaster\s+recovery|\bbcdr\b|bcp\s*\/?\s*dr|dr\s+(?:plan|site|testing|test|drill|readiness|orchestration|failover)|pemulihan\s+bencana|backup\s+(?:monitoring|verification|validation|audit|readiness|reporting|posture|orchestration)|immutable\s+backup|immutability|air[\s-]?gap(?:ped)?\s+(?:backup|recovery|vault|copy)|clean[\s-]?room\s+(?:recovery|restoration)|cyber\s+recovery\s+(?:vault|readiness|testing)|recovery\s+(?:readiness|posture|testing|validation|verification)|rpo\b.{0,24}\brto\b|\brto\b.{0,24}\brpo\b|application\s+dependency\s+mapping|critical\s+service\s+mapping|service[- ]to[- ]infrastructure|infrastructure[- ]to[- ](?:application|business)|blast[\s-]radius|multi[\s-]?vendor\s+(?:monitoring|visibility|telemetry|observability|resilience)|unified\s+observability|veeam|rubrik|cohesity|commvault|zerto|netbackup|cadangan\s+data)\b/i;
 
-const BROAD_IT_SOFTWARE_RE =
-  /\b(?:software|cyber|network|server|storage|backup|disaster\s+recovery|database|virtuali[sz]ation|firewall|endpoint|cloud|soc|siem|monitoring|application|system\s+integration|managed\s+services?|empanelment|pelayanan\s+ti|jaringan\s+komputer|komputer)\b/i;
+export const PARTIAL_IT_OPS_RE =
+  /\b(?:24\s*[x×]\s*7\s+(?:soc|noc|security\s+operations)|managed\s+soc|siem\b|soar\b|mdr\b|cmdb\b|asset\s+discovery|asset\s+and\s+dependency|integration\s+with\s+(?:siem|soc|itsm|cmdb)|multi[\s-]?vendor\s+telemetry|enterprise\s+(?:infrastructure\s+telemetry|monitoring|observability)|(?:server|storage|infrastructure)\s+telemetry)\b/i;
+
+const ADJACENT_ENTERPRISE_COMPLIANCE_RE =
+  /\b(?:(?:enterprise|department)\s+information\s+(?:technology\s+)?systems?.*authori[sz]ations?\s+and\s+assessments?|it\s+system\s+security\s+authori[sz]ations?\s+and\s+assessments?|fedramp|cmmc|nist\s+800-(?:34|53)|iso[\s/-]*27001.{0,40}(?:business\s+continuity|disaster\s+recovery|resilience))\b/i;
 
 const ELIGIBILITY_CLAUSE_RE =
   /\b(?:cert-?in|empanel|oem\s+authori|maf\b|manufacturer\s+authorization|make\s+in\s+india|local\s+(?:entity|presence|content|office)|tkdn|\bnib\b|sikap|turnover|net\s*worth|past\s+performance|security\s+clearance|\bemd\b|earnest\s+money|bid\s+bond)\b/i;
+
+/**
+ * Classifies whether an opportunity/clause falls into an explicit MeshDefend exclusion category
+ * (physical non-IT, single-app development/testing/sustainment, L1 helpdesk/staffing, or pure box AMC/license renewal)
+ * without explicit enterprise-wide data-protection, DR/BCDR, dependency-mapping, or ResOC resilience scope.
+ */
+export function detectRfpScopeExclusion(
+  title: string,
+  text: string,
+): { excluded: boolean; category: "non_it" | "single_app_or_support" | "hardware_or_license" | null; reason: string } {
+  const combined = `${title} ${text}`.trim();
+  const hasExplicitEnterpriseResilience = DIRECT_RESILIENCE_OBS_RE.test(combined);
+
+  if (
+    NON_IT_FALSE_POSITIVE_RE.test(combined) &&
+    !/\b(?:veeam|rubrik|cohesity|commvault|zerto|resoc|immutable\s+backup|business\s+resilience|disaster\s+recovery)\b/i.test(combined)
+  ) {
+    return {
+      excluded: true,
+      category: "non_it",
+      reason:
+        "Non-IT / physical / clinical / mechanical / safety scope outside MeshDefend enterprise cyber resilience software.",
+    };
+  }
+
+  if (SINGLE_APP_OR_SUPPORT_EXCLUDE_RE.test(combined) && !hasExplicitEnterpriseResilience) {
+    return {
+      excluded: true,
+      category: "single_app_or_support",
+      reason:
+        "Single-application dev/testing/sustainment, L1 helpdesk, IT staffing, or portal support — MeshDefend delivers continuous enterprise-wide business resilience (TBs–PBs), not single-app engineering or service-desk operations.",
+    };
+  }
+
+  if (HARDWARE_BOX_OR_AMC_EXCLUDE_RE.test(combined) && !hasExplicitEnterpriseResilience) {
+    return {
+      excluded: true,
+      category: "hardware_or_license",
+      reason:
+        "Pure hardware appliance AMC, storage box procurement, or license renewal without enterprise DR/backup resilience software scope.",
+    };
+  }
+
+  return { excluded: false, category: null, reason: "" };
+}
 
 function normalizeCapabilityMatches(
   rawList: string[],
@@ -309,7 +411,7 @@ function normalizeCapabilityMatches(
  * - Blocks `roadmap` capabilities from claiming `direct_fit`
  * - Rejects physical non-IT false positives (e.g. "Water Supply Backup", "Explosive")
  */
-function sanitizeAndVerifyClause(
+export function sanitizeAndVerifyClause(
   raw: {
     clause_id?: string;
     section_ref?: string;
@@ -332,6 +434,7 @@ function sanitizeAndVerifyClause(
     docName: string;
     rawLanguage: string;
     snapshot: CapabilitySnapshot;
+    opportunityTitle?: string;
   },
 ): RequirementClause {
   const combined = `${raw.requirement} ${raw.source_quote}`.trim();
@@ -343,24 +446,34 @@ function sanitizeAndVerifyClause(
   let gap = (raw.gap_or_boundary ?? "").trim();
   let category = raw.category || "technical";
 
-  // 1. Block non-IT physical keywords masquerading as backup/security
+  // 1. Block non-IT physical, single-app/helpdesk, and pure box/license exclusions unless explicit enterprise resilience exists
+  const exclusion = detectRfpScopeExclusion(opts.opportunityTitle ?? "", combined);
+  if (exclusion.excluded) {
+    fitStatus = "out_of_scope";
+    matchedCaps = [];
+    category = exclusion.category === "non_it" || exclusion.category === "hardware_or_license" ? "hardware_infra" : "staffing_managed";
+    howFits = `Out of scope: ${exclusion.reason}`;
+    gap = gap || "Outside MeshDefend enterprise resilience scope.";
+  }
+
+  // 2. Commercial / Procurement eligibility clauses (Past Performance, EMD, Turnover, MAF, CERT-In) are never product fit
   if (
-    NON_IT_FALSE_POSITIVE_RE.test(combined) &&
-    !/\b(?:veeam|rubrik|cohesity|commvault|siem|soar|resoc|immutable\s+backup|enterprise\s+it)\b/i.test(combined)
+    ELIGIBILITY_CLAUSE_RE.test(combined) &&
+    !DIRECT_RESILIENCE_OBS_RE.test(combined) &&
+    !PARTIAL_IT_OPS_RE.test(combined)
   ) {
     fitStatus = "out_of_scope";
     matchedCaps = [];
-    category = "hardware_infra";
-    howFits =
-      "Out of scope: Clause describes physical, civil, defense ordnance, or facility operations rather than enterprise IT or cyber resilience software.";
-    gap = gap || "Non-IT / physical work scope outside MeshDefend software platform.";
+    category = "compliance_governance";
+    howFits = "Commercial procurement eligibility prerequisite — handled by prime bidder/partner, not software feature fit.";
+    gap = gap || "Bid eligibility criteria only.";
   }
 
-  // 2. Hardware appliance box supply must not be labeled direct_fit
+  // 3. Hardware appliance box supply must not be labeled direct_fit
   if (
     PHYSICAL_HARDWARE_BOX_RE.test(combined) &&
     !DIRECT_RESILIENCE_OBS_RE.test(combined) &&
-    fitStatus === "direct_fit"
+    fitStatus !== "out_of_scope"
   ) {
     if (PARTIAL_IT_OPS_RE.test(combined)) {
       fitStatus = "partial_cosell";
@@ -373,15 +486,15 @@ function sanitizeAndVerifyClause(
       category = "hardware_infra";
       howFits =
         howFits ||
-        "Out of scope for direct product delivery: covers hardware appliance procurement/maintenance rather than cyber resilience or observability software.";
+        "Out of scope for direct product delivery: covers hardware appliance procurement/maintenance rather than enterprise cyber resilience or observability software.";
       gap = gap || "Hardware OEM supply, rack installation, or physical AMC outside MeshDefend core scope.";
     }
   }
 
-  // 3. Contractual boilerplate (Right to Audit, legal DPDP/privacy obligations, policy facilitation) != direct_fit
+  // 4. Contractual boilerplate (Right to Audit, legal DPDP/privacy obligations, policy facilitation) != direct_fit
   const auditScopeText = `${raw.section_ref ?? ""} ${combined}`;
   if (
-    fitStatus === "direct_fit" &&
+    fitStatus !== "out_of_scope" &&
     /\b(?:right\s+to\s+audit|furnish.*(?:records|information).*auditors?|deficiencies?\s+identified\s+by\s+the\s+audit|digital\s+personal\s+data\s+protection|common\s+agreement|caucuses?\s+and\s+workgroups)\b/i.test(
       auditScopeText,
     ) &&
@@ -391,31 +504,34 @@ function sanitizeAndVerifyClause(
     matchedCaps = [];
     category = "compliance_governance";
     howFits =
-      "Contractual/legal or governance obligation for the prime bidder — not a technical software requirement for cyber resilience or observability.";
+      "Contractual/legal or governance obligation for the prime bidder — not a technical software requirement for enterprise cyber resilience.";
     gap = gap || "Standard contractual/governance clause handled by prime bidder.";
   }
 
-  // 4. Capability Anchor Guard: general app dev / QA staffing / business workflows without telemetry/resilience keywords != direct_fit
-  const RESILIENCE_ANCHOR_RE =
-    /\b(?:monitor(?:ing)?|telemetry|observability|backup|restor(?:e|ation)|recover(?:y|ing)|resilien(?:ce|t)|failover|rpo|rto|dependenc(?:y|ies)|topology|cmdb|incident|outage|correlat(?:e|ing)|remediat(?:e|ion)|siem|soar|mdr|edr|xdr|soc\b|veeam|rubrik|cohesity|commvault|immutable|air[\s-]?gap)\b/i;
-  if (
-    fitStatus === "direct_fit" &&
-    !RESILIENCE_ANCHOR_RE.test(auditScopeText)
-  ) {
-    fitStatus = /\b(?:payroll|pension|staffing|manpower|qa\s+testing|interoperability|stakeholder|training|education)\b/i.test(
-      auditScopeText,
-    )
-      ? "out_of_scope"
-      : "adjacent_discovery";
-    matchedCaps = fitStatus === "out_of_scope" ? [] : matchedCaps.slice(0, 1);
+  // 5. Strict Enterprise Resilience Anchor Guard: single-app ops, VEX advisories, staffing, or generic monitoring != direct_fit
+  const hasEnterpriseAnchor = DIRECT_RESILIENCE_OBS_RE.test(auditScopeText);
+  const hasObsPartialAnchor = PARTIAL_IT_OPS_RE.test(auditScopeText);
+  if (fitStatus === "direct_fit" && !hasEnterpriseAnchor) {
+    if (hasObsPartialAnchor) {
+      fitStatus = "partial_cosell";
+      matchedCaps = matchedCaps.slice(0, 1);
+      gap = gap || "Confirm enterprise-wide multi-vendor telemetry & business recovery scope beyond general IT/SOC operations.";
+    } else {
+      fitStatus = "out_of_scope";
+      matchedCaps = [];
+      howFits =
+        "Out of scope: Clause covers single-application operations, vulnerability advisory drafting, staffing, or general IT workflows without enterprise-wide data protection, DR, or ResOC resilience requirements.";
+      gap = gap || "No enterprise resilience, DR, or multi-vendor backup scope evidenced.";
+    }
+  } else if ((fitStatus === "partial_cosell" || fitStatus === "adjacent_discovery") && !hasEnterpriseAnchor && !hasObsPartialAnchor && !ADJACENT_ENTERPRISE_COMPLIANCE_RE.test(auditScopeText)) {
+    fitStatus = "out_of_scope";
+    matchedCaps = [];
     howFits =
-      fitStatus === "out_of_scope"
-        ? "General business process, staffing, or training scope outside MeshDefend's cyber resilience and observability software."
-        : "General IT/modernization clause without explicit backup, DR, or multi-vendor observability scope — qualify whether resilience visibility is in scope.";
-    gap = gap || "Confirm concrete telemetry, backup/DR, or operational visibility deliverables.";
+      "Out of scope: No enterprise-wide cyber resilience, backup/DR readiness, or multi-vendor infrastructure observability requirement found in this clause.";
+    gap = gap || "Outside MeshDefend enterprise resilience scope.";
   }
 
-  // 5. Strictly prevent roadmap capability from inflating fit_status to direct_fit
+  // 6. Strictly prevent roadmap capability from inflating fit_status to direct_fit
   const onlyRoadmap =
     matchedCaps.length > 0 &&
     matchedCaps.every((c) => opts.snapshot.roadmapLabels.has(c));
@@ -475,6 +591,7 @@ export function deterministicExtractProposalClauses(opts: {
   rawLanguage: string;
   snapshot: CapabilitySnapshot;
   maxClauses?: number;
+  opportunityTitle?: string;
 }): RequirementClause[] {
   const maxClauses = opts.maxClauses ?? 24;
   const results: RequirementClause[] = [];
@@ -487,7 +604,7 @@ export function deterministicExtractProposalClauses(opts: {
   for (const sec of candidateSections) {
     if (results.length >= maxClauses) break;
 
-    // Break section into substantive sentences / bullet points (40..360 chars)
+    // Break section into substantive sentences / bullet points (40..420 chars)
     const rawUnits = sec.text
       .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9•\-])/)
       .map((u) => u.replace(/^[\s•\-–*]+/, "").replace(/\s+/g, " ").trim())
@@ -498,16 +615,16 @@ export function deterministicExtractProposalClauses(opts: {
       const normKey = unit.toLowerCase().slice(0, 90);
       if (seenReqs.has(normKey)) continue;
 
-      const hasTech =
-        DIRECT_RESILIENCE_OBS_RE.test(unit) ||
-        PARTIAL_IT_OPS_RE.test(unit) ||
-        ADJACENT_IT_RE.test(unit) ||
-        BROAD_IT_SOFTWARE_RE.test(unit);
+      const hasDirect = DIRECT_RESILIENCE_OBS_RE.test(unit);
+      const hasPartialObs = PARTIAL_IT_OPS_RE.test(unit);
+      const hasAdjacentCompliance = ADJACENT_ENTERPRISE_COMPLIANCE_RE.test(unit);
+      const hasTech = hasDirect || hasPartialObs || hasAdjacentCompliance;
       const hasHw = PHYSICAL_HARDWARE_BOX_RE.test(unit);
       const hasElig = ELIGIBILITY_CLAUSE_RE.test(unit);
       const hasNonIt = NON_IT_FALSE_POSITIVE_RE.test(unit);
+      const unitExclusion = detectRfpScopeExclusion(opts.opportunityTitle ?? "", unit);
 
-      if (!hasTech && !hasHw && !hasElig && !hasNonIt) continue;
+      if (!hasTech && !hasHw && !hasElig && !hasNonIt && !unitExclusion.excluded) continue;
       seenReqs.add(normKey);
 
       let fitStatus: Exclude<ClauseFitStatus, "unassessed"> = "out_of_scope";
@@ -516,12 +633,12 @@ export function deterministicExtractProposalClauses(opts: {
       let howFits = "";
       let gap = "";
 
-      if (hasNonIt && !/\b(?:veeam|rubrik|cohesity|commvault|siem|resoc|immutable\s+backup)\b/i.test(unit)) {
+      if (unitExclusion.excluded) {
         fitStatus = "out_of_scope";
-        category = "hardware_infra";
-        howFits = "Non-IT / physical work scope (outside MeshDefend software platform).";
+        category = unitExclusion.category === "single_app_or_support" ? "staffing_managed" : "hardware_infra";
+        howFits = `Out of scope: ${unitExclusion.reason}`;
         gap = "Exclude from MeshDefend delivery.";
-      } else if (DIRECT_RESILIENCE_OBS_RE.test(unit) && !hasHw) {
+      } else if (hasDirect && !hasHw) {
         fitStatus = "direct_fit";
         category = "resilience_dr";
         matchedCaps = ["Unified Observability", "Recovery Readiness Assessment"];
@@ -531,40 +648,40 @@ export function deterministicExtractProposalClauses(opts: {
         if (/\b(?:correlat|root\s+cause|troubleshoot|incident|failure)\b/i.test(unit)) {
           matchedCaps.push("Agentic Troubleshooting");
         }
-        howFits = `Directly maps to MeshDefend ${matchedCaps.slice(0, 2).join(" & ")}: provides unified multi-vendor resilience telemetry, service-dependency context, and ongoing recovery readiness verification for this clause.`;
-      } else if (hasHw && PARTIAL_IT_OPS_RE.test(unit)) {
+        howFits = `Directly maps to MeshDefend ${matchedCaps.slice(0, 2).join(" & ")}: provides unified multi-vendor enterprise resilience telemetry, service-dependency context, and recovery readiness verification.`;
+      } else if (hasHw && hasPartialObs) {
         fitStatus = "partial_cosell";
         category = "hardware_infra";
         matchedCaps = ["Unified Observability", "Application Dependency Mapping"];
         howFits =
-          "Hardware appliance supply sits with OEM/SI partner, while operational telemetry, SLA visibility, and upstream service dependency monitoring fit MeshDefend Unified Observability.";
+          "Hardware appliance supply sits with OEM/SI partner, while multi-vendor operational telemetry and service dependency monitoring fit MeshDefend Unified Observability.";
         gap = "Partner/SI required for physical appliance delivery, installation, and OEM warranty.";
       } else if (hasHw) {
         fitStatus = "out_of_scope";
         category = "hardware_infra";
-        howFits = "Hardware supply / physical AMC item — outside MeshDefend software scope unless bundled with resilience observability.";
+        howFits = "Hardware supply / physical AMC item — outside MeshDefend enterprise resilience software scope.";
         gap = "OEM / System Integrator supply scope.";
-      } else if (PARTIAL_IT_OPS_RE.test(unit)) {
+      } else if (hasPartialObs) {
         fitStatus = "partial_cosell";
         category = "observability_soc";
         matchedCaps = ["Unified Observability", "Agentic Troubleshooting"];
         howFits =
-          "Supports IT/SOC monitoring & operations by correlating infrastructure, backup, and security telemetry to isolate operational bottlenecks and speed up resilience triage.";
-        gap = "Confirm whether buyer expects full L1/L2 SOC analyst staffing (partner-led) vs visibility software.";
-      } else if (ADJACENT_IT_RE.test(unit) || BROAD_IT_SOFTWARE_RE.test(unit)) {
+          "Supports enterprise IT/SOC monitoring & operations by correlating infrastructure, backup, and security telemetry to isolate bottlenecks and verify recovery readiness.";
+        gap = "Confirm enterprise-wide observability software scope vs L1/L2 SOC analyst staffing (partner-led).";
+      } else if (hasAdjacentCompliance) {
         fitStatus = "adjacent_discovery";
         category = "compliance_governance";
         matchedCaps = ["Critical Service Mapping (Crown Jewels / MVC)", "Recovery Readiness Assessment"];
         howFits =
-          "Supports assessment/licensing workstreams by inventorying critical business services, dependencies, and protection posture; formal audit sign-off or license resale stays partner-led.";
-        gap = "Clarify whether software/assessment delivery includes resilience visibility or pure compliance/resale.";
+          "Supports enterprise compliance & continuity governance via critical service dependency mapping and protection posture visibility; formal ATO/audit sign-off stays partner-led.";
+        gap = "Clarify whether continuity/resilience visibility software is included.";
       } else if (hasElig) {
-        fitStatus = "partial_cosell";
+        fitStatus = "out_of_scope";
         category = "compliance_governance";
         matchedCaps = [];
         howFits =
-          "Procurement eligibility / commercial prerequisite (e.g., OEM MAF, CERT-In, turnover, or local entity) — fulfill through a prime partner or SI consortium.";
-        gap = "Prime/local partner qualification required.";
+          "Commercial procurement eligibility prerequisite (OEM MAF, CERT-In, turnover, EMD, or local entity) — handled via prime/SI bidder.";
+        gap = "Prime/local partner qualification prerequisite.";
       }
 
       results.push(
@@ -591,6 +708,7 @@ export function deterministicExtractProposalClauses(opts: {
             docName: sec.doc_name,
             rawLanguage: opts.rawLanguage,
             snapshot: opts.snapshot,
+            opportunityTitle: opts.opportunityTitle,
           },
         ),
       );
@@ -601,39 +719,56 @@ export function deterministicExtractProposalClauses(opts: {
 }
 
 function buildBatchSystemPrompt(snapshot: CapabilitySnapshot): string {
+  const formatCap = (tag: string, c: CapabilityEntry) => {
+    const intg = c.supported_integrations.length > 0 ? ` Integrations: ${c.supported_integrations.join(", ")}.` : "";
+    const prereq = c.prerequisites ? ` Prereqs: ${c.prerequisites}.` : "";
+    return `- [${tag}] ${c.label}: ${c.description}${intg}${prereq} (Boundary: ${c.boundaries})`;
+  };
   const currentBlock = snapshot.capabilities
     .filter((c) => c.availability === "current")
-    .map((c) => `- [CURRENT / GA] ${c.label}: ${c.description} (Boundary: ${c.boundaries})`)
+    .map((c) => formatCap("CURRENT / GA", c))
     .join("\n");
   const scopedBlock = snapshot.capabilities
     .filter((c) => c.availability === "scoped")
-    .map((c) => `- [SCOPED] ${c.label}: ${c.description} (Boundary: ${c.boundaries})`)
+    .map((c) => formatCap("SCOPED", c))
     .join("\n");
   const roadmapBlock = snapshot.capabilities
     .filter((c) => c.availability === "roadmap")
-    .map((c) => `- [ROADMAP ONLY — NEVER DIRECT_FIT] ${c.label}: ${c.description}`)
+    .map((c) => `- [ROADMAP ONLY — NEVER DIRECT_FIT] ${c.label}: ${c.description} (Boundary: ${c.boundaries})`)
     .join("\n");
+  const liveKbBlock =
+    snapshot.kbHighlights.length > 0
+      ? `\nVerified Workspace Knowledge Base Excerpts:\n${snapshot.kbHighlights.slice(0, 6).map((k) => `- ${k}`).join("\n")}\n`
+      : "";
 
   return [
     "You are MeshDefend's principal cyber-resilience solutions architect evaluating an official procurement/RFP document.",
-    "Read the proposal sections carefully and extract discrete, concrete requirements, technical deliverables, SLAs, architecture clauses, BoQ items, and bidder eligibility rules.",
-    "For EACH extracted point, evaluate honestly and specifically HOW MeshDefend can fit (or why it does NOT fit).",
     "",
-    "MeshDefend Capabilities Matrix:",
+    "Authoritative MeshDefend Product & Knowledge Context:",
+    MESHDEFEND_RFP_KNOWLEDGE_CORE,
+    liveKbBlock.trim(),
+    "",
+    "MeshDefend Live Capabilities Registry:",
     currentBlock,
     scopedBlock,
     roadmapBlock,
     "",
-    "Strict Grounding & Fit Rules:",
+    "Strict Grounding & Scope Exclusion Rules:",
     "1. NEVER inflate roadmap capabilities into direct_fit.",
-    "2. Physical/non-IT work (water supply, debris, explosives, construction, catering, furniture) -> ALWAYS out_of_scope even if words like 'backup' or 'AWS' appear.",
-    "3. Physical hardware supply (e.g., 'supply 12 firewalls/switches/laptops', 'IBM P880 server hardware AMC') -> out_of_scope for boxes/AMC; ONLY mark partial_cosell if the specific clause ALSO explicitly requires software telemetry/monitoring/failover readiness/dependency visibility.",
-    "4. Legal/contractual clauses (Right to Audit, DPDP/Privacy Law liability, Indemnity, Dispute Resolution, Stakeholder Facilitation) -> ALWAYS out_of_scope (NEVER direct_fit).",
+    "2. OUT OF SCOPE (ALWAYS mark fit_status: 'out_of_scope', matched_capabilities: []):",
+    "   - Single-app / web / mobile / portal design, development, deployment, CI/CD sustainment, or load/QA testing (e.g. EV portal app, USAF Party Bus platform sustainment, UPI load testing).",
+    "   - L1/L2 helpdesk, user training, IT staffing/manpower augmentation, VEX advisory drafting, or single-application managed support/patching.",
+    "   - Penetration testing / VAPT-only audits, pure software license renewals, physical hardware box supply/AMC, LOTO safety, batteries, lab instruments, medical devices, clinical trials, or scholarships.",
+    "   - Commercial bidder eligibility rules (past performance, turnover, EMD, CERT-In, OEM MAF, local entity) and contractual clauses (Right to Audit, DPDP, Indemnity).",
+    "3. ONLY mark 'direct_fit' when the clause explicitly requires enterprise-wide business resilience, Business Impact Analysis (BIA), Crown Jewels/MVC/PMVC critical service mapping, multi-vendor application dependency mapping, Disaster Recovery (DR/BCDR) readiness/testing, immutable/air-gapped backup recovery (Veeam/Rubrik/Cohesity/Commvault), or multi-vendor ResOC observability across an IT estate.",
+    "4. Do NOT label generic app uptime monitoring, website patching, or vulnerability advisory writing as Unified Observability or Agentic Remediation.",
     "5. Only cite `matched_capabilities` from the exact bracketed labels above (use [] for out_of_scope).",
     "6. `source_quote` MUST be an exact verbatim 1-2 sentence quote copied straight from the proposal text (15-300 chars) so we can verify the citation.",
     "7. If text is non-English (e.g. Indonesian), translate `requirement`, `how_meshdefend_fits`, and `gap_or_boundary` to clear English while keeping `source_quote` verbatim.",
     "8. Return strictly valid JSON: { \"clauses\": [ ... ] }.",
-  ].join("\n");
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
 }
 
 async function invokeGroqClauseBatch(input: {
@@ -674,18 +809,18 @@ async function invokeGroqClauseBatch(input: {
   const enrichModels = resolveGroqEnrichModels();
   const mdl = enrichModels[0] || modelFor("fast");
   const fallbackModels = enrichModels.slice(1);
-  const invokePoolOnce = async () => {
-    const rawText = await runWithGroqPool(
-      { model: mdl, fallbackModels },
+  const invokePoolOnce = async () =>
+    runRfpModelWithFallback(
+      { groqModel: mdl, groqFallbackModels: fallbackModels },
       async (cfg) => {
-        const isGroq = cfg.baseURL.includes("api.groq.com");
+        const isGemini = cfg.provider === "gemini";
         const llm = new ChatOpenAI({
           model: cfg.model || mdl,
           temperature: 0,
-          maxTokens: isGroq ? 2200 : 3500,
+          maxTokens: isGemini ? 4096 : 2200,
           timeout: 70_000,
-          maxRetries: 1,
-          ...(isGroq ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
+          maxRetries: isGemini ? 0 : 1,
+          modelKwargs: { response_format: { type: "json_object" } },
           apiKey: cfg.apiKey,
           configuration: { baseURL: cfg.baseURL },
         });
@@ -693,13 +828,12 @@ async function invokeGroqClauseBatch(input: {
           { role: "system", content: input.systemPrompt },
           { role: "human", content: userPrompt },
         ]);
-        return typeof resp.content === "string" ? resp.content : JSON.stringify(resp.content);
+        const rawText = typeof resp.content === "string" ? resp.content : JSON.stringify(resp.content);
+        const cleaned = stripReasoningBlocks(rawText);
+        const obj = parseGroqJsonObjectPayload(cleaned);
+        return LlmClauseBatchSchema.parse(obj);
       },
     );
-    const cleaned = stripReasoningBlocks(rawText);
-    const obj = parseGroqJsonObjectPayload(cleaned);
-    return LlmClauseBatchSchema.parse(obj);
-  };
 
   try {
     let parsed;
@@ -718,7 +852,7 @@ async function invokeGroqClauseBatch(input: {
   } catch (err) {
     return {
       clauses: [],
-      warning: `Groq clause mapping fallback on ${input.batch.batch_id}: ${err instanceof Error ? err.message : String(err)}`,
+      warning: `RFP clause mapping fallback on ${input.batch.batch_id}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -743,7 +877,7 @@ export async function analyzeProposalClausesMapPhase(input: {
   const warnings: string[] = [];
   const docNameFallback = input.sections[0]?.doc_name || "Solicitation Document";
 
-  const hasLiveLlm = !input.mockLlm && (Boolean(input.customLlmFn) || chatClientConfig(process.env, modelFor("fast")) !== null);
+  const hasLiveLlm = !input.mockLlm && (Boolean(input.customLlmFn) || isRfpLlmConfigured(process.env, modelFor("fast")));
 
   if (!hasLiveLlm || input.batches.length === 0) {
     const detClauses = deterministicExtractProposalClauses({
@@ -752,6 +886,7 @@ export async function analyzeProposalClausesMapPhase(input: {
       sourceUrl: input.sourceUrl,
       rawLanguage: input.rawLanguage,
       snapshot: input.snapshot,
+      opportunityTitle: input.opportunityTitle,
     });
     return { clauses: detClauses, warnings, usedLlm: false };
   }
@@ -791,6 +926,7 @@ export async function analyzeProposalClausesMapPhase(input: {
           rawLanguage: input.rawLanguage,
           snapshot: input.snapshot,
           maxClauses: 6,
+          opportunityTitle: input.opportunityTitle,
         });
         for (const f of fallback) {
           collectedRaw.push({
@@ -822,6 +958,7 @@ export async function analyzeProposalClausesMapPhase(input: {
       docName: docNameFallback,
       rawLanguage: input.rawLanguage,
       snapshot: input.snapshot,
+      opportunityTitle: input.opportunityTitle,
     });
     const dup = verified.some((existing) => tokenSetRatio(existing.requirement, candidate.requirement) >= 84);
     if (!dup) {
@@ -870,13 +1007,27 @@ export function reduceProposalClausesToFit(input: {
   technical_eligibility_risks: string;
   summary: RfpDeepAnalysisSummary;
 } {
-  const directClauses = input.clauses.filter((c) => c.fit_status === "direct_fit");
-  const partialClauses = input.clauses.filter((c) => c.fit_status === "partial_cosell");
-  const adjacentClauses = input.clauses.filter((c) => c.fit_status === "adjacent_discovery");
-  const outClauses = input.clauses.filter((c) => c.fit_status === "out_of_scope");
-
   const titleAndRaw = `${input.opportunityTitle} ${input.combinedRawText.slice(0, 6_000)}`;
   const hayLower = titleAndRaw.toLowerCase();
+  const scopeExclusion = detectRfpScopeExclusion(input.opportunityTitle, titleAndRaw);
+
+  const normalizedClauses = scopeExclusion.excluded
+    ? input.clauses.map((c) =>
+        c.fit_status === "out_of_scope"
+          ? c
+          : {
+              ...c,
+              fit_status: "out_of_scope" as const,
+              matched_capabilities: [],
+              how_meshdefend_fits: `Out of scope: ${scopeExclusion.reason}`,
+            },
+      )
+    : input.clauses;
+
+  const directClauses = normalizedClauses.filter((c) => c.fit_status === "direct_fit");
+  const partialClauses = normalizedClauses.filter((c) => c.fit_status === "partial_cosell");
+  const adjacentClauses = normalizedClauses.filter((c) => c.fit_status === "adjacent_discovery");
+  const outClauses = normalizedClauses.filter((c) => c.fit_status === "out_of_scope");
 
   // Detect hard procurement eligibility blockers
   const flags = new Set<string>();
@@ -933,14 +1084,20 @@ export function reduceProposalClausesToFit(input: {
   let score = 15;
 
   const isNonItDominant =
+    scopeExclusion.excluded ||
     NON_IT_FALSE_POSITIVE_RE.test(input.opportunityTitle) ||
     (directClauses.length === 0 &&
       partialClauses.length === 0 &&
       adjacentClauses.length === 0 &&
       outClauses.length > 0);
 
-  if (isNonItDominant && directClauses.length === 0 && partialClauses.length === 0) {
+  if (scopeExclusion.excluded) {
+    score = 12;
+    risks.push(scopeExclusion.reason);
+  } else if (isNonItDominant && directClauses.length === 0 && partialClauses.length === 0) {
     score = 10;
+  } else if (directClauses.length === 0 && partialClauses.length === 0 && adjacentClauses.length === 0) {
+    score = 15;
   } else {
     const weightedPoints =
       directClauses.length * 16 +
@@ -973,7 +1130,10 @@ export function reduceProposalClausesToFit(input: {
       score = Math.min(score, 62);
     }
     if (directClauses.length === 0 && partialClauses.length > 0) {
-      score = Math.min(score, 65);
+      score = Math.min(score, 58);
+    }
+    if (directClauses.length === 0 && partialClauses.length === 0 && adjacentClauses.length > 0) {
+      score = Math.min(score, 48);
     }
   }
 
@@ -985,9 +1145,14 @@ export function reduceProposalClausesToFit(input: {
       directClauses.every((c) => /\b(?:appendix|annex|exhibit|attachment)\b/i.test(c.section_ref || "")) &&
       outClauses.length >= 4);
 
-  // Route calculation grounded in clause breakdown & blockers
-  let fitRoute: FitRoute = "DIRECT_BID";
-  if (score < 32 || (directClauses.length === 0 && partialClauses.length === 0 && adjacentClauses.length === 0)) {
+  // Route calculation strictly grounded in enterprise resilience depth & partner blockers (never fall through to DIRECT_BID without direct resilience clauses)
+  let fitRoute: FitRoute = "ARCHIVED_NO_FIT";
+  if (
+    scopeExclusion.excluded ||
+    isNonItDominant ||
+    score < 36 ||
+    (directClauses.length === 0 && partialClauses.length === 0 && adjacentClauses.length === 0)
+  ) {
     fitRoute = "ARCHIVED_NO_FIT";
   } else if (
     hasOutDominance ||
@@ -999,8 +1164,15 @@ export function reduceProposalClausesToFit(input: {
     (input.country === "IN" && flags.has("CERTIFICATION_REQUIRED")) ||
     (directClauses.length <= 1 && partialClauses.length >= 2)
   ) {
+    fitRoute =
+      directClauses.length === 0 && partialClauses.length === 0 && adjacentClauses.length > 0
+        ? "RESELLER_ADJACENCY"
+        : "MSP_PARTNER_COSELL";
+  } else if (directClauses.length >= 2 || (directClauses.length === 1 && partialClauses.length >= 1 && score >= 62 && outClauses.length <= 1)) {
+    fitRoute = "DIRECT_BID";
+  } else if (partialClauses.length > 0) {
     fitRoute = "MSP_PARTNER_COSELL";
-  } else if (directClauses.length === 0 && adjacentClauses.length > 0) {
+  } else {
     fitRoute = "RESELLER_ADJACENCY";
   }
 
@@ -1086,7 +1258,7 @@ export function reduceProposalClausesToFit(input: {
       : input.combinedRawText.slice(0, 900).replace(/\s+/g, " ").trim();
 
   return {
-    clauses: input.clauses,
+    clauses: normalizedClauses,
     fit_score: score,
     fit_route: fitRoute,
     meshdefend_fit_analysis: fitAnalysis.trim(),
@@ -1100,7 +1272,7 @@ export function reduceProposalClausesToFit(input: {
       docs_total: input.docsTotal,
       pages_read: input.pagesRead,
       sections_parsed: input.sectionsParsed,
-      total_clauses: input.clauses.length,
+      total_clauses: normalizedClauses.length,
       direct_fit_count: directClauses.length,
       partial_cosell_count: partialClauses.length,
       adjacent_count: adjacentClauses.length,

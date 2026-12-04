@@ -772,13 +772,13 @@ export function CyberIncidentsClient() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         {/* EXECUTIVE HEADER (Preserves Cyber Incidents name, Export, Refresh & Config) */}
-        <header className="flex flex-col gap-3 border-b border-slate-200/75 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/75 dark:border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Cyber Incidents</h1>
-            <p className="mt-1 text-xs text-slate-500">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">Incidents</h1>
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
               Evidence-backed cyber disruption &amp; resilience GTM work queue.
             </p>
           </div>
@@ -792,18 +792,18 @@ export function CyberIncidentsClient() {
               title="Automatically analyze sources and refresh brief whenever an incident is opened"
               className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                 autoRefreshBrief
-                  ? "border-indigo-200 bg-indigo-50/80 text-indigo-900 hover:bg-indigo-100/80"
-                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  ? "border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/80 dark:bg-indigo-500/15 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/25"
+                  : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
               }`}
             >
               <span>Auto Refresh Brief</span>
               <span
                 className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                  autoRefreshBrief ? "bg-indigo-600" : "bg-slate-300"
+                  autoRefreshBrief ? "bg-indigo-600" : "bg-slate-300 dark:bg-zinc-700"
                 }`}
               >
                 <span
-                  className={`inline-block size-3 rounded-full bg-white shadow transition-transform ${
+                  className={`inline-block size-3 rounded-full bg-white dark:bg-[#111114] shadow transition-transform ${
                     autoRefreshBrief ? "translate-x-3.5" : "translate-x-0.5"
                   }`}
                 />
@@ -813,7 +813,7 @@ export function CyberIncidentsClient() {
               variant="outline"
               size="sm"
               onClick={() => setConfigModalOpen(true)}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
             >
               <Settings2 size={14} /> Registry &amp; Config
             </Button>
@@ -822,7 +822,7 @@ export function CyberIncidentsClient() {
               size="sm"
               onClick={handleRefreshFeed}
               disabled={refreshingFeed}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
             >
               {refreshingFeed ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
               Refresh Feed
@@ -835,23 +835,23 @@ export function CyberIncidentsClient() {
                 size="sm"
                 onClick={() => setExportMenuOpen((v) => !v)}
                 disabled={exporting}
-                className="gap-1.5 bg-white text-xs"
+                className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
               >
                 {exporting ? <LoaderCircle size={14} className="animate-spin" /> : <Download size={14} />}
                 Export CSV
                 <ChevronDown size={12} />
               </Button>
               {exportMenuOpen && (
-                <div className="absolute right-0 z-30 mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-lg">
-                  <div className="font-semibold text-slate-900">Export Dataset (UTF-8 CSV)</div>
+                <div className="absolute right-0 z-30 mt-1.5 w-72 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3.5 text-xs shadow-lg">
+                  <div className="font-semibold text-slate-900 dark:text-zinc-100">Export Dataset (UTF-8 CSV)</div>
                   <div className="mt-2 space-y-2">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Export Type</label>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">Export Type</label>
                       <select
                         aria-label="Export CSV Type"
                         value={exportType}
                         onChange={(e) => setExportType(e.target.value as any)}
-                        className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs"
+                        className="h-8 w-full rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                       >
                         <option value="opportunities">GTM Opportunities (Structured)</option>
                         <option value="updates">Incident Timeline Updates</option>
@@ -860,19 +860,19 @@ export function CyberIncidentsClient() {
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Scope</label>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">Scope</label>
                       <select
                         aria-label="Export CSV Scope"
                         value={exportScope}
                         onChange={(e) => setExportScope(e.target.value as any)}
-                        className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs"
+                        className="h-8 w-full rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                       >
                         <option value="filtered">Current Filtered View</option>
                         <option value="selected">Selected Rows ({checkedIds.size})</option>
                         <option value="all">All Authorized Incidents</option>
                       </select>
                     </div>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                       Private notes, team comments, and private bookmarks are excluded by default.
                     </p>
                     <div className="flex justify-end gap-2 pt-1">
@@ -892,7 +892,7 @@ export function CyberIncidentsClient() {
               size="sm"
               onClick={handleSyncLast24h}
               disabled={syncing24h}
-              className="gap-1.5 bg-slate-950 text-xs text-white hover:bg-slate-800"
+              className="gap-1.5 bg-slate-950 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
             >
               {syncing24h ? <LoaderCircle size={14} className="animate-spin" /> : <Clock size={14} />}
               Last 24h Sync
@@ -908,16 +908,16 @@ export function CyberIncidentsClient() {
           <button
             type="button"
             onClick={() => switchQueueView("outreach_ready")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-emerald-400 ${
-              subTab === "incidents" && queueView === "outreach_ready" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-emerald-400 ${
+              subTab === "incidents" && queueView === "outreach_ready" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Outreach ready (distinct accounts)</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Outreach ready (distinct accounts)</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-emerald-800">
+              <span className="text-xl font-semibold text-emerald-800 dark:text-emerald-300">
                 {(telemetry.outreachReadyDistinctAccounts ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
                 {telemetry.outreachReadyIncidents ?? 0} incidents
               </span>
             </div>
@@ -926,32 +926,32 @@ export function CyberIncidentsClient() {
           <button
             type="button"
             onClick={() => switchQueueView("research")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-amber-400 ${
-              subTab === "incidents" && queueView === "research" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-amber-400 ${
+              subTab === "incidents" && queueView === "research" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Research needed</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Research needed</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-amber-800">
+              <span className="text-xl font-semibold text-amber-800 dark:text-amber-300">
                 {(telemetry.researchNeededCount ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">Verify entity/route/impact</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Verify entity/route/impact</span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => switchQueueView("monitor_deferred")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-sky-400 ${
-              subTab === "incidents" && queueView === "monitor_deferred" ? "border-sky-600 ring-1 ring-sky-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-sky-400 ${
+              subTab === "incidents" && queueView === "monitor_deferred" ? "border-sky-600 ring-1 ring-sky-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Monitoring &amp; deferred</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Monitoring &amp; deferred</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-slate-900">
+              <span className="text-xl font-semibold text-slate-900 dark:text-zinc-100">
                 {((telemetry.monitoringCount ?? 0) + (telemetry.deferredCount ?? 0)).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
                 {telemetry.monitoringCount ?? 0} monitor · {telemetry.deferredCount ?? 0} defer
               </span>
             </div>
@@ -960,11 +960,11 @@ export function CyberIncidentsClient() {
           <button
             type="button"
             onClick={() => switchQueueView("recent_updates")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-indigo-400 ${
-              subTab === "incidents" && queueView === "recent_updates" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
+              subTab === "incidents" && queueView === "recent_updates" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
               Material updates (
               {timeMode === "all" || timeMode === "24h"
                 ? "24h"
@@ -982,10 +982,10 @@ export function CyberIncidentsClient() {
               )
             </div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-indigo-900">
+              <span className="text-xl font-semibold text-indigo-900 dark:text-indigo-200">
                 {(telemetry.materialUpdates24h ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
                 {telemetry.unreadMaterialUpdatesTotal ?? 0} unread for me
               </span>
             </div>
@@ -993,7 +993,7 @@ export function CyberIncidentsClient() {
         </section>
 
         {/* SECONDARY CONTEXT LINE + TABS */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800 pb-0">
           <nav className="flex flex-wrap gap-1 text-xs" aria-label="Cyber Incidents Sections">
             {[
               { id: "incidents", label: "Incidents" },
@@ -1012,8 +1012,8 @@ export function CyberIncidentsClient() {
                 }}
                 className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
                   subTab === t.id
-                    ? "border-slate-900 text-slate-900"
-                    : "border-transparent text-slate-500 hover:text-slate-900"
+                    ? "border-slate-900 text-slate-900 dark:text-zinc-100"
+                    : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                 }`}
               >
                 {t.label}
@@ -1025,7 +1025,7 @@ export function CyberIncidentsClient() {
         {notice?.kind === "error" && (
           <div
             role="status"
-            className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800"
+            className="flex items-center justify-between rounded-lg border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-300"
           >
             <span>{notice.text}</span>
             <button type="button" onClick={() => setNotice(null)} className="ml-3 font-semibold">
@@ -1054,8 +1054,8 @@ export function CyberIncidentsClient() {
                     onClick={() => switchQueueView(v.id as QueueView)}
                     className={`rounded-full border px-3 py-1 font-medium transition-colors ${
                       queueView === v.id
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                        ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                        : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
                     }`}
                   >
                     {v.label}
@@ -1066,7 +1066,7 @@ export function CyberIncidentsClient() {
 
             {subTab === "saved" && (
               <div className="flex items-center gap-2 text-xs">
-                <span className="font-medium text-slate-600">Bookmark scope:</span>
+                <span className="font-medium text-slate-600 dark:text-zinc-400">Bookmark scope:</span>
                 {(["team", "my"] as const).map((sc) => (
                   <button
                     key={sc}
@@ -1077,8 +1077,8 @@ export function CyberIncidentsClient() {
                     }}
                     className={`rounded-full border px-3 py-1 font-medium ${
                       savedScope === sc
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-200 bg-white text-slate-700"
+                        ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                        : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
                     }`}
                   >
                     {sc === "team" ? "Team Shared + Mine" : "My Bookmarks Only"}
@@ -1088,10 +1088,10 @@ export function CyberIncidentsClient() {
             )}
 
             {/* FILTER BAR */}
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="space-y-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[220px] flex-1">
-                  <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
+                  <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400 dark:text-zinc-500" />
                   <input
                     value={searchQuery}
                     onChange={(e) => {
@@ -1100,7 +1100,7 @@ export function CyberIncidentsClient() {
                     }}
                     placeholder="Search company, domain/alias, affected service, or summary..."
                     aria-label="Search cyber incidents"
-                    className="h-8 w-full rounded-lg border border-slate-200 pl-8 pr-3 text-xs focus:border-slate-900 focus:outline-none"
+                    className="h-8 w-full rounded-lg border border-slate-200 dark:border-zinc-800 pl-8 pr-3 text-xs focus:border-slate-900 focus:outline-none"
                   />
                 </div>
 
@@ -1111,7 +1111,7 @@ export function CyberIncidentsClient() {
                     setTimeMode(e.target.value as any);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                 >
                   <option value="all">Date: All Time</option>
                   <option value="24h">Last 24 Hours</option>
@@ -1130,7 +1130,7 @@ export function CyberIncidentsClient() {
                     setCountry(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                 >
                   {COUNTRY_OPTIONS.map((c) => (
                     <option key={c.value} value={c.value}>{c.label}</option>
@@ -1144,7 +1144,7 @@ export function CyberIncidentsClient() {
                     setRelevanceFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                 >
                   <option value="ALL">All Relevance</option>
                   <option value="HIGH">High Current Fit</option>
@@ -1160,7 +1160,7 @@ export function CyberIncidentsClient() {
                     setRecoveryFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                 >
                   <option value="ALL">All Recovery States</option>
                   <option value="ACTIVE_DISRUPTION">Active Disruption</option>
@@ -1178,7 +1178,7 @@ export function CyberIncidentsClient() {
                     setSortOrder(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                 >
                   <option value="priority">Sort: Priority Queue</option>
                   <option value="material_update">Sort: Latest Material Update</option>
@@ -1197,7 +1197,7 @@ export function CyberIncidentsClient() {
                   <SlidersHorizontal size={13} />
                   More filters
                   {activeFilterCount > 0 && (
-                    <span className="rounded-full bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    <span className="rounded-full bg-slate-900 dark:bg-white px-1.5 py-0.5 text-[10px] font-semibold text-white dark:text-zinc-950">
                       {activeFilterCount}
                     </span>
                   )}
@@ -1207,7 +1207,7 @@ export function CyberIncidentsClient() {
                   <button
                     type="button"
                     onClick={clearAllFilters}
-                    className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                    className="text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:underline"
                   >
                     Clear all
                   </button>
@@ -1215,8 +1215,8 @@ export function CyberIncidentsClient() {
               </div>
 
               {timeMode === "custom" && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-xs">
-                  <span className="font-medium text-slate-600">Date range:</span>
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-2 text-xs">
+                  <span className="font-medium text-slate-600 dark:text-zinc-400">Date range:</span>
                   <input
                     type="date"
                     aria-label="From date"
@@ -1225,9 +1225,9 @@ export function CyberIncidentsClient() {
                       setFromDate(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs"
                   />
-                  <span className="text-slate-400">to</span>
+                  <span className="text-slate-400 dark:text-zinc-500">to</span>
                   <input
                     type="date"
                     aria-label="To date"
@@ -1236,7 +1236,7 @@ export function CyberIncidentsClient() {
                       setToDate(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs"
                   />
                   <select
                     aria-label="Custom date field selector"
@@ -1245,7 +1245,7 @@ export function CyberIncidentsClient() {
                       setDateField(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="material_update">By Material Update</option>
                     <option value="disclosure">By First Disclosure</option>
@@ -1256,7 +1256,7 @@ export function CyberIncidentsClient() {
               )}
 
               {showMoreFilters && (
-                <div className="grid gap-2 border-t border-slate-100 pt-2.5 sm:grid-cols-4 lg:grid-cols-5">
+                <div className="grid gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-2.5 sm:grid-cols-4 lg:grid-cols-5">
                   <select
                     aria-label="Priority filter"
                     value={priorityFilter}
@@ -1264,7 +1264,7 @@ export function CyberIncidentsClient() {
                       setPriorityFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="ALL">All Priorities</option>
                     <option value="P1">P1</option>
@@ -1281,7 +1281,7 @@ export function CyberIncidentsClient() {
                       setActionFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="ALL">All Next Actions</option>
                     <option value="OUTREACH_READY">Outreach ready</option>
@@ -1299,7 +1299,7 @@ export function CyberIncidentsClient() {
                       setOwnerFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="ALL">Any Owner</option>
                     <option value="UNCLAIMED">Unclaimed Only</option>
@@ -1314,7 +1314,7 @@ export function CyberIncidentsClient() {
                       setDateField(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="material_update">Date: Material Update</option>
                     <option value="disclosure">Date: First Disclosure</option>
@@ -1327,7 +1327,7 @@ export function CyberIncidentsClient() {
 
             {/* BULK OPERATIONS BAR (Permitted actions only: never bulk approve/send) */}
             {checkedIds.size > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-900 bg-slate-900 px-4 py-2 text-xs text-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-900 dark:border-zinc-700 bg-slate-900 dark:bg-zinc-800 px-4 py-2 text-xs text-white">
                 <span className="font-medium">{checkedIds.size} selected</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
@@ -1369,7 +1369,7 @@ export function CyberIncidentsClient() {
                   <button
                     type="button"
                     onClick={() => setCheckedIds(new Set())}
-                    className="ml-2 text-slate-300 hover:text-white"
+                    className="ml-2 text-slate-300 dark:text-zinc-600 hover:text-white"
                   >
                     Clear
                   </button>
@@ -1379,26 +1379,26 @@ export function CyberIncidentsClient() {
 
             {/* WORK QUEUE TABLE (Bounded responsive container; opens Slide-Over Drawer so 7 columns never crush at 1366x768) */}
             {loading && incidents.length === 0 ? (
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
                 {Array.from({ length: 6 }).map((_, idx) => (
-                  <div key={idx} className="h-12 animate-pulse rounded-lg bg-slate-100" />
+                  <div key={idx} className="h-12 animate-pulse rounded-lg bg-slate-100 dark:bg-zinc-800" />
                 ))}
               </div>
             ) : loadError ? (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-xs text-rose-900">
-                <AlertCircle size={22} className="mx-auto mb-2 text-rose-600" />
+              <div className="rounded-xl border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 p-6 text-center text-xs text-rose-900 dark:text-rose-200">
+                <AlertCircle size={22} className="mx-auto mb-2 text-rose-600 dark:text-rose-400" />
                 <div className="font-semibold">{loadError}</div>
-                <Button size="sm" variant="outline" onClick={() => void loadData()} className="mt-3 bg-white">
+                <Button size="sm" variant="outline" onClick={() => void loadData()} className="mt-3 bg-white dark:bg-[#111114]">
                   Retry
                 </Button>
               </div>
             ) : incidents.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs">
-                <ShieldAlert size={28} className="mx-auto text-slate-300" />
-                <p className="mt-2 text-sm font-semibold text-slate-800">
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-10 text-center text-xs">
+                <ShieldAlert size={28} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-zinc-200">
                   No incidents in this view ({subTab === "incidents" ? queueView.replace(/_/g, " ") : subTab})
                 </p>
-                <p className="mx-auto mt-1 max-w-md text-slate-500">
+                <p className="mx-auto mt-1 max-w-md text-slate-500 dark:text-zinc-400">
                   {queueView === "qualified" && (telemetry.unclassifiedCount ?? 0) > 0
                     ? "Historical incidents are awaiting qualification backfill, or try switching to 'All' or opening Registry & Config to classify a batch."
                     : "Try clearing filters or switching to 'All' to inspect unclassified, monitoring, or low-fit records."}
@@ -1420,12 +1420,12 @@ export function CyberIncidentsClient() {
                 </div>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-xs">
                 {/* Pagination Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
                   <div>
-                    Showing <strong className="text-slate-900">{pageStart.toLocaleString()}–{pageEnd.toLocaleString()}</strong> of{" "}
-                    <strong className="text-slate-900">{totalCount.toLocaleString()}</strong>
+                    Showing <strong className="text-slate-900 dark:text-zinc-100">{pageStart.toLocaleString()}–{pageEnd.toLocaleString()}</strong> of{" "}
+                    <strong className="text-slate-900 dark:text-zinc-100">{totalCount.toLocaleString()}</strong>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -1433,13 +1433,13 @@ export function CyberIncidentsClient() {
                       onClick={() => goToPage(safePage - 1)}
                       disabled={safePage <= 1}
                       aria-label="Previous page"
-                      className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
+                      className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
                     >
                       <ChevronLeft size={13} />
                     </button>
                     {buildPageNumbers(safePage, totalPages).map((item, i) =>
                       item === "ellipsis" ? (
-                        <span key={`el-${i}`} className="px-1 text-slate-400">…</span>
+                        <span key={`el-${i}`} className="px-1 text-slate-400 dark:text-zinc-500">…</span>
                       ) : (
                         <button
                           key={item}
@@ -1447,8 +1447,8 @@ export function CyberIncidentsClient() {
                           onClick={() => goToPage(item)}
                           className={`grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-medium ${
                             item === safePage
-                              ? "bg-[#EEF2FF] text-[#4F46E5] font-semibold"
-                              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                              ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
+                              : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                           }`}
                         >
                           {item}
@@ -1460,7 +1460,7 @@ export function CyberIncidentsClient() {
                       onClick={() => goToPage(safePage + 1)}
                       disabled={safePage >= totalPages}
                       aria-label="Next page"
-                      className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
+                      className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
                     >
                       <ChevronRight size={13} />
                     </button>
@@ -1470,7 +1470,7 @@ export function CyberIncidentsClient() {
                 {/* Bounded Horizontal Scroll Table */}
                 <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
                   <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-100 bg-[#FAFAFB] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                    <thead className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[54px] px-2.5 py-2.5 text-center">
                           <input
@@ -1481,7 +1481,7 @@ export function CyberIncidentsClient() {
                               if (e.target.checked) setCheckedIds(new Set(incidents.map((i) => i.id)));
                               else setCheckedIds(new Set());
                             }}
-                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            className="rounded border-slate-300 dark:border-zinc-700 text-indigo-600 dark:text-indigo-300 focus:ring-indigo-500"
                           />
                         </th>
                         <th className="w-[220px] xl:w-[248px] px-3 py-2.5">Company</th>
@@ -1493,7 +1493,7 @@ export function CyberIncidentsClient() {
                         <th className="w-[88px] px-2.5 py-2.5 pr-4">Owner</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                       {incidents.map((inc, idx) => {
                         const isSelected = selectedId === inc.id;
                         const actionKey = (inc.recommended_next_action || "UNCLASSIFIED") as keyof typeof ACTION_META;
@@ -1521,12 +1521,12 @@ export function CyberIncidentsClient() {
 
                         const impactTone =
                           inc.business_impact_status === "CONFIRMED"
-                            ? { dot: "bg-emerald-500", label: "Confirmed", textCls: "text-emerald-700" }
+                            ? { dot: "bg-emerald-500", label: "Confirmed", textCls: "text-emerald-700 dark:text-emerald-300" }
                             : inc.business_impact_status === "POSSIBLE"
-                              ? { dot: "bg-amber-500", label: "Reported", textCls: "text-amber-700" }
+                              ? { dot: "bg-amber-500", label: "Reported", textCls: "text-amber-700 dark:text-amber-300" }
                               : inc.business_impact_status === "EXPLICITLY_NONE"
-                                ? { dot: "bg-slate-400", label: "No outage", textCls: "text-slate-600" }
-                                : { dot: "bg-slate-300", label: "Unconfirmed", textCls: "text-slate-500" };
+                                ? { dot: "bg-slate-400", label: "No outage", textCls: "text-slate-600 dark:text-zinc-400" }
+                                : { dot: "bg-slate-300 dark:bg-zinc-700", label: "Unconfirmed", textCls: "text-slate-500 dark:text-zinc-400" };
 
                         const isNew24h = Date.now() - Date.parse(inc.first_seen_at) <= 24 * 3600_000;
                         const hasMaterialUpdate = (inc.material_update_count ?? 0) > 0;
@@ -1541,8 +1541,8 @@ export function CyberIncidentsClient() {
                             }}
                             className={`cursor-pointer transition-colors duration-150 ${
                               isSelected
-                                ? "bg-indigo-50/55 shadow-[inset_3px_0_0_0_#4f46e5]"
-                                : "bg-white hover:bg-slate-50/85"
+                                ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
                             <td className="px-2.5 py-3 align-top">
@@ -1557,14 +1557,14 @@ export function CyberIncidentsClient() {
                                     else next.delete(inc.id);
                                     setCheckedIds(next);
                                   }}
-                                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                  className="rounded border-slate-300 dark:border-zinc-700 text-indigo-600 dark:text-indigo-300 focus:ring-indigo-500"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => void handleToggleSaveIncident(inc)}
                                   disabled={bookmarkingId === inc.id}
                                   aria-label={inc.is_saved ? `Unsave ${inc.victim}` : `Save ${inc.victim}`}
-                                  className="text-slate-400 transition-colors hover:text-amber-500"
+                                  className="text-slate-400 dark:text-zinc-500 transition-colors hover:text-amber-500"
                                 >
                                   <Bookmark
                                     size={13}
@@ -1593,25 +1593,25 @@ export function CyberIncidentsClient() {
                                 className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
                               >
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+                                  <span className="truncate text-[13px] font-semibold text-slate-900 dark:text-zinc-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 group-hover:underline">
                                     {inc.victim}
                                   </span>
                                   {inc.commercial_priority && inc.commercial_priority !== "UNRATED" && inc.commercial_priority !== "EXCLUDED" && (
-                                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                                    <span className="shrink-0 rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                                       {inc.commercial_priority}
                                     </span>
                                   )}
                                   {hasMaterialUpdate ? (
-                                    <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                    <span className="shrink-0 rounded bg-amber-100 dark:bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-200">
                                       UPDATED
                                     </span>
                                   ) : isNew24h ? (
-                                    <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                    <span className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900 dark:text-emerald-200">
                                       NEW
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className="mt-1 truncate text-[11px] text-slate-500" title={`${inc.country} · ${inc.company?.industry || inc.sector} · ${(inc.incident_type_v2 || inc.attack_type).replace(/_/g, " ")}`}>
+                                <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400" title={`${inc.country} · ${inc.company?.industry || inc.sector} · ${(inc.incident_type_v2 || inc.attack_type).replace(/_/g, " ")}`}>
                                   {inc.country} · {inc.company?.industry || inc.sector} ·{" "}
                                   <span className="capitalize">
                                     {(inc.incident_type_v2 || inc.attack_type).replace(/_/g, " ")}
@@ -1627,12 +1627,12 @@ export function CyberIncidentsClient() {
                                   {impactTone.label}
                                 </span>
                                 {inc.downtime_text && (
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                  <span className="rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-zinc-400">
                                     {inc.downtime_text}
                                   </span>
                                 )}
                               </div>
-                              <p className="line-clamp-3 text-[12.5px] leading-[1.45] text-slate-700">
+                              <p className="line-clamp-3 text-[12.5px] leading-[1.45] text-slate-700 dark:text-zinc-300">
                                 {cleanImpactText}
                               </p>
                             </td>
@@ -1641,7 +1641,7 @@ export function CyberIncidentsClient() {
                               <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${relMeta.style}`}>
                                 {relMeta.label}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500" title={topCapabilityHint}>
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400" title={topCapabilityHint}>
                                 {topCapabilityHint}
                               </div>
                             </td>
@@ -1656,13 +1656,13 @@ export function CyberIncidentsClient() {
                               <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${actionMeta.style}`}>
                                 {actionMeta.label}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500" title={inc.action_blocker_reasons?.[0] || ""}>
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400" title={inc.action_blocker_reasons?.[0] || ""}>
                                 {inc.action_blocker_reasons?.[0] || (inc.recommended_next_action === "OUTREACH_READY" ? "9 gates passed" : "View detail")}
                               </div>
                             </td>
 
                             <td
-                              className="px-2.5 py-3 align-top text-right whitespace-nowrap text-[11px] tabular-nums text-slate-500"
+                              className="px-2.5 py-3 align-top text-right whitespace-nowrap text-[11px] tabular-nums text-slate-500 dark:text-zinc-400"
                               title={formatTimestampLocal(inc.last_material_update_at || inc.reported_date)}
                             >
                               <div className="inline-flex items-center justify-end gap-1">
@@ -1678,9 +1678,9 @@ export function CyberIncidentsClient() {
                               </div>
                             </td>
 
-                            <td className="px-2.5 py-3 pr-4 align-top text-[11px] text-slate-600">
+                            <td className="px-2.5 py-3 pr-4 align-top text-[11px] text-slate-600 dark:text-zinc-400">
                               {inc.active_claim?.active ? (
-                                <span className="inline-flex max-w-full items-center gap-1 truncate font-medium text-slate-800" title={inc.active_claim.claimed_by_name}>
+                                <span className="inline-flex max-w-full items-center gap-1 truncate font-medium text-slate-800 dark:text-zinc-200" title={inc.active_claim.claimed_by_name}>
                                   <UserCheck size={11} className="shrink-0" />
                                   <span className="truncate">{inc.active_claim.claimed_by_name}</span>
                                 </span>
@@ -1689,7 +1689,7 @@ export function CyberIncidentsClient() {
                                   {inc.outreach_workflow.owner_name}
                                 </span>
                               ) : (
-                                <span className="text-slate-400">Unclaimed</span>
+                                <span className="text-slate-400 dark:text-zinc-500">Unclaimed</span>
                               )}
                             </td>
                           </tr>
@@ -1705,10 +1705,10 @@ export function CyberIncidentsClient() {
           /* SOURCES & SYNC HEALTH TAB (Preserves registry + adds checkpoint attempt/success/counts) */
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-slate-600">
+              <div className="text-xs text-slate-600 dark:text-zinc-400">
                 {telemetry.sourcesHealthy} of {telemetry.sourcesActive} active feeds healthy · Checkpoints never advance on failed scrapes
               </div>
-              <Button size="sm" variant="outline" onClick={() => setShowAddSource((v) => !v)} className="gap-1.5 bg-white text-xs">
+              <Button size="sm" variant="outline" onClick={() => setShowAddSource((v) => !v)} className="gap-1.5 bg-white dark:bg-[#111114] text-xs">
                 <Plus size={14} /> Add Custom Feed
               </Button>
             </div>
@@ -1716,19 +1716,19 @@ export function CyberIncidentsClient() {
             {showAddSource && (
               <form
                 onSubmit={handleAddSource}
-                className="grid gap-2.5 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-6"
+                className="grid gap-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4 sm:grid-cols-6"
               >
                 <input
                   required
                   value={newSrcName}
                   onChange={(e) => setNewSrcName(e.target.value)}
                   placeholder="Feed name"
-                  className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs sm:col-span-2"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs sm:col-span-2"
                 />
                 <select
                   value={newSrcType}
                   onChange={(e) => setNewSrcType(e.target.value)}
-                  className="h-8 rounded-lg border border-slate-200 px-2 text-xs"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2 text-xs"
                 >
                   <option value="rss">RSS / Atom</option>
                   <option value="rss_query">News Query</option>
@@ -1740,26 +1740,26 @@ export function CyberIncidentsClient() {
                   value={newSrcUrl}
                   onChange={(e) => setNewSrcUrl(e.target.value)}
                   placeholder="https://example.com/feed.xml"
-                  className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs sm:col-span-2"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs sm:col-span-2"
                 />
                 <div className="flex items-center gap-2">
                   <input
                     value={newSrcCountry}
                     onChange={(e) => setNewSrcCountry(e.target.value)}
                     placeholder="US/IN"
-                    className="h-8 w-16 rounded-lg border border-slate-200 px-2 text-xs uppercase"
+                    className="h-8 w-16 rounded-lg border border-slate-200 dark:border-zinc-800 px-2 text-xs uppercase"
                   />
-                  <Button type="submit" size="sm" disabled={addingSource} className="bg-slate-900 text-xs text-white">
+                  <Button type="submit" size="sm" disabled={addingSource} className="bg-slate-900 dark:bg-white text-xs text-white dark:text-zinc-950">
                     {addingSource ? "..." : "Save"}
                   </Button>
                 </div>
               </form>
             )}
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114]">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500">
+                  <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[11px] text-slate-500 dark:text-zinc-400">
                     <tr>
                       <th className="px-4 py-2.5">Source</th>
                       <th className="px-3 py-2.5">Region</th>
@@ -1769,38 +1769,38 @@ export function CyberIncidentsClient() {
                       <th className="px-4 py-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                     {sources.map((s) => (
                       <tr key={s.id} className={!s.is_active ? "opacity-55" : ""}>
                         <td className="px-4 py-2.5">
-                          <div className="font-medium text-slate-900">{s.name}</div>
-                          <div className="max-w-md truncate text-[11px] text-slate-400">{s.url}</div>
+                          <div className="font-medium text-slate-900 dark:text-zinc-100">{s.name}</div>
+                          <div className="max-w-md truncate text-[11px] text-slate-400 dark:text-zinc-500">{s.url}</div>
                           {s.last_error && (
-                            <div className="mt-0.5 max-w-md truncate text-[11px] text-rose-700">{s.last_error}</div>
+                            <div className="mt-0.5 max-w-md truncate text-[11px] text-rose-700 dark:text-rose-300">{s.last_error}</div>
                           )}
                           {testResult?.id === s.id && (
-                            <div className={`mt-1 text-[11px] ${testResult.ok ? "text-emerald-700" : "text-rose-600"}`}>
+                            <div className={`mt-1 text-[11px] ${testResult.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600 dark:text-rose-400"}`}>
                               {testResult.text}
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 text-slate-600">{s.country_focus}</td>
-                        <td className="px-3 py-2.5 text-[11px] text-slate-600">
+                        <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{s.country_focus}</td>
+                        <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
                           <div>Attempt: {s.last_attempted_at ? formatRelativeTime(s.last_attempted_at) : "—"}</div>
                           <div>OK: {s.last_succeeded_at || s.last_ok_at ? formatRelativeTime(s.last_succeeded_at || s.last_ok_at) : "—"}</div>
                         </td>
-                        <td className="px-3 py-2.5 text-[11px] text-slate-600">
+                        <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
                           {s.last_item_count ?? "—"} / {s.last_unique_count ?? "—"}
                         </td>
                         <td className="px-3 py-2.5">
                           {!s.is_active ? (
-                            <span className="text-slate-400">Disabled</span>
+                            <span className="text-slate-400 dark:text-zinc-500">Disabled</span>
                           ) : s.fail_count >= 1 ? (
-                            <span className="inline-flex items-center gap-1 text-amber-800">
+                            <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
                               <AlertCircle size={12} /> Failures: {s.fail_count}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-emerald-700">
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
                               <CheckCircle2 size={12} /> Active
                             </span>
                           )}
@@ -1829,7 +1829,7 @@ export function CyberIncidentsClient() {
                               <button
                                 onClick={() => void handleDeleteSource(s)}
                                 aria-label={`Delete ${s.name}`}
-                                className="rounded p-1 text-slate-400 hover:text-rose-600"
+                                className="rounded p-1 text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400"
                               >
                                 <Trash2 size={13} />
                               </button>
@@ -1844,13 +1844,13 @@ export function CyberIncidentsClient() {
             </div>
 
             {runs.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <div className="mb-2 text-xs font-semibold text-slate-800">Recent Sync Log</div>
-                <div className="space-y-1.5 text-xs text-slate-600">
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
+                <div className="mb-2 text-xs font-semibold text-slate-800 dark:text-zinc-200">Recent Sync Log</div>
+                <div className="space-y-1.5 text-xs text-slate-600 dark:text-zinc-400">
                   {runs.slice(0, 8).map((r) => (
-                    <div key={r.id} className="flex items-center justify-between border-b border-slate-100 pb-1 last:border-0">
+                    <div key={r.id} className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-1 last:border-0">
                       <span>
-                        <strong className="uppercase text-slate-800">{r.run_type}</strong> · {formatRelativeTime(r.started_at)} ({r.status})
+                        <strong className="uppercase text-slate-800 dark:text-zinc-200">{r.run_type}</strong> · {formatRelativeTime(r.started_at)} ({r.status})
                       </span>
                       <span>
                         {r.run_type === "collect"

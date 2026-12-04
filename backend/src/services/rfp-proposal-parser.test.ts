@@ -10,6 +10,7 @@ import {
 } from "../lib/rfp-proposal-parser.js";
 import {
   analyzeProposalClausesMapPhase,
+  deterministicExtractProposalClauses,
   loadProposalCapabilitySnapshot,
   reduceProposalClausesToFit,
 } from "./rfp-proposal-reasoner.js";
@@ -645,4 +646,210 @@ test("analyzeOpportunityProposal enriches World Bank detail URLs via procnotices
   assert.equal(res.status, "completed");
   assert.ok(fetchedUrls.some((u) => u.includes("search.worldbank.org/api/v2/procnotices?format=json&id=OP00483086")));
   assert.ok(upsertedPages.some((p) => p.text.includes("State Data Centre 2.0") && p.text.includes("disaster recovery")));
+});
+
+test("Map-Reduce proposal guardrails downgrade hallucinated single-app dev/support fits and block zero-direct-fit DIRECT_BID fallthrough", async () => {
+  const snapshot = await loadProposalCapabilitySnapshot(null);
+
+  const evPages = [
+    {
+      page: 1,
+      text: "Design, Development, Deployment, Operation, and Maintenance of E-Mobility Portal and App (EV charging). Continuous monitoring and resilience assurance of the EV portal and app.",
+    },
+  ];
+  const evSecs = splitProposalIntoSections(evPages, { docName: "EV-Portal.pdf" });
+  const evBatches = buildProposalAnalysisBatches(evSecs);
+  const evMap = await analyzeProposalClausesMapPhase({
+    batches: evBatches,
+    sections: evSecs,
+    pages: evPages,
+    country: "IN",
+    rawLanguage: "en",
+    opportunityTitle: "Design, Development, Deployment, Operation, and Maintenance of E-Mobility Portal and App (EV charging) for the State of West Bengal",
+    buyerOrg: "World Bank / WBEDGM",
+    sourceUrl: "https://projects.worldbank.org/opp/1",
+    snapshot,
+    customLlmFn: async () => ({
+      clauses: [
+        {
+          clause_id: "EV-1",
+          section_ref: "Document Overview",
+          page_number: 1,
+          requirement: "Operation of the E-Mobility Portal and app, including continuous monitoring and resilience assurance.",
+          source_quote: "Continuous monitoring and resilience assurance of the EV portal and app",
+          category: "observability_soc",
+          mandatory: true,
+          fit_status: "direct_fit",
+          matched_capabilities: ["Unified Observability"],
+          how_meshdefend_fits: "Monitors EV portal.",
+        },
+      ],
+    }),
+  });
+  assert.equal(evMap.clauses[0]?.fit_status, "out_of_scope");
+
+  const evReduced = reduceProposalClausesToFit({
+    clauses: evMap.clauses,
+    country: "IN",
+    rawLanguage: "en",
+    opportunityTitle: "Design, Development, Deployment, Operation, and Maintenance of E-Mobility Portal and App (EV charging) for the State of West Bengal",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://projects.worldbank.org/opp/1",
+    aggregatorUrl: "",
+    combinedRawText: evPages[0]!.text,
+    capabilitiesVersion: snapshot.capabilitiesVersion,
+    docSha256Bundle: "ev-1",
+    docsRead: 1,
+    docsTotal: 1,
+    pagesRead: 1,
+    sectionsParsed: evSecs.length,
+  });
+  assert.equal(evReduced.fit_route, "ARCHIVED_NO_FIT");
+  assert.ok(evReduced.fit_score <= 20);
+
+  // Offline deterministic extractor on L1 helpdesk / past-performance eligibility never falls through to DIRECT_BID
+  const l1Pages = [
+    {
+      page: 1,
+      text: "Post-go-live L1 application support, helpdesk, user assistance and training services. Bidder must submit 3 relevant past performance contracts and earnest money deposit.",
+    },
+  ];
+  const l1Secs = splitProposalIntoSections(l1Pages, { docName: "CDAC-L1.pdf" });
+  const l1Clauses = deterministicExtractProposalClauses({
+    sections: l1Secs,
+    pages: l1Pages,
+    sourceUrl: "https://eprocure.gov.in/cdac-1",
+    rawLanguage: "en",
+    snapshot,
+    opportunityTitle: "SELECTION OF AGENCY FOR POST-GO-LIVE L1 APPLICATION SUPPORT, HELPDESK, USER ASSISTANCE AND TRAINING SERVICES",
+  });
+  const l1Reduced = reduceProposalClausesToFit({
+    clauses: l1Clauses,
+    country: "IN",
+    rawLanguage: "en",
+    opportunityTitle: "SELECTION OF AGENCY FOR POST-GO-LIVE L1 APPLICATION SUPPORT, HELPDESK, USER ASSISTANCE AND TRAINING SERVICES",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://eprocure.gov.in/cdac-1",
+    aggregatorUrl: "",
+    combinedRawText: l1Pages[0]!.text,
+    capabilitiesVersion: snapshot.capabilitiesVersion,
+    docSha256Bundle: "l1-1",
+    docsRead: 1,
+    docsTotal: 1,
+    pagesRead: 1,
+    sectionsParsed: l1Secs.length,
+  });
+  assert.equal(l1Reduced.fit_route, "ARCHIVED_NO_FIT");
+
+  // Single partial_cosell clause with 0 direct_fit clauses can never default to DIRECT_BID
+  const partialOnlyReduced = reduceProposalClausesToFit({
+    clauses: [
+      {
+        clause_id: "SEC-ONLY",
+        category: "observability_soc",
+        requirement: "Provide multi-vendor telemetry feeds to enterprise SIEM.",
+        mandatory: true,
+        raw_language: "en",
+        citations: [],
+        section_ref: "Scope",
+        doc_name: "soc.pdf",
+        page_number: 1,
+        fit_status: "partial_cosell",
+        matched_capabilities: ["Unified Observability"],
+        how_meshdefend_fits: "Correlates telemetry with existing SIEM.",
+        gap_or_boundary: "",
+        confidence: "medium",
+        quote_verified: true,
+      },
+    ],
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "Enterprise Telemetry Integration Support",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://sam.gov/opp/soc-1",
+    aggregatorUrl: "",
+    combinedRawText: "Provide multi-vendor telemetry feeds to enterprise SIEM.",
+    capabilitiesVersion: snapshot.capabilitiesVersion,
+    docSha256Bundle: "soc-1",
+    docsRead: 1,
+    docsTotal: 1,
+    pagesRead: 1,
+    sectionsParsed: 1,
+  });
+  assert.notEqual(partialOnlyReduced.fit_route, "DIRECT_BID");
+  assert.equal(partialOnlyReduced.fit_route, "MSP_PARTNER_COSELL");
+
+  // System prompt passed to Gemini/LLM includes MeshDefend Core KB + workspace kbHighlights
+  let seenSystemPrompt = "";
+  const kbSnapshot = {
+    ...snapshot,
+    kbHighlights: ["MeshDefend | External-Facing Marketing Knowledge Base: ResOC complements existing SOC and backup tools."],
+  };
+  await analyzeProposalClausesMapPhase({
+    batches: evBatches,
+    sections: evSecs,
+    pages: evPages,
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "Enterprise DR Test",
+    buyerOrg: "Test Org",
+    sourceUrl: "https://sam.gov/opp/kb-check",
+    snapshot: kbSnapshot,
+    customLlmFn: async ({ systemPrompt }) => {
+      seenSystemPrompt = systemPrompt;
+      return { clauses: [] };
+    },
+  });
+  assert.match(seenSystemPrompt, /Agent Mesh/);
+  assert.match(seenSystemPrompt, /ResOC/);
+  assert.match(seenSystemPrompt, /PMVC/);
+  assert.match(seenSystemPrompt, /Verified Workspace Knowledge Base Excerpts/);
+  assert.match(seenSystemPrompt, /ResOC complements existing SOC/);
+
+  // Coerce stringified page_number (e.g. "3" or "Page 3") returned by Gemini instead of failing Zod validation
+  const drPages = [
+    {
+      page: 3,
+      text: "Continuous business resilience and automated disaster recovery orchestration across petabytes of multi-cloud infrastructure.",
+    },
+  ];
+  const drSecs = splitProposalIntoSections(drPages, { docName: "DR-RFP.pdf" });
+  const drBatches = buildProposalAnalysisBatches(drSecs);
+  const pageCoerceMap = await analyzeProposalClausesMapPhase({
+    batches: drBatches,
+    sections: drSecs,
+    pages: drPages,
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "Enterprise Continuous Business Resilience & DR Orchestration",
+    buyerOrg: "Enterprise Treasury",
+    sourceUrl: "https://sam.gov/opp/dr-page-coerce",
+    snapshot: kbSnapshot,
+    customLlmFn: async () => ({
+      clauses: [
+        {
+          clause_id: "DR-3.1",
+          section_ref: "Section 3.1",
+          doc_name: "DR-RFP.pdf",
+          page_number: "3",
+          requirement: "Continuous business resilience and automated disaster recovery orchestration across petabytes.",
+          source_quote:
+            "Continuous business resilience and automated disaster recovery orchestration across petabytes of multi-cloud infrastructure.",
+          category: "resilience_dr",
+          mandatory: true,
+          fit_status: "direct_fit",
+          matched_capabilities: ["Unified Observability"],
+          how_meshdefend_fits: "Agent Mesh orchestrates recovery readiness across hybrid multi-cloud estates.",
+          gap_or_boundary: "",
+          confidence: "high",
+        },
+      ],
+    }),
+  });
+  assert.equal(pageCoerceMap.warnings.length, 0);
+  assert.equal(pageCoerceMap.clauses.length, 1);
+  assert.equal(pageCoerceMap.clauses[0]?.page_number, 3);
 });

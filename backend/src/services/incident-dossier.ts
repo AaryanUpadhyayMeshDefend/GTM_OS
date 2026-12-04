@@ -13,6 +13,7 @@ import {
   stripReasoningBlocks,
 } from "../lib/llm.js";
 import { normalizeIncidentCountry, normalizeVictimName, stripHtmlToSnippet } from "../lib/incident-utils.js";
+import { hasExplicitNoOperationalDisruption, stripNegatedOperationalClauses } from "../lib/incident-qualification.js";
 import { validatePublicHttpsUrl } from "./blog-crawler.js";
 import { loadCapabilityRegistry, recomputeIncidentQualification } from "./incident-qualification-service.js";
 
@@ -1012,13 +1013,17 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
 
   // Derive v2 structured fields from Deep Brief output so sales queue & qualification stay in sync
   const rawDisruption = parsed.disruption_downtime.trim();
-  const isDisruptionConfirmedNone = /\b(?:production|operations|services|tablets)\s+(?:continued|can\s+continue\s+to\s+be\s+used)\s+normally\b|\bno\s+(?:operational\s+)?(?:outage|disruption|impact)\b|\bfinancial\s+loss\s+rather\s+than\s+(?:a\s+)?(?:service\s+)?outage\b/i.test(
+  const isDisruptionConfirmedNone = hasExplicitNoOperationalDisruption(
     `${rawDisruption} ${parsed.verified_attack_facts}`,
   );
   const isDisruptionNotConfirmed = /^NOT\s+CONFIRMED/i.test(rawDisruption);
+  const positiveDisruption = stripNegatedOperationalClauses(rawDisruption);
+  const isIodaPingOnly =
+    /\b(?:ioda|inetintel\.cc\.gatech\.edu)\b/i.test(`${cleanOfficialUrl || ""} ${parsed.verified_attack_facts} ${inc.summary}`) &&
+    !/\b(erp|sap|clinical|core\s+banking|billing\s+api|backup|disaster\s+recovery)\b/i.test(positiveDisruption);
   const derivedImpactStatus = isDisruptionConfirmedNone
     ? "EXPLICITLY_NONE"
-    : !isDisruptionNotConfirmed && /\b(offline|outage|disrupt|halt|down|unavailable|degrad|suspended|erp|clinical)\b/i.test(rawDisruption)
+    : !isDisruptionNotConfirmed && /\b(offline|outage|disrupt|halt|down|unavailable|degrad|suspended|erp|clinical)\b/i.test(positiveDisruption)
       ? "CONFIRMED"
       : isDisruptionNotConfirmed
         ? "UNKNOWN"
@@ -1034,7 +1039,8 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
 
   const rawResocFit = (parsed.resoc_operational_fit || "").trim();
   const cleanResocFit =
-    isDisruptionConfirmedNone && !/\b(backup|disaster recovery|resilience\s+initiative|critical[- ]service\s+mapping)\b/i.test(rawResocFit)
+    (isDisruptionConfirmedNone && !/\b(backup|disaster recovery|resilience\s+initiative|critical[- ]service\s+mapping)\b/i.test(rawResocFit)) ||
+    isIodaPingOnly
       ? ""
       : rawResocFit;
 

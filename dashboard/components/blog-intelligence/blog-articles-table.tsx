@@ -120,12 +120,14 @@ export function BlogArticlesTable({
     return result;
   }, [articles, categoryFilter, dateFilter, searchTerm, sortField, sortOrder]);
 
-  const pagedData = useMemo(() => {
-    const start = pageIndex * pageSize;
-    return filteredData.slice(start, start + pageSize);
-  }, [filteredData, pageIndex]);
+  const filteredLength = filteredData.length;
+  const totalPages = Math.max(1, Math.ceil(filteredLength / pageSize));
+  const safePageIndex = Math.min(pageIndex, totalPages - 1);
 
-  const totalPages = Math.max(1, Math.ceil(filteredData.length / pageSize));
+  const pagedData = useMemo(() => {
+    const start = safePageIndex * pageSize;
+    return filteredData.slice(start, start + pageSize);
+  }, [filteredData, safePageIndex, pageSize]);
 
   const toggleSelectAll = (checked: boolean) => {
     if (checked) {
@@ -155,7 +157,7 @@ export function BlogArticlesTable({
             }
             onChange={(e) => toggleSelectAll(e.target.checked)}
             aria-label="Select all articles"
-            className="size-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
+            className="size-3.5 rounded border-slate-300 dark:border-zinc-700 accent-slate-900 cursor-pointer"
           />
         ),
         cell: ({ row }) => (
@@ -167,7 +169,7 @@ export function BlogArticlesTable({
               toggleSelectOne(row.original.id);
             }}
             aria-label={`Select ${row.original.title}`}
-            className="size-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
+            className="size-3.5 rounded border-slate-300 dark:border-zinc-700 accent-slate-900 cursor-pointer"
           />
         ),
       },
@@ -177,25 +179,27 @@ export function BlogArticlesTable({
           <button
             type="button"
             onClick={() => handleSort("date")}
-            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+            className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer group"
           >
             <span>Published</span>
             {sortField === "date" ? (
               sortOrder === "asc" ? (
-                <ArrowUp size={11} className="text-slate-900" />
+                <ArrowUp size={11} className="text-slate-900 dark:text-zinc-100" />
               ) : (
-                <ArrowDown size={11} className="text-slate-900" />
+                <ArrowDown size={11} className="text-slate-900 dark:text-zinc-100" />
               )
             ) : (
-              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+              <ArrowUpDown size={10} className="text-slate-300 dark:text-zinc-600 group-hover:text-slate-500 dark:group-hover:text-zinc-300 opacity-60" />
             )}
           </button>
         ),
         cell: ({ row }) => {
           const date = new Date(row.original.published_at);
           return (
-            <span className="text-slate-400 whitespace-nowrap text-[11px] font-mono">
-              {date.toLocaleDateString("en-IN", { month: "short", day: "2-digit" })}
+            <span className="text-slate-400 dark:text-zinc-500 whitespace-nowrap text-[11px] font-mono">
+              {Number.isNaN(date.getTime())
+                ? "—"
+                : date.toLocaleDateString("en-IN", { month: "short", day: "2-digit" })}
             </span>
           );
         },
@@ -206,22 +210,22 @@ export function BlogArticlesTable({
           <button
             type="button"
             onClick={() => handleSort("source")}
-            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+            className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer group"
           >
             <span>Source</span>
             {sortField === "source" ? (
               sortOrder === "asc" ? (
-                <ArrowUp size={11} className="text-slate-900" />
+                <ArrowUp size={11} className="text-slate-900 dark:text-zinc-100" />
               ) : (
-                <ArrowDown size={11} className="text-slate-900" />
+                <ArrowDown size={11} className="text-slate-900 dark:text-zinc-100" />
               )
             ) : (
-              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+              <ArrowUpDown size={10} className="text-slate-300 dark:text-zinc-600 group-hover:text-slate-500 dark:group-hover:text-zinc-300 opacity-60" />
             )}
           </button>
         ),
         cell: ({ row }) => (
-          <span className="inline-flex items-center rounded border border-slate-200/70 bg-slate-100/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+          <span className="inline-flex items-center rounded border border-slate-200/70 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-800/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-zinc-300">
             {row.original.domain}
           </span>
         ),
@@ -232,17 +236,17 @@ export function BlogArticlesTable({
           <button
             type="button"
             onClick={() => handleSort("title")}
-            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+            className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer group"
           >
             <span>Article Title & Synthesis</span>
             {sortField === "title" ? (
               sortOrder === "asc" ? (
-                <ArrowUp size={11} className="text-slate-900" />
+                <ArrowUp size={11} className="text-slate-900 dark:text-zinc-100" />
               ) : (
-                <ArrowDown size={11} className="text-slate-900" />
+                <ArrowDown size={11} className="text-slate-900 dark:text-zinc-100" />
               )
             ) : (
-              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+              <ArrowUpDown size={10} className="text-slate-300 dark:text-zinc-600 group-hover:text-slate-500 dark:group-hover:text-zinc-300 opacity-60" />
             )}
           </button>
         ),
@@ -254,17 +258,17 @@ export function BlogArticlesTable({
               onClick={() => onSelectArticle(item)}
             >
               <div className="flex items-center gap-2">
-                <span className="truncate text-xs font-medium text-slate-900 group-hover:text-blue-600 transition-colors">
+                <span className="truncate text-xs font-medium text-slate-900 dark:text-zinc-100 group-hover:text-blue-600 transition-colors">
                   {item.title}
                 </span>
                 {item.is_saved && (
-                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.2 text-[9px] font-medium text-slate-700 border border-slate-200">
+                  <span className="shrink-0 rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.2 text-[9px] font-medium text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800">
                     Saved
                   </span>
                 )}
               </div>
               {item.summary && (
-                <p className="line-clamp-1 text-[11px] text-slate-500 mt-0.5">
+                <p className="line-clamp-1 text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
                   {item.summary}
                 </p>
               )}
@@ -276,7 +280,7 @@ export function BlogArticlesTable({
         accessorKey: "author",
         header: "Author",
         cell: ({ row }) => (
-          <span className="truncate block max-w-[130px] text-slate-500 text-[11px]">
+          <span className="truncate block max-w-[130px] text-slate-500 dark:text-zinc-400 text-[11px]">
             {row.original.author}
           </span>
         ),
@@ -287,22 +291,22 @@ export function BlogArticlesTable({
           <button
             type="button"
             onClick={() => handleSort("reading_time")}
-            className="flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer group"
+            className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer group"
           >
             <span>Read</span>
             {sortField === "reading_time" ? (
               sortOrder === "asc" ? (
-                <ArrowUp size={11} className="text-slate-900" />
+                <ArrowUp size={11} className="text-slate-900 dark:text-zinc-100" />
               ) : (
-                <ArrowDown size={11} className="text-slate-900" />
+                <ArrowDown size={11} className="text-slate-900 dark:text-zinc-100" />
               )
             ) : (
-              <ArrowUpDown size={10} className="text-slate-300 group-hover:text-slate-500 opacity-60" />
+              <ArrowUpDown size={10} className="text-slate-300 dark:text-zinc-600 group-hover:text-slate-500 dark:group-hover:text-zinc-300 opacity-60" />
             )}
           </button>
         ),
         cell: ({ row }) => (
-          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-mono">
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 dark:text-zinc-500 font-mono">
             <Clock size={11} /> {row.original.reading_time_minutes}m
           </span>
         ),
@@ -322,12 +326,12 @@ export function BlogArticlesTable({
                 }}
                 className={`grid size-7 place-items-center rounded-md transition-colors ${
                   item.is_saved
-                    ? "text-slate-900 hover:bg-slate-100"
-                    : "text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    ? "text-slate-900 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                    : "text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-700 dark:hover:text-zinc-200"
                 }`}
                 title={item.is_saved ? "Remove bookmark" : "Save to library"}
               >
-                <Bookmark size={13} className={item.is_saved ? "fill-slate-900" : ""} />
+                <Bookmark size={13} className={item.is_saved ? "fill-slate-900 dark:fill-zinc-100" : ""} />
               </button>
               <button
                 type="button"
@@ -335,7 +339,7 @@ export function BlogArticlesTable({
                   e.stopPropagation();
                   onSelectArticle(item);
                 }}
-                className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="grid size-7 place-items-center rounded-md text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-700 dark:hover:text-zinc-200"
                 title="Read article drawer"
               >
                 <BookOpen size={13} />
@@ -359,13 +363,13 @@ export function BlogArticlesTable({
   return (
     <div className="space-y-3 relative pb-16">
       {/* Table Toolbar */}
-      <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 shadow-2xs space-y-2.5">
+      <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2.5 shadow-2xs space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Search */}
           <div className="relative flex-1 min-w-[240px] max-w-md">
             <Search
               size={13}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
             />
             <input
               type="text"
@@ -375,17 +379,17 @@ export function BlogArticlesTable({
                 setPageIndex(0);
               }}
               placeholder="Search titles, authors, keywords..."
-              className="h-8.5 w-full rounded-md border border-slate-200 bg-white pl-9 pr-12 text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 focus:ring-1 focus:ring-slate-400"
+              className="h-8.5 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] pl-9 pr-12 text-xs text-slate-900 dark:text-zinc-100 outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-slate-400 dark:focus:border-zinc-600 focus:ring-1 focus:ring-slate-400"
             />
-            <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-mono text-slate-400">
+            <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 text-[9px] font-mono text-slate-400 dark:text-zinc-500">
               ⌘K
             </kbd>
           </div>
 
           {/* Sorting Dropdown */}
-          <div className="flex items-center gap-1.5 rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-2xs">
-            <ArrowUpDown size={12} className="text-slate-400 shrink-0" />
-            <span className="text-[11px] text-slate-500 font-medium">Sort:</span>
+          <div className="flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-300 shadow-2xs">
+            <ArrowUpDown size={12} className="text-slate-400 dark:text-zinc-500 shrink-0" />
+            <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">Sort:</span>
             <select
               value={`${sortField}-${sortOrder}`}
               onChange={(e) => {
@@ -395,7 +399,7 @@ export function BlogArticlesTable({
                 setPageIndex(0);
               }}
               aria-label="Sort articles"
-              className="bg-transparent text-xs font-medium text-slate-800 outline-none cursor-pointer pr-1"
+              className="bg-transparent text-xs font-medium text-slate-800 dark:text-zinc-200 outline-none cursor-pointer pr-1"
             >
               <option value="date-desc">Newest First</option>
               <option value="date-asc">Oldest First</option>
@@ -409,9 +413,9 @@ export function BlogArticlesTable({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-2">
           {/* Date Range Filter */}
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-[#FAFAFB] p-0.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5">
             {[
               { id: "all", label: "Last 3 Months" },
               { id: "past-month", label: "Past Month (30d)" },
@@ -427,8 +431,8 @@ export function BlogArticlesTable({
                 }}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                   dateFilter === pill.id
-                    ? "bg-[#EEF2FF] text-[#4F46E5] font-semibold"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                 }`}
               >
                 {pill.label}
@@ -437,7 +441,7 @@ export function BlogArticlesTable({
           </div>
 
           {/* Filter Segmented Control */}
-          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-[#FAFAFB] p-0.5">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5">
             {[
               { id: "all", label: `All Feeds (${articles.length})` },
               { id: "competitor", label: "Competitors" },
@@ -453,8 +457,8 @@ export function BlogArticlesTable({
                 }}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                   categoryFilter === pill.id
-                    ? "bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04)] font-semibold"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)] font-semibold"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                 }`}
               >
                 {pill.label}
@@ -465,14 +469,14 @@ export function BlogArticlesTable({
       </div>
 
       {/* High-Density Data Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr
                   key={headerGroup.id}
-                  className="border-b border-slate-100 bg-[#FAFAFB] text-[11px] font-semibold text-slate-400 uppercase tracking-wider"
+                  className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider"
                 >
                   {headerGroup.headers.map((header) => (
                     <th
@@ -485,10 +489,10 @@ export function BlogArticlesTable({
                 </tr>
               ))}
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
               {table.getRowModel().rows.length === 0 ? (
                 <tr>
-                  <td colSpan={columns.length} className="px-4 py-8 text-center text-xs text-slate-400">
+                  <td colSpan={columns.length} className="px-4 py-8 text-center text-xs text-slate-400 dark:text-zinc-500">
                     No articles found matching your query.
                   </td>
                 </tr>
@@ -496,8 +500,8 @@ export function BlogArticlesTable({
                 table.getRowModel().rows.map((row) => (
                   <tr
                     key={row.id}
-                    className={`hover:bg-slate-50/70 transition-colors ${
-                      selectedIds.has(row.original.id) ? "bg-[#EEF2FF]/60" : ""
+                    className={`hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors ${
+                      selectedIds.has(row.original.id) ? "bg-[#EEF2FF]/60 dark:bg-indigo-500/15" : ""
                     }`}
                   >
                     {row.getAllCells().map((cell) => (
@@ -516,21 +520,21 @@ export function BlogArticlesTable({
         </div>
 
         {/* Pagination Bar */}
-        <div className="flex items-center justify-between border-t border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-500">
+        <div className="flex items-center justify-between border-t border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-500 dark:text-zinc-400">
           <div>
             Showing{" "}
-            <span className="font-medium text-slate-700">
+            <span className="font-medium text-slate-700 dark:text-zinc-300">
               {pagedData.length}
             </span>{" "}
             of{" "}
-            <span className="font-medium text-slate-700">
+            <span className="font-medium text-slate-700 dark:text-zinc-300">
               {filteredData.length}
             </span>{" "}
             articles
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
               <span>Per page:</span>
               <select
                 value={pageSize}
@@ -538,7 +542,7 @@ export function BlogArticlesTable({
                   setPageSize(Number(e.target.value));
                   setPageIndex(0);
                 }}
-                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 outline-none"
+                className="rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-zinc-300 outline-none"
               >
                 <option value={15}>15</option>
                 <option value={25}>25</option>
@@ -551,22 +555,22 @@ export function BlogArticlesTable({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={pageIndex <= 0}
-                onClick={() => setPageIndex((p) => p - 1)}
-                className="h-7 w-7 p-0 border-slate-200"
+                disabled={safePageIndex <= 0}
+                onClick={() => setPageIndex(Math.max(0, safePageIndex - 1))}
+                className="h-7 w-7 p-0 border-slate-200 dark:border-zinc-800"
                 aria-label="Previous page"
               >
                 <ChevronLeft size={13} />
               </Button>
-              <span className="text-[11px] font-mono text-slate-500">
-                {pageIndex + 1} / {totalPages}
+              <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                {safePageIndex + 1} / {totalPages}
               </span>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={pageIndex >= totalPages - 1}
-                onClick={() => setPageIndex((p) => p + 1)}
-                className="h-7 w-7 p-0 border-slate-200"
+                disabled={safePageIndex >= totalPages - 1}
+                onClick={() => setPageIndex(Math.min(totalPages - 1, safePageIndex + 1))}
+                className="h-7 w-7 p-0 border-slate-200 dark:border-zinc-800"
                 aria-label="Next page"
               >
                 <ChevronRight size={13} />
@@ -578,8 +582,8 @@ export function BlogArticlesTable({
 
       {/* Floating Multi-Select Bottom Action Dock */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3.5 rounded-full border border-slate-800 bg-slate-900/95 px-4.5 py-2 text-white shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-150">
-          <div className="flex items-center gap-2 pr-2 border-r border-slate-700">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3.5 rounded-full border border-slate-800 dark:border-zinc-700 bg-slate-900/95 dark:bg-zinc-900/95 px-4.5 py-2 text-white shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-150">
+          <div className="flex items-center gap-2 pr-2 border-r border-slate-700 dark:border-zinc-700">
             <span className="size-2 rounded-full bg-emerald-400"></span>
             <span className="text-xs font-medium text-slate-200">
               <strong className="text-white font-semibold">{selectedIds.size}</strong> selected
@@ -588,8 +592,8 @@ export function BlogArticlesTable({
 
           <div className="flex items-center gap-2">
             <Link
-              href={`/blog-intelligence/draft?ref=${selectedRefParams}`}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1 text-xs font-semibold text-slate-950 hover:bg-slate-100 transition-colors shadow-2xs"
+              href={`/blog-intelligence/create-blog?ref=${selectedRefParams}`}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#111114] px-4 py-1 text-xs font-semibold text-slate-950 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors shadow-2xs"
             >
               <PenSquare size={13} />
               Draft Selected
@@ -598,7 +602,7 @@ export function BlogArticlesTable({
             <button
               type="button"
               onClick={() => onSelectionChange(new Set())}
-              className="text-xs text-slate-400 hover:text-white px-2 py-1 transition-colors"
+              className="text-xs text-slate-400 dark:text-zinc-500 hover:text-white px-2 py-1 transition-colors"
             >
               Clear
             </button>

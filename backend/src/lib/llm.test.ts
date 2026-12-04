@@ -6,7 +6,12 @@ import {
   groqApiKeys,
   groqClientConfigs,
   invokeWithGroqCooldown,
+  isRfpLlmConfigured,
   normalizeChatRateLimitError,
+  resetRfpGeminiCooldownForTest,
+  resolveRfpGeminiConfig,
+  rfpGeminiApiKeys,
+  runRfpModelWithFallback,
   structuredOutputSchema,
   trimChatHistoryForBudget,
 } from "./llm.js";
@@ -103,4 +108,90 @@ test("Chat history budget keeps latest prompt prefix and enforces maxHistoryChar
   });
   assert.equal(attempts, 2);
   assert.equal(recovered, "ok");
+});
+
+test("RFP LLM uses gemini-3.5-flash-lite first with Groq fallback without affecting other modules", async () => {
+  resetRfpGeminiCooldownForTest();
+  const env: NodeJS.ProcessEnv = {
+    LLM_CHAT_PROVIDER: "groq",
+    GROQ_API_KEY: "groq-only-key",
+    RFP_GEMINI_API_KEY: "rfp-gemini-key",
+  };
+
+  // Non-RFP routes continue using Groq even when RFP_GEMINI_API_KEY is present
+  assert.deepEqual(chatClientConfig(env, "qwen/qwen3.8-27b"), {
+    apiKey: "groq-only-key",
+    baseURL: "https://api.groq.com/openai/v1",
+  });
+  assert.deepEqual(resolveRfpGeminiConfig(env), {
+    apiKey: "rfp-gemini-key",
+    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-3.5-flash-lite",
+  });
+  assert.equal(isRfpLlmConfigured({ RFP_GEMINI_API_KEY: "rfp-gemini-key" }), true);
+
+  // Primary succeeds on Gemini without touching Groq
+  const providersCalled1: string[] = [];
+  const res1 = await runRfpModelWithFallback(
+    { groqModel: "openai/gpt-oss-120b", env },
+    async (cfg) => {
+      providersCalled1.push(`${cfg.provider}:${cfg.model}`);
+      return { ok: true, used: cfg.provider };
+    },
+  );
+  assert.deepEqual(providersCalled1, ["gemini:gemini-3.5-flash-lite"]);
+  assert.equal(res1.used, "gemini");
+
+  // Gemini error triggers immediate seamless fallback to Groq & sets cooldown
+  const providersCalled2: string[] = [];
+  const res2 = await runRfpModelWithFallback(
+    { groqModel: "openai/gpt-oss-120b", env },
+    async (cfg) => {
+      providersCalled2.push(`${cfg.provider}:${cfg.model}`);
+      if (cfg.provider === "gemini") {
+        throw new Error("429 RESOURCE_EXHAUSTED: Quota exceeded per day");
+      }
+      return { ok: true, used: cfg.provider };
+    },
+  );
+  assert.deepEqual(providersCalled2, ["gemini:gemini-3.5-flash-lite", "groq:openai/gpt-oss-120b"]);
+  assert.equal(res2.used, "groq");
+
+  // During active cooldown, subsequent call skips Gemini cleanly and uses Groq directly
+  const providersCalled3: string[] = [];
+  const res3 = await runRfpModelWithFallback(
+    { groqModel: "openai/gpt-oss-120b", env },
+    async (cfg) => {
+      providersCalled3.push(`${cfg.provider}:${cfg.model}`);
+      return { ok: true, used: cfg.provider };
+    },
+  );
+  assert.deepEqual(providersCalled3, ["groq:openai/gpt-oss-120b"]);
+  assert.equal(res3.used, "groq");
+
+  // Multi-key pool round-robins across RFP_GEMINI_API_KEY..3 and fails over sequentially before Groq
+  resetRfpGeminiCooldownForTest();
+  const multiEnv: NodeJS.ProcessEnv = {
+    LLM_CHAT_PROVIDER: "groq",
+    GROQ_API_KEY: "groq-only-key",
+    RFP_GEMINI_API_KEY: "gem-key-1",
+    RFP_GEMINI_API_KEY_2: "gem-key-2",
+    RFP_GEMINI_API_KEY_3: "gem-key-3",
+  };
+  assert.deepEqual(rfpGeminiApiKeys(multiEnv), ["gem-key-1", "gem-key-2", "gem-key-3"]);
+
+  const failoverSequence: string[] = [];
+  const multiRes = await runRfpModelWithFallback(
+    { groqModel: "openai/gpt-oss-120b", offset: 0, env: multiEnv },
+    async (cfg) => {
+      failoverSequence.push(`${cfg.provider}:${cfg.apiKey}`);
+      if (cfg.apiKey === "gem-key-1" || cfg.apiKey === "gem-key-2") {
+        throw new Error("429 RESOURCE_EXHAUSTED");
+      }
+      return { used: cfg.apiKey };
+    },
+  );
+  assert.deepEqual(failoverSequence, ["gemini:gem-key-1", "gemini:gem-key-2", "gemini:gem-key-3"]);
+  assert.equal(multiRes.used, "gem-key-3");
+  resetRfpGeminiCooldownForTest();
 });

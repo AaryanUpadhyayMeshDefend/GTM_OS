@@ -572,6 +572,137 @@ export async function runWithGroqPool<T>(
   throw normalizeChatRateLimitError(lastErr);
 }
 
+export const RFP_GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const RFP_GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
+const rfpGeminiCooldowns = new Map<string, number>();
+let rfpGeminiCursor = 0;
+
+export function resetRfpGeminiCooldownForTest() {
+  rfpGeminiCooldowns.clear();
+  rfpGeminiCursor = 0;
+}
+
+export function rfpGeminiApiKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+  const numbered = Object.keys(env)
+    .map((k) => {
+      const m = k.match(/^RFP_GEMINI_API_KEY_(\d+)$/);
+      return m ? { idx: Number.parseInt(m[1], 10), val: env[k] } : null;
+    })
+    .filter((x): x is { idx: number; val: string | undefined } => x !== null && Number.isFinite(x.idx))
+    .sort((a, b) => a.idx - b.idx)
+    .map((x) => x.val);
+
+  const raw = [
+    env.RFP_GEMINI_API_KEY,
+    ...numbered,
+    ...(env.RFP_GEMINI_API_KEYS ? env.RFP_GEMINI_API_KEYS.split(",") : []),
+    ...(env.RFP_GEMINI_KEYS ? env.RFP_GEMINI_KEYS.split(",") : []),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const key = (item ?? "").trim();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+export function rfpGeminiClientConfigs(
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ apiKey: string; baseURL: string; model: string }> {
+  const keys = rfpGeminiApiKeys(env);
+  if (keys.length === 0) return [];
+  const model = (env.RFP_GEMINI_MODEL ?? RFP_GEMINI_DEFAULT_MODEL).trim() || RFP_GEMINI_DEFAULT_MODEL;
+  const baseURL = (env.RFP_GEMINI_BASE_URL ?? RFP_GEMINI_OPENAI_BASE_URL).trim().replace(/\/+$/, "");
+  return keys.map((apiKey) => ({ apiKey, baseURL, model }));
+}
+
+export function resolveRfpGeminiConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): { apiKey: string; baseURL: string; model: string } | null {
+  return rfpGeminiClientConfigs(env)[0] ?? null;
+}
+
+export function isRfpLlmConfigured(
+  env: NodeJS.ProcessEnv = process.env,
+  groqFallbackModel = modelFor("fast"),
+): boolean {
+  return rfpGeminiClientConfigs(env).length > 0 || chatClientConfig(env, groqFallbackModel) !== null;
+}
+
+function classifyRfpGeminiCooldownMs(err: unknown): number {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const status = (err as any)?.status ?? (err as any)?.lc_error_code;
+  if (
+    status === 401 ||
+    status === 403 ||
+    status === 404 ||
+    /\b(401|403|404)\b|not available to new users|api[_\s-]*key|per day|daily|RPD/i.test(msg)
+  ) {
+    return 10 * 60_000;
+  }
+  if (status === 429 || /429|RESOURCE_EXHAUSTED|quota|rate[_\s-]*limit|500|502|503|504|timeout/i.test(msg)) {
+    return 60_000;
+  }
+  return 15_000;
+}
+
+/**
+ * RFP-only LLM runner: round-robins and fails over across all configured Gemini keys
+ * (`RFP_GEMINI_API_KEY`, `RFP_GEMINI_API_KEY_2..N`, `RFP_GEMINI_API_KEYS`) using `gemini-3.5-flash-lite`,
+ * and automatically falls back to Groq (`runWithGroqPool`) if every Gemini key fails or cools down.
+ */
+export async function runRfpModelWithFallback<T>(
+  options: {
+    groqModel: string;
+    groqFallbackModels?: string[];
+    offset?: number;
+    env?: NodeJS.ProcessEnv;
+  },
+  fn: (cfg: { apiKey: string; baseURL: string; model: string; provider: "gemini" | "groq" }) => Promise<T>,
+): Promise<T> {
+  const env = options.env ?? process.env;
+  const geminiCfgs = rfpGeminiClientConfigs(env);
+
+  if (geminiCfgs.length > 0) {
+    const start = ((options.offset ?? rfpGeminiCursor++) % geminiCfgs.length + geminiCfgs.length) % geminiCfgs.length;
+    const ordered = Array.from({ length: geminiCfgs.length }, (_, i) => geminiCfgs[(start + i) % geminiCfgs.length]);
+    const now = Date.now();
+    const ready = ordered.filter((cfg) => (rfpGeminiCooldowns.get(`${cfg.apiKey.slice(-10)}:${cfg.model}`) ?? 0) <= now);
+
+    for (const cfg of ready) {
+      const cooldownKey = `${cfg.apiKey.slice(-10)}:${cfg.model}`;
+      try {
+        const result = await fn({
+          apiKey: cfg.apiKey,
+          baseURL: cfg.baseURL,
+          model: cfg.model,
+          provider: "gemini",
+        });
+        rfpGeminiCooldowns.delete(cooldownKey);
+        return result;
+      } catch (geminiErr) {
+        const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr ?? "");
+        rfpGeminiCooldowns.set(cooldownKey, Date.now() + classifyRfpGeminiCooldownMs(geminiErr));
+        console.warn(`[RFP LLM] Gemini (${cfg.model} ···${cfg.apiKey.slice(-4)}) failed (${msg.slice(0, 140)}), trying next key/Groq.`);
+      }
+    }
+  }
+
+  return await runWithGroqPool(
+    {
+      model: options.groqModel,
+      fallbackModels: options.groqFallbackModels,
+      offset: options.offset,
+      env,
+    },
+    (cfg) => fn({ ...cfg, provider: "groq" }),
+  );
+}
+
 /** Incrementally removes `<think>...</think>` reasoning blocks across streaming text chunks. */
 export function stripThinkingStreamChunk(
   chunk: string,

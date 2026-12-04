@@ -24,6 +24,8 @@ import {
   formatIncidentUpdatesCsv,
 } from "../services/incident-dossier.js";
 import {
+  createCapabilityDefinition,
+  deleteCapabilityDefinition,
   ensureIncidentTimelinePopulated,
   loadCapabilityRegistry,
   loadWorkspaceConfig,
@@ -32,6 +34,7 @@ import {
   runFollowupWatchJob,
   runSafeBackfillAndShadowBatch,
   searchFollowupLeadsForIncident,
+  slugifyCapabilityId,
   splitIncidentArticleSafe,
   updateWorkspaceConfig,
   upsertCapabilityDefinition,
@@ -468,11 +471,55 @@ export async function handleCyberIncidentsV2Route(ctx: {
     }
   }
 
-  // 2. Versioned Capability Registry (GET / PUT)
+  // 2. Versioned Capability Registry (GET / POST / PUT / DELETE)
+  const capabilityPayloadSchema = z.object({
+    label: z.string().trim().min(2).max(160),
+    availability: z.enum(["current", "scoped", "roadmap"]),
+    description: z.string().trim().min(4).max(1000),
+    addressable_signals: z.array(z.string().trim().max(240)).default([]),
+    boundaries: z.string().trim().max(1000).default(""),
+    supported_integrations: z.array(z.string().trim().max(200)).default([]),
+    prerequisites: z.string().trim().max(1000).default(""),
+    active: z.boolean().default(true),
+  });
+
   if (path === "/api/cyber-incidents/capabilities") {
     if (method === "GET") {
       const capabilities = await loadCapabilityRegistry(db);
       return sendJson(response, 200, { capabilities }), true;
+    }
+    if (method === "POST") {
+      if (!actorCanApprove(actor)) {
+        throw new ApiError(403, "Only Admins or Approvers can modify MeshDefend capability registry entries.");
+      }
+      const rawBody = await readJson(request, 32_000);
+      const createSchema = capabilityPayloadSchema.extend({
+        id: z
+          .string()
+          .trim()
+          .regex(/^[a-z][a-z0-9_]{1,63}$/, "Capability ID must start with a letter and use lowercase letters, numbers, or underscores.")
+          .optional(),
+      });
+      const parsed = createSchema.safeParse(rawBody);
+      if (!parsed.success) throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid capability payload.");
+      const { id: explicitId, ...fields } = parsed.data;
+      const capId = explicitId || slugifyCapabilityId(fields.label);
+      try {
+        const created = await createCapabilityDefinition(db, { id: capId, ...fields }, ownerOid);
+        await recordAuditEvent(db, {
+          actorOid: ownerOid,
+          action: "cyber_incidents.capability_created",
+          entityType: "cyber_capability",
+          entityId: created.id,
+          details: { label: created.label, availability: created.availability, version: created.registry_version },
+        });
+        return sendJson(response, 201, { capability: created }), true;
+      } catch (err: any) {
+        if (err?.code === "23505" || /duplicate key|already exists/i.test(String(err?.message ?? ""))) {
+          throw new ApiError(409, `A capability with ID "${capId}" already exists.`);
+        }
+        throw err;
+      }
     }
   }
   const capMatch = path.match(/^\/api\/cyber-incidents\/capabilities\/([^/]+)$/);
@@ -480,19 +527,10 @@ export async function handleCyberIncidentsV2Route(ctx: {
     if (!actorCanApprove(actor)) {
       throw new ApiError(403, "Only Admins or Approvers can modify MeshDefend capability registry entries.");
     }
-    const schema = z.object({
-      label: z.string().trim().min(2).max(160),
-      availability: z.enum(["current", "scoped", "roadmap"]),
-      description: z.string().trim().min(4).max(1000),
-      addressable_signals: z.array(z.string().trim().max(240)).default([]),
-      boundaries: z.string().trim().max(1000).default(""),
-      supported_integrations: z.array(z.string().trim().max(200)).default([]),
-      prerequisites: z.string().trim().max(1000).default(""),
-      active: z.boolean().default(true),
-    });
-    const parsed = schema.safeParse(await readJson(request, 32_000));
+    const parsed = capabilityPayloadSchema.safeParse(await readJson(request, 32_000));
     if (!parsed.success) throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid capability payload.");
-    const saved = await upsertCapabilityDefinition(db, { id: capMatch[1], ...parsed.data }, ownerOid);
+    const capId = decodeURIComponent(capMatch[1]).trim();
+    const saved = await upsertCapabilityDefinition(db, { id: capId, ...parsed.data }, ownerOid);
     await recordAuditEvent(db, {
       actorOid: ownerOid,
       action: "cyber_incidents.capability_updated",
@@ -501,6 +539,27 @@ export async function handleCyberIncidentsV2Route(ctx: {
       details: { availability: saved.availability, version: saved.registry_version },
     });
     return sendJson(response, 200, { capability: saved }), true;
+  }
+  if (capMatch && method === "DELETE") {
+    if (!actorCanApprove(actor)) {
+      throw new ApiError(403, "Only Admins or Approvers can modify MeshDefend capability registry entries.");
+    }
+    const capId = decodeURIComponent(capMatch[1]).trim();
+    const out = await deleteCapabilityDefinition(db, capId);
+    if (!out.deleted) {
+      if (out.reason === "last_remaining") {
+        throw new ApiError(400, "At least one capability must remain in the registry.");
+      }
+      throw new ApiError(404, `Capability "${capId}" was not found.`);
+    }
+    await recordAuditEvent(db, {
+      actorOid: ownerOid,
+      action: "cyber_incidents.capability_deleted",
+      entityType: "cyber_capability",
+      entityId: out.id,
+      details: { label: out.label ?? out.id },
+    });
+    return sendJson(response, 200, { ok: true, deletedId: out.id, label: out.label }), true;
   }
 
   // 3. Operational Pipeline & Observability Metrics (Spec §12 #5)

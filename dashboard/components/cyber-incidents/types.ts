@@ -263,27 +263,27 @@ export const ACTION_META: Record<
 > = {
   OUTREACH_READY: {
     label: "Outreach ready",
-    style: "border-emerald-300 bg-emerald-50 text-emerald-900",
+    style: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-300",
   },
   INVESTIGATE: {
     label: "Research needed",
-    style: "border-amber-300 bg-amber-50 text-amber-900",
+    style: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-300",
   },
   MONITOR: {
     label: "Monitor",
-    style: "border-sky-300 bg-sky-50 text-sky-900",
+    style: "border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/12 dark:text-sky-300",
   },
   DEFER: {
     label: "Defer",
-    style: "border-rose-300 bg-rose-50 text-rose-900",
+    style: "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300",
   },
   ARCHIVE: {
     label: "Not relevant",
-    style: "border-slate-300 bg-slate-100 text-slate-700",
+    style: "border-slate-300 bg-slate-100 text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
   },
   UNCLASSIFIED: {
     label: "Processing",
-    style: "border-violet-300 bg-violet-50 text-violet-900",
+    style: "border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/12 dark:text-violet-300",
   },
 };
 
@@ -291,34 +291,82 @@ export const RELEVANCE_META: Record<
   RelevanceLevel,
   { label: string; style: string }
 > = {
-  HIGH: { label: "High fit", style: "border-emerald-300 bg-emerald-50 text-emerald-900" },
-  POTENTIAL: { label: "Potential fit", style: "border-amber-300 bg-amber-50 text-amber-900" },
-  NONE: { label: "No fit", style: "border-slate-200 bg-slate-100 text-slate-700" },
-  UNKNOWN: { label: "Unknown fit", style: "border-slate-200 bg-white text-slate-700" },
+  HIGH: {
+    label: "High fit",
+    style: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-300",
+  },
+  POTENTIAL: {
+    label: "Potential fit",
+    style: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-300",
+  },
+  NONE: {
+    label: "No fit",
+    style: "border-slate-200 bg-slate-100 text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
+  },
+  UNKNOWN: {
+    label: "Unknown fit",
+    style: "border-slate-200 bg-white text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300",
+  },
 };
 
 export const RECOVERY_META: Record<
   RecoveryStatusEnum,
   { label: string; style: string }
 > = {
-  ACTIVE_DISRUPTION: { label: "Active disruption", style: "border-rose-300 bg-rose-50 text-rose-900" },
-  RECOVERING: { label: "Recovering", style: "border-amber-300 bg-amber-50 text-amber-900" },
-  PARTIALLY_RESTORED: { label: "Partial restore", style: "border-yellow-300 bg-yellow-50 text-yellow-900" },
-  RESTORED: { label: "Restored", style: "border-emerald-300 bg-emerald-50 text-emerald-900" },
-  NO_DISRUPTION_CONFIRMED: { label: "No disruption", style: "border-slate-300 bg-slate-50 text-slate-800" },
-  UNKNOWN: { label: "Unknown", style: "border-slate-200 bg-white text-slate-700" },
+  ACTIVE_DISRUPTION: {
+    label: "Active disruption",
+    style: "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300",
+  },
+  RECOVERING: {
+    label: "Recovering",
+    style: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-300",
+  },
+  PARTIALLY_RESTORED: {
+    label: "Partial restore",
+    style: "border-yellow-300 bg-yellow-50 text-yellow-900 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-300",
+  },
+  RESTORED: {
+    label: "Restored",
+    style: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-300",
+  },
+  NO_DISRUPTION_CONFIRMED: {
+    label: "No disruption",
+    style: "border-slate-300 bg-slate-50 text-slate-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300",
+  },
+  UNKNOWN: {
+    label: "Unknown",
+    style: "border-slate-200 bg-white text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300",
+  },
 };
 
 export const VERIFICATION_META: Record<
   VerificationStatus,
   { label: string; style: string }
 > = {
-  CONFIRMED: { label: "Confirmed", style: "border-emerald-300 bg-emerald-50 text-emerald-900" },
-  REPORTED: { label: "Reported", style: "border-sky-300 bg-sky-50 text-sky-900" },
-  CLAIMED: { label: "Attacker claim", style: "border-amber-300 bg-amber-50 text-amber-900" },
-  SUSPECTED: { label: "Suspected", style: "border-slate-300 bg-slate-100 text-slate-800" },
-  CONTESTED: { label: "Contested", style: "border-rose-300 bg-rose-50 text-rose-900" },
-  UNKNOWN: { label: "Unverified", style: "border-slate-200 bg-white text-slate-700" },
+  CONFIRMED: {
+    label: "Confirmed",
+    style: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-300",
+  },
+  REPORTED: {
+    label: "Reported",
+    style: "border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/12 dark:text-sky-300",
+  },
+  CLAIMED: {
+    label: "Attacker claim",
+    style: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-300",
+  },
+  SUSPECTED: {
+    label: "Suspected",
+    style: "border-slate-300 bg-slate-100 text-slate-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
+  },
+  CONTESTED: {
+    label: "Contested",
+    style: "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300",
+  },
+  UNKNOWN: {
+    label: "Unverified",
+    style: "border-slate-200 bg-white text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300",
+  },
 };
 
 export function formatRelativeTime(iso?: string | null): string {

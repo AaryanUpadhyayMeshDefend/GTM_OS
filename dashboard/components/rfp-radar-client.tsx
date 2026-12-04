@@ -39,6 +39,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  CompactOutreachClaimButton,
+  OutreachLockBadge,
+  useOutreachLocksMap,
+} from "@/components/outreach-lock-badge";
+import { triggerNotificationRefresh } from "@/components/notification-bell";
+import {
   RFP_COUNTRY_LABELS,
   RFP_ROUTE_LABELS,
   RFP_SUBMISSION_METHOD_LABELS,
@@ -72,6 +78,7 @@ interface RfpRadarClientProps {
 type RfpSubTab = "opportunities" | "saved" | "sources";
 type RfpQueueView = "all_open" | "good_fits" | "direct_bid" | "msp_partner" | "all";
 type InspectorTab = "overview" | "fit" | "brief";
+type DeadlineFilter = "ALL" | "3D" | "7D" | "14D" | "30D" | "NO_DEADLINE" | "EXPIRED";
 
 type FiltersState = {
   country: "ALL" | RfpCountry;
@@ -81,6 +88,7 @@ type FiltersState = {
     | "MSP_PARTNER_COSELL"
     | "RESELLER_ADJACENCY"
     | "ARCHIVED_NO_FIT";
+  deadline: DeadlineFilter;
   q: string;
   openOnly: boolean;
   goodFitsOnly: boolean;
@@ -96,6 +104,7 @@ interface TeamComment {
 const DEFAULT_FILTERS: FiltersState = {
   country: "ALL",
   route: "ALL",
+  deadline: "ALL",
   q: "",
   openOnly: true,
   goodFitsOnly: false,
@@ -186,20 +195,20 @@ function routeLabel(route: string): string {
 
 function fitStyle(opp: RfpOpportunity): { label: string; style: string } {
   if (opp.fit_route === "ARCHIVED_NO_FIT" || opp.fit_score < 45) {
-    return { label: `${opp.fit_score} · Low`, style: "border-slate-200 bg-slate-100 text-slate-600" };
+    return { label: `${opp.fit_score} · Low`, style: "border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400" };
   }
   if (opp.fit_score >= 70) {
-    return { label: `${opp.fit_score} · Strong`, style: "border-emerald-300 bg-emerald-50 text-emerald-900" };
+    return { label: `${opp.fit_score} · Strong`, style: "border-emerald-300 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-900 dark:text-emerald-200" };
   }
-  return { label: `${opp.fit_score} · Potential`, style: "border-amber-300 bg-amber-50 text-amber-900" };
+  return { label: `${opp.fit_score} · Potential`, style: "border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200" };
 }
 
 function deadlineBadgeClass(tone: "expired" | "urgent" | "warning" | "open" | "neutral"): string {
-  if (tone === "expired") return "border-rose-200 bg-rose-50 text-rose-700";
-  if (tone === "urgent") return "border-rose-300 bg-rose-50 text-rose-800";
-  if (tone === "warning") return "border-amber-300 bg-amber-50 text-amber-900";
-  if (tone === "open") return "border-emerald-200 bg-emerald-50 text-emerald-800";
-  return "border-slate-200 bg-slate-50 text-slate-600";
+  if (tone === "expired") return "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-700 dark:text-rose-300";
+  if (tone === "urgent") return "border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300";
+  if (tone === "warning") return "border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200";
+  if (tone === "open") return "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300";
+  return "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-600 dark:text-zinc-400";
 }
 
 function formatEligibilityFlag(flag: string): string {
@@ -348,6 +357,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClientProps) {
+  const locksMap = useOutreachLocksMap();
   const [subTab, setSubTab] = useState<RfpSubTab>("opportunities");
   const [queueView, setQueueView] = useState<RfpQueueView>("all_open");
   const [filters, setFilters] = useState<FiltersState>(DEFAULT_FILTERS);
@@ -452,8 +462,9 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       if (filters.country !== "ALL") qs.set("country", filters.country);
       qs.set("stage", "all");
       if (filters.route !== "ALL") qs.set("route", filters.route);
+      if (filters.deadline !== "ALL") qs.set("deadline", filters.deadline);
       if (debouncedQ) qs.set("q", debouncedQ);
-      if (filters.openOnly) qs.set("hideExpired", "true");
+      if (filters.openOnly && filters.deadline !== "EXPIRED") qs.set("hideExpired", "true");
       if (filters.goodFitsOnly) qs.set("hideNoFit", "true");
       if (subTab === "saved") qs.set("bookmarked", "true");
       if (includePaging) {
@@ -720,6 +731,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     return (
       filters.country !== DEFAULT_FILTERS.country ||
       filters.route !== DEFAULT_FILTERS.route ||
+      filters.deadline !== DEFAULT_FILTERS.deadline ||
       filters.q.trim() !== "" ||
       filters.openOnly !== DEFAULT_FILTERS.openOnly ||
       filters.goodFitsOnly !== DEFAULT_FILTERS.goodFitsOnly
@@ -727,7 +739,24 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
   }, [filters]);
 
   const updateFilter = <K extends keyof FiltersState>(key: K, value: FiltersState[K]) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
+    setFilters((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === "deadline") {
+        if (value === "EXPIRED") {
+          next.openOnly = false;
+        } else if (value !== "ALL") {
+          next.openOnly = true;
+        }
+      } else if (key === "openOnly" && value === true && prev.deadline === "EXPIRED") {
+        next.deadline = "ALL";
+      }
+      return next;
+    });
+    if (key === "deadline" && value === "EXPIRED") {
+      setQueueView("all");
+    } else if (key === "openOnly" && value === true && queueView === "all") {
+      setQueueView("all_open");
+    }
     if (key !== "q") setOffset(0);
   };
 
@@ -736,16 +765,50 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     setQueueView(view);
     setOffset(0);
     if (view === "all_open") {
-      setFilters((prev) => ({ ...prev, openOnly: true, goodFitsOnly: false, route: "ALL" }));
+      setFilters((prev) => ({ ...prev, openOnly: true, goodFitsOnly: false, route: "ALL", deadline: "ALL" }));
     } else if (view === "good_fits") {
-      setFilters((prev) => ({ ...prev, openOnly: true, goodFitsOnly: true, route: "ALL" }));
+      setFilters((prev) => ({
+        ...prev,
+        openOnly: true,
+        goodFitsOnly: true,
+        route: "ALL",
+        deadline: prev.deadline === "EXPIRED" ? "ALL" : prev.deadline,
+      }));
     } else if (view === "direct_bid") {
-      setFilters((prev) => ({ ...prev, openOnly: true, goodFitsOnly: false, route: "DIRECT_BID" }));
+      setFilters((prev) => ({
+        ...prev,
+        openOnly: true,
+        goodFitsOnly: false,
+        route: "DIRECT_BID",
+        deadline: prev.deadline === "EXPIRED" ? "ALL" : prev.deadline,
+      }));
     } else if (view === "msp_partner") {
-      setFilters((prev) => ({ ...prev, openOnly: true, goodFitsOnly: false, route: "MSP_PARTNER_COSELL" }));
+      setFilters((prev) => ({
+        ...prev,
+        openOnly: true,
+        goodFitsOnly: false,
+        route: "MSP_PARTNER_COSELL",
+        deadline: prev.deadline === "EXPIRED" ? "ALL" : prev.deadline,
+      }));
     } else {
-      setFilters((prev) => ({ ...prev, openOnly: false, goodFitsOnly: false, route: "ALL" }));
+      setFilters((prev) => ({ ...prev, openOnly: false, goodFitsOnly: false, route: "ALL", deadline: "ALL" }));
     }
+  };
+
+  const applyClosingSoonShortcut = () => {
+    setSubTab("opportunities");
+    setQueueView("all_open");
+    setOffset(0);
+    setFilters((prev) => ({
+      ...prev,
+      openOnly: true,
+      goodFitsOnly: false,
+      route: "ALL",
+      deadline:
+        prev.deadline === "7D" && !prev.goodFitsOnly && prev.route === "ALL" && subTab === "opportunities"
+          ? "ALL"
+          : "7D",
+    }));
   };
 
   const resetFilters = () => {
@@ -977,6 +1040,9 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         setDetail((prev) =>
           prev && prev.opportunity?.id === opp.id ? { ...prev, opportunity: updated } : prev,
         );
+        if (updated.is_bookmarked) {
+          triggerNotificationRefresh();
+        }
       } catch (err) {
         setNotice({
           kind: "error",
@@ -1291,6 +1357,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     let n = 0;
     if (filters.country !== "ALL") n += 1;
     if (filters.route !== "ALL") n += 1;
+    if (filters.deadline !== "ALL") n += 1;
     if (!filters.openOnly) n += 1;
     if (filters.goodFitsOnly) n += 1;
     return n;
@@ -1318,7 +1385,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
     return (
       <div
-        className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
+        className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 dark:bg-black/70 backdrop-blur-[1px]"
         role="dialog"
         aria-modal="true"
         aria-label={`RFP detail for ${opp.buyer_org}`}
@@ -1326,20 +1393,20 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           if (e.target === e.currentTarget) closeDrawer();
         }}
       >
-        <div className="flex h-full w-full max-w-[820px] flex-col border-l border-slate-200 bg-white shadow-2xl">
+        <div className="flex h-full w-full max-w-[820px] flex-col border-l border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl">
           {/* TOP ABOVE-THE-FOLD HEADER */}
-          <div className="shrink-0 border-b border-slate-200 bg-white px-5 py-4">
+          <div className="shrink-0 border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-5 py-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                  <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 font-semibold text-slate-700 dark:text-zinc-300">
                     {RFP_COUNTRY_LABELS[opp.country] ?? opp.country}
                   </span>
                   <span
                     className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold ${
                       portalStatus.isOpen
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-rose-200 bg-rose-50 text-rose-700"
+                        ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                        : "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-700 dark:text-rose-300"
                     }`}
                   >
                     <span
@@ -1352,23 +1419,23 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   <span className={`rounded border px-1.5 py-0.5 font-semibold ${fitBadge.style}`}>
                     {fitBadge.label}
                   </span>
-                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700">
+                  <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                     {routeLabel(opp.fit_route)}
                   </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="text-slate-500">{friendlySourceTrust(opp.verification_tier)}</span>
+                  <span className="text-slate-400 dark:text-zinc-500">·</span>
+                  <span className="text-slate-500 dark:text-zinc-400">{friendlySourceTrust(opp.verification_tier)}</span>
                   {opp.archived_at && (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-900">
+                    <span className="rounded bg-amber-100 dark:bg-amber-500/18 px-1.5 py-0.5 font-semibold text-amber-900 dark:text-amber-200">
                       Archived
                     </span>
                   )}
                 </div>
 
-                <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-900">
+                <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-900 dark:text-zinc-100">
                   {opp.opportunity_title}
                 </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                  <span className="font-medium text-slate-700">{opp.buyer_org}</span>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                  <span className="font-medium text-slate-700 dark:text-zinc-300">{opp.buyer_org}</span>
                   <span>·</span>
                   <span className="font-mono">{opp.stable_notice_id}</span>
                   <span>·</span>
@@ -1404,7 +1471,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   onClick={() => void handleToggleBookmark(opp)}
                   disabled={!canEdit || bookmarkBusyId === opp.id}
                   className={`h-8 gap-1 px-2.5 text-xs ${
-                    opp.is_bookmarked ? "border-amber-300 bg-amber-50 text-amber-900" : ""
+                    opp.is_bookmarked ? "border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200" : ""
                   }`}
                   aria-label={opp.is_bookmarked ? "Remove bookmark" : "Save opportunity"}
                 >
@@ -1416,7 +1483,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   variant="outline"
                   onClick={() => void handleCopyMarkdown(opp)}
                   className={`h-8 gap-1 px-2.5 text-xs ${
-                    copiedMd ? "border-emerald-300 bg-emerald-50 text-emerald-900" : ""
+                    copiedMd ? "border-emerald-300 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-900 dark:text-emerald-200" : ""
                   }`}
                   title="Copy full RFP context & brief data as Markdown (.md)"
                 >
@@ -1428,7 +1495,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     href={primaryUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                   >
                     Notice <ExternalLink size={12} />
                   </a>
@@ -1447,21 +1514,21 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
             {/* Dual Hero Callout Cards (mirroring Cyber Incidents Why MeshDefend + Recommended Next Step) */}
             <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-              <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/45 px-3 py-2 text-xs">
-                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-indigo-900">
+              <div className="rounded-lg border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/45 dark:bg-indigo-500/10 px-3 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-indigo-900 dark:text-indigo-200">
                   <span>Why MeshDefend Fit ({opp.fit_score}/100)</span>
                   {primaryUrl && (
                     <a
                       href={primaryUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium normal-case text-indigo-700 hover:underline"
+                      className="inline-flex items-center gap-1 font-medium normal-case text-indigo-700 dark:text-indigo-300 hover:underline"
                     >
                       Source <ExternalLink size={10} />
                     </a>
                   )}
                 </div>
-                <p className="mt-1 line-clamp-3 leading-snug text-slate-800">
+                <p className="mt-1 line-clamp-3 leading-snug text-slate-800 dark:text-zinc-200">
                   {cleanRfpFitText(opp.meshdefend_fit_analysis) ||
                     "Pending fit analysis against MeshDefend capabilities."}
                 </p>
@@ -1470,13 +1537,13 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               <div
                 className={`rounded-lg border px-3 py-2 text-xs ${
                   opp.fit_score >= 70
-                    ? "border-emerald-200 bg-emerald-50/60 text-emerald-950"
-                    : "border-amber-200 bg-amber-50/60 text-amber-950"
+                    ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/60 dark:bg-emerald-500/12 text-emerald-950 dark:text-emerald-100"
+                    : "border-amber-200 dark:border-amber-500/25 bg-amber-50/60 dark:bg-amber-500/12 text-amber-950 dark:text-amber-100"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide">
                   <span>Route: {routeLabel(opp.fit_route)}</span>
-                  <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-800">
+                  <span className="rounded bg-white/80 dark:bg-[#111114]/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-800 dark:text-zinc-200">
                     {deadlineBadge.label}
                   </span>
                 </div>
@@ -1487,12 +1554,23 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               </div>
             </div>
 
+            <div className="mt-2.5">
+              <OutreachLockBadge
+                company={opp.buyer_org}
+                sourceEntityType="rfp_opportunity"
+                sourceEntityId={opp.id}
+                onChanged={(lock) =>
+                  lock ? locksMap.upsertLock(lock) : locksMap.removeLock(opp.buyer_org)
+                }
+              />
+            </div>
+
             {drawerActionMsg && (
               <div
                 className={`mt-2 flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs ${
                   drawerActionMsg.kind === "err"
-                    ? "border-rose-200 bg-rose-50 text-rose-800"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
+                    : "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
                 }`}
               >
                 <span>{drawerActionMsg.text}</span>
@@ -1507,7 +1585,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
             )}
 
             {/* Drawer Section Tabs */}
-            <div className="mt-3 -mb-4 flex gap-1 overflow-x-auto border-t border-slate-100 pt-2 text-xs">
+            <div className="mt-3 -mb-4 flex gap-1 overflow-x-auto border-t border-slate-100 dark:border-zinc-800/70 pt-2 text-xs">
               {(
                 [
                   { id: "overview", label: "Overview & Scope" },
@@ -1527,8 +1605,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   onClick={() => setInspectorTab(tab.id)}
                   className={`whitespace-nowrap rounded-t-md border-b-2 px-3 py-2 font-medium transition-colors ${
                     inspectorTab === tab.id
-                      ? "border-slate-900 text-slate-900"
-                      : "border-transparent text-slate-500 hover:text-slate-800"
+                      ? "border-slate-900 text-slate-900 dark:text-zinc-100"
+                      : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                   }`}
                 >
                   {tab.label}
@@ -1540,14 +1618,14 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           {/* DRAWER BODY */}
           <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
             {detailLoading && !detail && inspectorTab !== "overview" ? (
-              <div className="flex items-center justify-center py-12 text-slate-500">
+              <div className="flex items-center justify-center py-12 text-slate-500 dark:text-zinc-400">
                 <Loader2 size={16} className="mr-2 animate-spin" /> Loading full opportunity details...
               </div>
             ) : inspectorTab === "overview" ? (
               <div className="space-y-4">
                 <section className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Scope &amp; Requirements
                     </h3>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1555,7 +1633,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         <button
                           type="button"
                           onClick={() => setInspectorTab("fit")}
-                          className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100"
+                          className="inline-flex items-center gap-1 rounded border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25"
                         >
                           <Sparkles size={10} />
                           Point-by-point fit ({opp.requirement_clauses_json.length})
@@ -1565,7 +1643,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                           type="button"
                           disabled={analyzingProposalId === opp.id}
                           onClick={() => void handleAnalyzeProposal(opp, true)}
-                          className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-2 py-0.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 disabled:opacity-60"
                         >
                           {analyzingProposalId === opp.id ? (
                             <Loader2 size={10} className="animate-spin" />
@@ -1580,47 +1658,47 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                           href={primaryUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-indigo-700 hover:underline"
+                          className="inline-flex items-center gap-1 text-[11px] text-indigo-700 dark:text-indigo-300 hover:underline"
                         >
                           Verify official notice <ExternalLink size={11} />
                         </a>
                       )}
                     </div>
                   </div>
-                  <p className="whitespace-pre-line leading-relaxed text-slate-800">
+                  <p className="whitespace-pre-line leading-relaxed text-slate-800 dark:text-zinc-200">
                     {opp.requirements_verified ||
                       "Full scope details are available on the original procurement notice linked above."}
                   </p>
                 </section>
 
-                <section className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 sm:grid-cols-2">
+                <section className="grid gap-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3.5 sm:grid-cols-2">
                   <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Submission Deadline
                     </div>
-                    <div className="mt-1 font-medium text-slate-900">
+                    <div className="mt-1 font-medium text-slate-900 dark:text-zinc-100">
                       {opp.bid_deadline_display || deadlineBadge.label}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Estimated Value / EMD
                     </div>
-                    <div className="mt-1 font-medium text-slate-900">
+                    <div className="mt-1 font-medium text-slate-900 dark:text-zinc-100">
                       {opp.budget_emd_text || "Not disclosed"}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       How to Submit
                     </div>
-                    <div className="mt-1 text-slate-800">
+                    <div className="mt-1 text-slate-800 dark:text-zinc-200">
                       {submissionUrl ? (
                         <a
                           href={submissionUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline"
+                          className="inline-flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
                         >
                           {opp.submission_channel_json?.portal_name || "Submission portal"}
                           <ExternalLink size={10} />
@@ -1634,37 +1712,37 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Notice ID
                     </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-slate-800">
+                    <div className="mt-1 truncate font-mono text-[11px] text-slate-800 dark:text-zinc-200">
                       {opp.stable_notice_id}
                     </div>
                   </div>
                   {opp.buyer_team && (
-                    <div className="border-t border-slate-200/70 pt-2 sm:col-span-2">
-                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="border-t border-slate-200/70 dark:border-zinc-800 pt-2 sm:col-span-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                         Department / Buyer Team
                       </div>
-                      <div className="mt-1 text-slate-800">{opp.buyer_team}</div>
+                      <div className="mt-1 text-slate-800 dark:text-zinc-200">{opp.buyer_team}</div>
                     </div>
                   )}
                 </section>
 
                 {(opp.stated_tech_incumbent || (opp.tech_tags && opp.tech_tags.length > 0)) && (
-                  <section className="space-y-2 rounded-lg border border-slate-200 p-3.5">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <section className="space-y-2 rounded-lg border border-slate-200 dark:border-zinc-800 p-3.5">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Mentioned Systems &amp; Tech Stack
                     </h3>
                     {opp.stated_tech_incumbent && (
-                      <p className="leading-relaxed text-slate-700">{opp.stated_tech_incumbent}</p>
+                      <p className="leading-relaxed text-slate-700 dark:text-zinc-300">{opp.stated_tech_incumbent}</p>
                     )}
                     {opp.tech_tags && opp.tech_tags.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {opp.tech_tags.map((tag) => (
                           <span
                             key={tag}
-                            className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-900"
+                            className="rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-2.5 py-0.5 text-[11px] font-medium text-indigo-900 dark:text-indigo-200"
                           >
                             {tag}
                           </span>
@@ -1674,14 +1752,14 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   </section>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-3">
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-zinc-400">
                     {officialUrl && (
                       <a
                         href={officialUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-indigo-700 hover:underline"
+                        className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 hover:underline"
                       >
                         Official Portal <ExternalLink size={11} />
                       </a>
@@ -1691,7 +1769,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         href={aggregatorUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-slate-600 hover:text-indigo-700 hover:underline"
+                        className="inline-flex items-center gap-1 text-slate-600 dark:text-zinc-400 hover:text-indigo-700 dark:hover:text-indigo-200 hover:underline"
                       >
                         Aggregator Listing <ExternalLink size={11} />
                       </a>
@@ -1734,7 +1812,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                           size="sm"
                           variant="outline"
                           onClick={() => setConfirmDeleteId(opp.id)}
-                          className="h-7 gap-1 px-2.5 text-[11px] text-rose-700 hover:border-rose-200 hover:bg-rose-50"
+                          className="h-7 gap-1 px-2.5 text-[11px] text-rose-700 dark:text-rose-300 hover:border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                         >
                           <Trash2 size={12} />
                           Delete
@@ -1767,65 +1845,65 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     case "direct_fit":
                       return {
                         label: "Direct Fit",
-                        badge: "border-emerald-200 bg-emerald-50 text-emerald-800",
-                        box: "border-emerald-200/80 bg-emerald-50/40",
+                        badge: "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
+                        box: "border-emerald-200/80 dark:border-emerald-500/25 bg-emerald-50/40 dark:bg-emerald-500/10",
                       };
                     case "partial_cosell":
                       return {
                         label: "Partial / Co-Sell",
-                        badge: "border-amber-200 bg-amber-50 text-amber-800",
-                        box: "border-amber-200/80 bg-amber-50/40",
+                        badge: "border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 text-amber-800 dark:text-amber-300",
+                        box: "border-amber-200/80 dark:border-amber-500/25 bg-amber-50/40 dark:bg-amber-500/10",
                       };
                     case "adjacent_discovery":
                       return {
                         label: "Adjacent",
-                        badge: "border-indigo-200 bg-indigo-50 text-indigo-800",
-                        box: "border-indigo-200/80 bg-indigo-50/40",
+                        badge: "border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 text-indigo-800 dark:text-indigo-200",
+                        box: "border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10",
                       };
                     case "out_of_scope":
                       return {
                         label: "Out of Scope",
-                        badge: "border-slate-200 bg-slate-100 text-slate-600",
-                        box: "border-slate-200 bg-slate-50/70",
+                        badge: "border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400",
+                        box: "border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B]",
                       };
                     default:
                       return {
                         label: "Requirement",
-                        badge: "border-slate-200 bg-slate-50 text-slate-700",
-                        box: "border-slate-200 bg-slate-50/50",
+                        badge: "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300",
+                        box: "border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-[#17171B]/80",
                       };
                   }
                 };
 
                 return (
               <div className="space-y-4">
-                <section className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                <section className="space-y-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       MeshDefend Fit Verdict
                     </span>
                     <span
                       className={`text-sm font-semibold tabular-nums ${
-                        opp.fit_score >= 70 ? "text-emerald-700" : "text-slate-900"
+                        opp.fit_score >= 70 ? "text-emerald-700 dark:text-emerald-300" : "text-slate-900 dark:text-zinc-100"
                       }`}
                     >
                       {opp.fit_score} / 100
                     </span>
                   </div>
-                  <p className="leading-relaxed text-slate-800">
+                  <p className="leading-relaxed text-slate-800 dark:text-zinc-200">
                     {cleanRfpFitText(opp.meshdefend_fit_analysis) || "Automated fit analysis unavailable."}
                   </p>
                 </section>
 
                 {/* Proposal Reader Controls & Document Coverage */}
-                <section className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3.5">
+                <section className="space-y-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                         <FileText size={12} />
                         Proposal Reader &amp; Point-by-Point Fit
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
                         {opp.deep_analysis_status === "completed"
                           ? `${deepSummary.docs_read || docsList.length || 1} doc(s) · ${pagesRead} pages read · ${allClauses.length} clauses mapped`
                           : opp.deep_analysis_status === "ocr_needed"
@@ -1850,7 +1928,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         size="sm"
                         disabled={!canEdit || isAnalyzingThis}
                         onClick={() => void handleAnalyzeProposal(opp, true)}
-                        className="h-7 gap-1 bg-slate-900 px-2.5 text-[11px] text-white hover:bg-slate-800"
+                        className="h-7 gap-1 bg-slate-900 dark:bg-white px-2.5 text-[11px] text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                       >
                         {isAnalyzingThis ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
                         {isAnalyzingThis
@@ -1866,7 +1944,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     const dlInfo = getDownloadTargets(opp, docsList);
                     if (dlInfo.docTargets.length === 0 && dlInfo.attachmentTargets.length === 0) return null;
                     return (
-                      <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-2">
+                      <div className="flex flex-wrap gap-1.5 border-t border-slate-100 dark:border-zinc-800/70 pt-2">
                         {dlInfo.docTargets.map(({ doc, key, href, filename, canDownload }) => {
                           const isBusy = downloadingDocKey === key;
                           return (
@@ -1874,10 +1952,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               key={doc.id}
                               className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${
                                 doc.fetch_status === "fetched"
-                                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                  ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
                                   : doc.fetch_status === "ocr_needed" || doc.fetch_status === "blocked_captcha"
-                                    ? "border-amber-200 bg-amber-50 text-amber-900"
-                                    : "border-slate-200 bg-slate-50 text-slate-600"
+                                    ? "border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200"
+                                    : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-600 dark:text-zinc-400"
                               }`}
                               title={doc.fetch_error || doc.source_url}
                             >
@@ -1895,7 +1973,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleDownloadDocument(href, filename, key)}
-                                  className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-slate-200/80 bg-white px-1.5 py-0.5 font-medium text-slate-800 hover:bg-slate-50"
+                                  className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] px-1.5 py-0.5 font-medium text-slate-800 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-900"
                                   title={`Download ${filename}`}
                                 >
                                   {isBusy ? (
@@ -1917,7 +1995,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleDownloadDocument(att.href, att.filename, att.key)}
-                              className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[10px] font-medium text-indigo-800 hover:bg-indigo-100/80"
+                              className="inline-flex items-center gap-1 rounded border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/25"
                               title={`Download shared file: ${att.filename}`}
                             >
                               {isBusy ? (
@@ -1934,7 +2012,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   })()}
 
                   {allClauses.length > 0 ? (
-                    <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
+                    <div className="space-y-2.5 border-t border-slate-100 dark:border-zinc-800/70 pt-2.5">
                       <div className="flex flex-wrap gap-1.5">
                         {(
                           [
@@ -1953,8 +2031,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               onClick={() => setClauseFilter(f.key)}
                               className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                                 clauseFilter === f.key
-                                  ? "border-slate-900 bg-slate-900 text-white"
-                                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                                  ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                                  : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
                               }`}
                             >
                               {f.label}
@@ -1973,43 +2051,43 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                           return (
                             <div
                               key={qKey}
-                              className="space-y-2 rounded-md border border-slate-200 bg-white p-3"
+                              className="space-y-2 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3"
                             >
                               <div className="flex flex-wrap items-center justify-between gap-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${st.badge}`}>
                                     {st.label}
                                   </span>
-                                  <span className="font-mono text-[10px] font-semibold text-slate-700">
+                                  <span className="font-mono text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                                     {cl.section_ref || cl.clause_id}
                                   </span>
                                   {cl.page_number ? (
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                    <span className="rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-zinc-400">
                                       p. {cl.page_number}
                                     </span>
                                   ) : null}
                                   {cl.mandatory && (
-                                    <span className="text-[10px] font-medium text-rose-700">Mandatory</span>
+                                    <span className="text-[10px] font-medium text-rose-700 dark:text-rose-300">Mandatory</span>
                                   )}
                                 </div>
                                 {cl.quote_verified && (
-                                  <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-700">
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
                                     <Check size={10} /> Verified quote
                                   </span>
                                 )}
                               </div>
 
-                              <div className="text-xs font-medium leading-relaxed text-slate-900">
+                              <div className="text-xs font-medium leading-relaxed text-slate-900 dark:text-zinc-100">
                                 {cl.requirement}
                               </div>
 
                               {(cl.how_meshdefend_fits || (cl.matched_capabilities?.length ?? 0) > 0) && (
                                 <div className={`space-y-1.5 rounded border p-2.5 ${st.box}`}>
-                                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-zinc-400">
                                     How MeshDefend Fits This Point
                                   </div>
                                   {cl.how_meshdefend_fits && (
-                                    <p className="text-[11px] leading-relaxed text-slate-800">
+                                    <p className="text-[11px] leading-relaxed text-slate-800 dark:text-zinc-200">
                                       {cl.how_meshdefend_fits}
                                     </p>
                                   )}
@@ -2018,7 +2096,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                       {cl.matched_capabilities!.map((cap) => (
                                         <span
                                           key={cap}
-                                          className="rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-medium text-indigo-900"
+                                          className="rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-white dark:bg-[#111114] px-2 py-0.5 text-[10px] font-medium text-indigo-900 dark:text-indigo-200"
                                         >
                                           {cap}
                                         </span>
@@ -2026,7 +2104,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                     </div>
                                   )}
                                   {cl.gap_or_boundary && (
-                                    <div className="flex items-start gap-1 pt-0.5 text-[11px] text-amber-900">
+                                    <div className="flex items-start gap-1 pt-0.5 text-[11px] text-amber-900 dark:text-amber-200">
                                       <AlertTriangle size={11} className="mt-0.5 shrink-0" />
                                       <span>Boundary / Gap: {cl.gap_or_boundary}</span>
                                     </div>
@@ -2041,14 +2119,14 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                     onClick={() =>
                                       setExpandedQuotes((prev) => ({ ...prev, [qKey]: !prev[qKey] }))
                                     }
-                                    className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 hover:text-slate-800"
+                                    className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                                   >
                                     {quoteOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                                     {quoteOpen ? "Hide proposal excerpt" : "View proposal excerpt"}
                                     {firstCitation?.page_or_section ? ` (${firstCitation.page_or_section})` : ""}
                                   </button>
                                   {quoteOpen && (
-                                    <blockquote className="mt-1.5 border-l-2 border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[11px] italic leading-relaxed text-slate-700">
+                                    <blockquote className="mt-1.5 border-l-2 border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#17171B] px-2.5 py-1.5 text-[11px] italic leading-relaxed text-slate-700 dark:text-zinc-300">
                                       &ldquo;{quoteText}&rdquo;
                                     </blockquote>
                                   )}
@@ -2060,36 +2138,36 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-md border border-dashed border-slate-200 bg-slate-50/50 p-3 text-center text-[11px] text-slate-500">
+                    <div className="rounded-md border border-dashed border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-[#17171B]/80 p-3 text-center text-[11px] text-slate-500 dark:text-zinc-400">
                       No itemized clauses extracted yet. Click <strong>Deep Read Proposal</strong> above to fetch official pages/PDFs and map each point to MeshDefend.
                     </div>
                   )}
                 </section>
 
                 {opp.outreach_rationale && (
-                  <section className="space-y-1 rounded-lg border border-slate-200 p-3.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <section className="space-y-1 rounded-lg border border-slate-200 dark:border-zinc-800 p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Recommended Approach
                     </div>
-                    <p className="leading-relaxed text-slate-700">{opp.outreach_rationale}</p>
+                    <p className="leading-relaxed text-slate-700 dark:text-zinc-300">{opp.outreach_rationale}</p>
                   </section>
                 )}
 
                 {(opp.technical_eligibility_risks ||
                   (opp.eligibility_flags && opp.eligibility_flags.length > 0)) && (
-                  <section className="space-y-2 rounded-lg border border-slate-200 p-3.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <section className="space-y-2 rounded-lg border border-slate-200 dark:border-zinc-800 p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Key Requirements &amp; Eligibility Risks
                     </div>
                     {opp.technical_eligibility_risks && (
-                      <p className="leading-relaxed text-slate-700">{opp.technical_eligibility_risks}</p>
+                      <p className="leading-relaxed text-slate-700 dark:text-zinc-300">{opp.technical_eligibility_risks}</p>
                     )}
                     {opp.eligibility_flags && opp.eligibility_flags.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {opp.eligibility_flags.map((flag) => (
                           <span
                             key={flag}
-                            className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-900"
+                            className="rounded border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-2 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
                           >
                             {formatEligibilityFlag(flag)}
                           </span>
@@ -2099,8 +2177,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   </section>
                 )}
 
-                <section className="space-y-2 rounded-lg border border-slate-200 p-3.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <section className="space-y-2 rounded-lg border border-slate-200 dark:border-zinc-800 p-3.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                     Buyer Contacts
                   </div>
                   {verifiedContacts.length > 0 ? (
@@ -2108,37 +2186,37 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                       {verifiedContacts.map((c, idx) => (
                         <div
                           key={`v-${idx}`}
-                          className="rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2"
+                          className="rounded-md border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] px-3 py-2"
                         >
-                          <div className="font-medium text-slate-900">{c.name}</div>
-                          {c.role && <div className="text-[11px] text-slate-500">{c.role}</div>}
+                          <div className="font-medium text-slate-900 dark:text-zinc-100">{c.name}</div>
+                          {c.role && <div className="text-[11px] text-slate-500 dark:text-zinc-400">{c.role}</div>}
                           <div className="mt-1 flex flex-wrap gap-3 text-[11px]">
                             {c.email && (
-                              <a href={`mailto:${c.email}`} className="text-indigo-700 hover:underline">
+                              <a href={`mailto:${c.email}`} className="text-indigo-700 dark:text-indigo-300 hover:underline">
                                 {c.email}
                               </a>
                             )}
-                            {c.phone && <span className="text-slate-600">{c.phone}</span>}
+                            {c.phone && <span className="text-slate-600 dark:text-zinc-400">{c.phone}</span>}
                           </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-slate-500">
+                    <p className="text-slate-500 dark:text-zinc-400">
                       No direct procurement email listed. Submit clarifications through the official notice portal.
                     </p>
                   )}
                 </section>
 
-                <section className="space-y-2.5 rounded-lg border border-slate-200 p-3.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <section className="space-y-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 p-3.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                     Route Override &amp; Analyst Notes
                   </div>
                   <select
                     value={editFitRoute}
                     disabled={!canEdit}
                     onChange={(e) => setEditFitRoute(e.target.value)}
-                    className="h-8 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                    className="h-8 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                   >
                     <option value="DIRECT_BID">Direct Bid</option>
                     <option value="MSP_PARTNER_COSELL">MSP Partner Co-Sell</option>
@@ -2151,7 +2229,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
                     placeholder="Write your notes on this opportunity..."
-                    className="w-full rounded-md border border-slate-200 p-2.5 text-xs text-slate-800"
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-800 p-2.5 text-xs text-slate-800 dark:text-zinc-200"
                   />
                   {metaDirty && (
                     <div className="flex justify-end">
@@ -2159,7 +2237,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         size="sm"
                         disabled={!canEdit || savingMeta}
                         onClick={() => void handleSaveMeta(opp)}
-                        className="h-7 bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
+                        className="h-7 bg-slate-900 dark:bg-white px-3 text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                       >
                         {savingMeta && <Loader2 size={11} className="mr-1 animate-spin" />}
                         Save Changes
@@ -2172,26 +2250,26 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               })()
             ) : (
               <div className="space-y-4">
-                <section className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                <section className="space-y-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                       Outreach Brief Generator
                     </span>
                     <Link
                       href={`/super-intelligence?q=${encodeURIComponent(`${opp.buyer_org} ${opp.opportunity_title}`)}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
                     >
                       <Sparkles size={11} /> Ask AI
                     </Link>
                   </div>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                     Generate a tailored executive summary and qualification brief for this opportunity.
                   </p>
                   <Button
                     size="sm"
                     disabled={!canEdit || draftingBriefId === opp.id}
                     onClick={() => void handleDraftBrief(opp)}
-                    className="bg-slate-900 text-xs text-white hover:bg-slate-800"
+                    className="bg-slate-900 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                   >
                     {draftingBriefId === opp.id && <Loader2 size={12} className="mr-1 animate-spin" />}
                     Generate Outreach Brief
@@ -2201,11 +2279,11 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 {(detail?.briefs ?? []).length > 0 && (
                   <div className="space-y-3">
                     {detail!.briefs.map((brief) => (
-                      <div key={brief.id} className="space-y-2 rounded-lg border border-slate-200 bg-white p-3.5">
+                      <div key={brief.id} className="space-y-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3.5">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="font-semibold text-slate-900">{brief.title}</div>
-                            <div className="mt-0.5 text-[11px] text-slate-500">
+                            <div className="font-semibold text-slate-900 dark:text-zinc-100">{brief.title}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
                               {routeLabel(brief.target_route)} · {brief.status}
                             </div>
                           </div>
@@ -2225,11 +2303,11 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         </div>
 
                         {brief.executive_summary && (
-                          <p className="text-[11px] leading-relaxed text-slate-700">{brief.executive_summary}</p>
+                          <p className="text-[11px] leading-relaxed text-slate-700 dark:text-zinc-300">{brief.executive_summary}</p>
                         )}
 
                         {brief.draft_body && (
-                          <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded border border-slate-200 bg-slate-50 p-2.5 font-sans text-[11px] leading-relaxed text-slate-800">
+                          <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-2.5 font-sans text-[11px] leading-relaxed text-slate-800 dark:text-zinc-200">
                             {brief.draft_body}
                           </pre>
                         )}
@@ -2239,7 +2317,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                             {brief.eligibility_checklist.map((item, idx) => {
                               const parsed = renderChecklistText(item);
                               return (
-                                <li key={idx} className="text-[11px] text-slate-600">
+                                <li key={idx} className="text-[11px] text-slate-600 dark:text-zinc-400">
                                   {parsed.met === true ? "✓ " : parsed.met === false ? "! " : "• "}
                                   {parsed.text}
                                   {parsed.note ? ` — ${parsed.note}` : ""}
@@ -2259,7 +2337,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                   href={u}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-indigo-700 hover:underline"
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-zinc-800 px-1.5 py-0.5 text-[10px] text-indigo-700 dark:text-indigo-300 hover:underline"
                                 >
                                   {cit.source_label || cit.page_or_section || "Source"}
                                   <ExternalLink size={9} />
@@ -2273,19 +2351,19 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   </div>
                 )}
 
-                <section className="space-y-2.5 border-t border-slate-100 pt-4">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <section className="space-y-2.5 border-t border-slate-100 dark:border-zinc-800/70 pt-4">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                     Team Comments ({comments.length})
                   </div>
                   {comments.length > 0 && (
                     <div className="space-y-2">
                       {comments.map((c) => (
-                        <div key={c.id} className="rounded-md bg-slate-50 px-3 py-2">
-                          <div className="flex items-center justify-between text-[11px] text-slate-500">
-                            <span className="font-medium text-slate-700">{c.authorName}</span>
+                        <div key={c.id} className="rounded-md bg-slate-50 dark:bg-[#17171B] px-3 py-2">
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                            <span className="font-medium text-slate-700 dark:text-zinc-300">{c.authorName}</span>
                             <span>{formatUtcDate(c.createdAt)}</span>
                           </div>
-                          <p className="mt-1 whitespace-pre-line text-slate-800">{c.body}</p>
+                          <p className="mt-1 whitespace-pre-line text-slate-800 dark:text-zinc-200">{c.body}</p>
                         </div>
                       ))}
                     </div>
@@ -2297,7 +2375,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         value={commentDraft}
                         onChange={(e) => setCommentDraft(e.target.value)}
                         placeholder="Add a comment for your team..."
-                        className="h-8 flex-1 rounded-md border border-slate-200 px-2.5 text-xs focus:border-slate-400 focus:outline-none"
+                        className="h-8 flex-1 rounded-md border border-slate-200 dark:border-zinc-800 px-2.5 text-xs focus:border-slate-400 dark:focus:border-zinc-600 focus:outline-none"
                       />
                       <Button
                         type="submit"
@@ -2319,7 +2397,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-4">
         <input
           ref={xlsxInputRef}
@@ -2337,10 +2415,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         />
 
         {/* EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
-        <header className="flex flex-col gap-3 border-b border-slate-200/75 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/75 dark:border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">RFP Radar</h1>
-            <p className="mt-1 text-xs text-slate-500">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">RFP Radar</h1>
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
               Verified government &amp; enterprise IT opportunities across US, India &amp; Indonesia.
             </p>
           </div>
@@ -2351,7 +2429,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               size="sm"
               onClick={handleRefreshFeed}
               disabled={refreshingFeed}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
             >
               {refreshingFeed ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
               Refresh
@@ -2361,7 +2439,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               size="sm"
               disabled={!canEdit || importingXlsx}
               onClick={() => xlsxInputRef.current?.click()}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
             >
               <FileUp size={14} />
               {importingXlsx ? "Importing..." : "Import Excel"}
@@ -2370,7 +2448,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               variant="outline"
               size="sm"
               onClick={handleExportXlsx}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
             >
               <Download size={14} />
               Export Excel
@@ -2380,7 +2458,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               size="sm"
               disabled={!canEdit}
               onClick={() => setTrackModalOpen(true)}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
             >
               <Plus size={14} /> Track URL
             </Button>
@@ -2389,7 +2467,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               size="sm"
               disabled={!canEdit || startingReread || Boolean(rereadJob?.running)}
               onClick={() => void handleReReadAllProposals()}
-              className="gap-1.5 bg-white text-xs"
+              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
               title="Re-read all open RFP proposals, attachments, and clause fit scores"
             >
               {startingReread || rereadJob?.running ? (
@@ -2405,7 +2483,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               size="sm"
               disabled={!canEdit || syncing}
               onClick={() => void handleSync()}
-              className="gap-1.5 bg-slate-900 text-xs text-white hover:bg-slate-800"
+              className="gap-1.5 bg-slate-900 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
             >
               {syncing ? <Loader2 size={14} className="animate-spin" /> : <Clock size={14} />}
               {syncing
@@ -2418,21 +2496,21 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         </header>
 
         {isPreview && (
-          <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600">
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2 text-xs text-slate-600 dark:text-zinc-400">
             Preview mode — sign in to sync portals, bookmark, or edit opportunities.
           </div>
         )}
 
         {rereadJob?.running && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-900">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-3.5 py-2 text-xs text-indigo-900 dark:text-indigo-200">
             <div className="flex min-w-0 items-center gap-2">
-              <Loader2 size={14} className="shrink-0 animate-spin text-indigo-600" />
+              <Loader2 size={14} className="shrink-0 animate-spin text-indigo-600 dark:text-indigo-300" />
               <span className="truncate">
                 Re-reading open RFP proposals ({rereadJob.processed}/{rereadJob.total})
                 {rereadJob.currentTitle ? ` · ${rereadJob.currentTitle}` : ""}
               </span>
             </div>
-            <span className="shrink-0 font-medium text-indigo-700">
+            <span className="shrink-0 font-medium text-indigo-700 dark:text-indigo-300">
               {rereadJob.total > 0 ? `${Math.round((rereadJob.processed / rereadJob.total) * 100)}%` : "0%"}
             </span>
           </div>
@@ -2443,50 +2521,58 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           <button
             type="button"
             onClick={() => applyQueueShortcut("good_fits")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-emerald-400 ${
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-emerald-400 ${
               subTab === "opportunities" && filters.goodFitsOnly
                 ? "border-emerald-600 ring-1 ring-emerald-500/30"
-                : "border-slate-200"
+                : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Strong fit &amp; partner</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Strong fit &amp; partner</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-emerald-800">
+              <span className="text-xl font-semibold text-emerald-800 dark:text-emerald-300">
                 {(kpis.partnerAndHighFit ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">Score 70+ / Co-sell</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Score 70+ / Co-sell</span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => applyQueueShortcut("all_open")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-amber-400 ${
-              subTab === "opportunities" && queueView === "all_open" && !filters.goodFitsOnly
-                ? "border-slate-900 ring-1 ring-slate-900/20"
-                : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-amber-400 ${
+              subTab === "opportunities" &&
+              queueView === "all_open" &&
+              !filters.goodFitsOnly &&
+              filters.deadline === "ALL"
+                ? "border-slate-900 dark:border-zinc-500 ring-1 ring-slate-900/20 dark:ring-zinc-500/30"
+                : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Open RFPs</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Open RFPs</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-amber-800">
+              <span className="text-xl font-semibold text-amber-800 dark:text-amber-300">
                 {(kpis.activeOpen ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">Active notices</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Active notices</span>
             </div>
           </button>
 
           <button
             type="button"
-            onClick={() => applyQueueShortcut("all_open")}
-            className="rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-indigo-400"
+            onClick={applyClosingSoonShortcut}
+            aria-pressed={subTab === "opportunities" && filters.deadline === "7D"}
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
+              subTab === "opportunities" && filters.deadline === "7D"
+                ? "border-indigo-600 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:ring-indigo-400/30"
+                : "border-slate-200 dark:border-zinc-800"
+            }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Closing within 7 days</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Closing within 7 days</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-slate-900">
+              <span className="text-xl font-semibold text-slate-900 dark:text-zinc-100">
                 {(kpis.closingSoon7d ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
                 {kpis.lateDiscoveryClosingSoon ?? 0} urgent / late
               </span>
             </div>
@@ -2495,22 +2581,22 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           <button
             type="button"
             onClick={() => setSubTab("sources")}
-            className={`rounded-xl border bg-white p-3 text-left transition-all hover:border-indigo-400 ${
-              subTab === "sources" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200"
+            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
+              subTab === "sources" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500">Official portals</div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Official portals</div>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-indigo-900">
+              <span className="text-xl font-semibold text-indigo-900 dark:text-indigo-200">
                 {(kpis.primaryVerified ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500">Primary verified</span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Primary verified</span>
             </div>
           </button>
         </section>
 
         {/* TOP SUB-TABS */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800">
           <nav aria-label="RFP Radar Views" className="flex flex-wrap gap-1 text-xs">
             {[
               { id: "opportunities" as const, label: "Opportunities" },
@@ -2529,8 +2615,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 }}
                 className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
                   subTab === t.id
-                    ? "border-slate-900 text-slate-900"
-                    : "border-transparent text-slate-500 hover:text-slate-900"
+                    ? "border-slate-900 text-slate-900 dark:text-zinc-100"
+                    : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                 }`}
               >
                 {t.label}
@@ -2544,8 +2630,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
             role="status"
             className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-xs ${
               notice.kind === "error"
-                ? "border-rose-200 bg-rose-50 text-rose-800"
-                : "border-slate-200 bg-white text-slate-700"
+                ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
+                : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
             }`}
           >
             <span>{notice.text}</span>
@@ -2573,8 +2659,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     onClick={() => applyQueueShortcut(q.id)}
                     className={`rounded-full px-3 py-1.5 font-medium transition-colors ${
                       queueView === q.id
-                        ? "bg-slate-900 text-white"
-                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                        ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                        : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800"
                     }`}
                   >
                     {q.label}
@@ -2584,18 +2670,18 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
             )}
 
             {/* FILTER STRIP (Matches Cyber Incidents Clean Filter Bar) */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
+            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[230px] flex-1">
                   <Search
                     size={14}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                   />
                   <input
                     value={filters.q}
                     onChange={(e) => updateFilter("q", e.target.value)}
                     placeholder="Search buyer org, opportunity title, notice ID, or tech..."
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-3 text-xs focus:border-slate-400 focus:bg-white focus:outline-none"
+                    className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-3 text-xs focus:border-slate-400 dark:focus:border-zinc-600 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
                   />
                 </div>
 
@@ -2603,7 +2689,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   aria-label="Filter by Country"
                   value={filters.country}
                   onChange={(e) => updateFilter("country", e.target.value as FiltersState["country"])}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="ALL">All Countries</option>
                   <option value="US">United States</option>
@@ -2615,7 +2701,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   aria-label="Filter by Procurement Route"
                   value={filters.route}
                   onChange={(e) => updateFilter("route", e.target.value as FiltersState["route"])}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                 >
                   <option value="ALL">All Routes</option>
                   <option value="DIRECT_BID">Direct Bid</option>
@@ -2624,13 +2710,28 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   <option value="ARCHIVED_NO_FIT">Low Fit</option>
                 </select>
 
+                <select
+                  aria-label="Filter by Deadline"
+                  value={filters.deadline}
+                  onChange={(e) => updateFilter("deadline", e.target.value as DeadlineFilter)}
+                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                >
+                  <option value="ALL">All Deadlines</option>
+                  <option value="3D">Urgent (≤ 3 days)</option>
+                  <option value="7D">Closing within 7 days</option>
+                  <option value="14D">Closing within 14 days</option>
+                  <option value="30D">Closing within 30 days</option>
+                  <option value="NO_DEADLINE">Open / No Deadline</option>
+                  <option value="EXPIRED">Closed / Passed</option>
+                </select>
+
                 <button
                   type="button"
                   onClick={() => updateFilter("openOnly", !filters.openOnly)}
                   className={`h-9 rounded-lg border px-3 text-xs font-medium transition-colors ${
                     filters.openOnly
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                      : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
                   }`}
                 >
                   Open Only
@@ -2641,8 +2742,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   onClick={() => updateFilter("goodFitsOnly", !filters.goodFitsOnly)}
                   className={`h-9 rounded-lg border px-3 text-xs font-medium transition-colors ${
                     filters.goodFitsOnly
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                      : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
                   }`}
                 >
                   Good Fits Only
@@ -2652,7 +2753,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 hover:text-slate-900"
+                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   >
                     <RotateCcw size={12} /> Clear all
                   </button>
@@ -2662,16 +2763,16 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
             {/* FULL-WIDTH WORK QUEUE TABLE (Mirrors Cyber Incidents Table Layout) */}
             {loading && opportunities.length === 0 ? (
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
                 {Array.from({ length: 6 }).map((_, idx) => (
-                  <div key={idx} className="h-14 animate-pulse rounded-lg bg-slate-100" />
+                  <div key={idx} className="h-14 animate-pulse rounded-lg bg-slate-100 dark:bg-zinc-800" />
                 ))}
               </div>
             ) : opportunities.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs">
-                <Globe size={28} className="mx-auto text-slate-300" />
-                <p className="mt-2 text-sm font-semibold text-slate-800">No opportunities match these filters</p>
-                <p className="mx-auto mt-1 max-w-md text-slate-500">
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-10 text-center text-xs">
+                <Globe size={28} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-zinc-200">No opportunities match these filters</p>
+                <p className="mx-auto mt-1 max-w-md text-slate-500 dark:text-zinc-400">
                   Try clearing filters or click Sync Portals to check US, India, and Indonesia feeds.
                 </p>
                 {hasNonDefaultFilters && (
@@ -2681,15 +2782,15 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 )}
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
                 {/* Pagination Header Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
                   <div>
                     Showing{" "}
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
                       {pageStart.toLocaleString()}–{pageEnd.toLocaleString()}
                     </span>{" "}
-                    of <span className="font-semibold text-slate-900">{totalCount.toLocaleString()}</span>
+                    of <span className="font-semibold text-slate-900 dark:text-zinc-100">{totalCount.toLocaleString()}</span>
                   </div>
                   {totalPages > 1 && (
                     <div className="flex items-center gap-1.5">
@@ -2698,13 +2799,13 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         onClick={() => setOffset(Math.max(0, offset - PAGE_LIMIT))}
                         disabled={currentPage <= 1}
                         aria-label="Previous page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
                       >
                         <ChevronLeft size={13} />
                       </button>
                       {buildPageNumbers(currentPage, totalPages).map((item, i) =>
                         item === "ellipsis" ? (
-                          <span key={`el-${i}`} className="px-1 text-slate-400">
+                          <span key={`el-${i}`} className="px-1 text-slate-400 dark:text-zinc-500">
                             …
                           </span>
                         ) : (
@@ -2714,8 +2815,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                             onClick={() => setOffset((item - 1) * PAGE_LIMIT)}
                             className={`grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-medium ${
                               item === currentPage
-                                ? "bg-[#EEF2FF] text-[#4F46E5] font-semibold"
-                                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
+                                : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                             }`}
                           >
                             {item}
@@ -2727,7 +2828,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         onClick={() => setOffset(offset + PAGE_LIMIT)}
                         disabled={currentPage >= totalPages}
                         aria-label="Next page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 bg-white disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
                       >
                         <ChevronRight size={13} />
                       </button>
@@ -2738,7 +2839,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 {/* Bounded Horizontal Scroll Table with Wide Opportunity & Scope Column */}
                 <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
                   <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-100 bg-[#FAFAFB] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                    <thead className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
                         <th className="w-[230px] xl:w-[255px] px-3 py-2.5">Buyer &amp; Portal</th>
@@ -2746,10 +2847,11 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                         <th className="w-[138px] px-2.5 py-2.5">MeshDefend Fit</th>
                         <th className="w-[108px] px-2.5 py-2.5">Deadline</th>
                         <th className="w-[136px] px-2.5 py-2.5">Value / Method</th>
+                        <th className="w-[128px] px-2.5 py-2.5">Claim</th>
                         <th className="w-[50px] px-2.5 py-2.5 pr-4 text-right">Notice</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                       {opportunities.map((opp, idx) => {
                         const isSelected = drawerOpen && selectedId === opp.id;
                         const deadline = computeDeadlineBadge(opp, nowMs);
@@ -2768,8 +2870,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                             }}
                             className={`cursor-pointer transition-colors duration-150 ${
                               isSelected
-                                ? "bg-indigo-50/55 shadow-[inset_3px_0_0_0_#4f46e5]"
-                                : "bg-white hover:bg-slate-50/85"
+                                ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
                             <td className="px-2.5 py-3 align-top text-center">
@@ -2778,7 +2880,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                 disabled={!canEdit || bookmarkBusyId === opp.id}
                                 onClick={() => void handleToggleBookmark(opp)}
                                 aria-label={opp.is_bookmarked ? `Unsave ${opp.buyer_org}` : `Save ${opp.buyer_org}`}
-                                className="mt-0.5 text-slate-400 transition-colors hover:text-amber-500"
+                                className="mt-0.5 text-slate-400 dark:text-zinc-500 transition-colors hover:text-amber-500"
                               >
                                 <Bookmark
                                   size={14}
@@ -2806,25 +2908,25 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                 className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
                               >
                                 <div className="flex items-center gap-1.5">
-                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                  <span className="shrink-0 rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                                     {opp.country}
                                   </span>
-                                  <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-indigo-700 group-hover:underline">
+                                  <span className="truncate text-[13px] font-semibold text-slate-900 dark:text-zinc-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 group-hover:underline">
                                     {opp.buyer_org}
                                   </span>
                                 </div>
-                                <div className="mt-1 truncate text-[11px] text-slate-500">
+                                <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
                                   {friendlySourceTrust(opp.verification_tier)} · {opp.stable_notice_id}
                                 </div>
                               </button>
                             </td>
 
                             <td className="px-3 py-3 align-top">
-                              <div className="text-[13px] font-medium leading-snug text-slate-900">
+                              <div className="text-[13px] font-medium leading-snug text-slate-900 dark:text-zinc-100">
                                 {opp.opportunity_title}
                               </div>
                               {opp.requirements_verified && (
-                                <p className="mt-1 line-clamp-2 text-[12px] leading-[1.45] text-slate-600">
+                                <p className="mt-1 line-clamp-2 text-[12px] leading-[1.45] text-slate-600 dark:text-zinc-400">
                                   {opp.requirements_verified}
                                 </p>
                               )}
@@ -2833,7 +2935,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                   {tags.map((tag) => (
                                     <span
                                       key={tag}
-                                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600"
+                                      className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-zinc-400"
                                     >
                                       {tag}
                                     </span>
@@ -2848,7 +2950,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               >
                                 {fit.label}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
                                 {routeLabel(opp.fit_route)}
                               </div>
                             </td>
@@ -2859,23 +2961,32 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               >
                                 {deadline.label}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
                                 {formatUtcDate(opp.bid_deadline_utc)}
                               </div>
                             </td>
 
                             <td className="px-2.5 py-3 align-top">
                               <div
-                                className="truncate text-[11.5px] font-medium text-slate-800"
+                                className="truncate text-[11.5px] font-medium text-slate-800 dark:text-zinc-200"
                                 title={opp.budget_emd_text || "Not disclosed"}
                               >
                                 {opp.budget_emd_text || "Not disclosed"}
                               </div>
-                              <div className="mt-1 truncate text-[11px] text-slate-500">
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
                                 {RFP_SUBMISSION_METHOD_LABELS[opp.submission_channel_json?.method] ||
                                   opp.procurement_route ||
                                   "Official portal"}
                               </div>
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top">
+                              <CompactOutreachClaimButton
+                                company={opp.buyer_org}
+                                sourceEntityType="rfp_opportunity"
+                                sourceEntityId={opp.id}
+                                locksMap={locksMap}
+                              />
                             </td>
 
                             <td className="px-2.5 py-3 pr-4 align-top text-right">
@@ -2884,7 +2995,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                   href={primaryUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-700"
+                                  className="inline-flex rounded p-1.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-indigo-700 dark:hover:text-indigo-200"
                                   title="Open original procurement notice"
                                 >
                                   <ExternalLink size={13} />
@@ -2903,20 +3014,20 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         ) : (
           /* SOURCES TAB (Mirrors Cyber Incidents Sources & Sync Health Tab) */
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400">
               <span>
                 {activeSourcesCount} of {sources.length} procurement sources active across US, India, and Indonesia
               </span>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
               {sourcesLoading ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500">
+                <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500 dark:text-zinc-400">
                   <Loader2 size={14} className="animate-spin" /> Loading procurement sources...
                 </div>
               ) : (
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                     <tr>
                       <th className="px-4 py-2.5">Source</th>
                       <th className="px-3 py-2.5">Country</th>
@@ -2926,31 +3037,31 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                       <th className="px-4 py-2.5 text-right">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                     {sources.map((src) => (
-                      <tr key={src.id} className="bg-white hover:bg-slate-50">
+                      <tr key={src.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
                         <td className="px-4 py-2.5">
-                          <div className="font-medium text-slate-900">{src.name}</div>
-                          <div className="mt-0.5 truncate text-[11px] text-slate-500 max-w-md">{src.url}</div>
+                          <div className="font-medium text-slate-900 dark:text-zinc-100">{src.name}</div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-zinc-400 max-w-md">{src.url}</div>
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                          <span className="rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                             {src.country}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-slate-600">
+                        <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">
                           {src.source_type} · {src.record_kind}
                         </td>
-                        <td className="px-3 py-2.5 text-slate-600">
+                        <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">
                           {src.last_ok_at ? formatUtcDate(src.last_ok_at) : "Not synced yet"}
                         </td>
                         <td className="px-3 py-2.5">
                           {src.fail_count > 0 ? (
-                            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                            <span className="rounded border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
                               {src.fail_count} failed
                             </span>
                           ) : (
-                            <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                            <span className="rounded border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
                               Healthy
                             </span>
                           )}
@@ -2962,8 +3073,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                             onClick={() => void handleToggleSource(src)}
                             className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
                               src.is_active
-                                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                                ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25"
+                                : "bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 hover:bg-slate-200 dark:hover:bg-zinc-700"
                             }`}
                           >
                             {src.is_active ? "Active" : "Paused"}
@@ -2984,17 +3095,17 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
       {/* Track URL Modal */}
       {trackModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/70 p-4">
           <form
             onSubmit={(e) => void handleTrackUrlSubmit(e)}
-            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">Track Notice URL</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">Track Notice URL</h2>
               <button
                 type="button"
                 onClick={() => setTrackModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-slate-400 dark:text-zinc-500 hover:text-slate-600"
               >
                 <X size={15} />
               </button>
@@ -3002,23 +3113,23 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
             <div className="space-y-3">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-700">Notice URL</label>
+                <label className="text-xs font-medium text-slate-700 dark:text-zinc-300">Notice URL</label>
                 <input
                   type="url"
                   required
                   value={trackUrl}
                   onChange={(e) => setTrackUrl(e.target.value)}
                   placeholder="https://sam.gov/opp/..."
-                  className="h-9 w-full rounded-md border border-slate-200 px-3 text-xs focus:border-slate-400 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 px-3 text-xs focus:border-slate-400 dark:focus:border-zinc-600 focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-700">Country</label>
+                <label className="text-xs font-medium text-slate-700 dark:text-zinc-300">Country</label>
                 <select
                   value={trackCountry}
                   onChange={(e) => setTrackCountry(e.target.value as "" | RfpCountry)}
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  className="h-9 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
                 >
                   <option value="">Auto-detect</option>
                   <option value="US">United States</option>
@@ -3036,7 +3147,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 type="submit"
                 size="sm"
                 disabled={trackingUrl || !trackUrl.trim()}
-                className="bg-slate-900 text-white hover:bg-slate-800"
+                className="bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
               >
                 {trackingUrl && <Loader2 size={12} className="mr-1 animate-spin" />}
                 Add Opportunity

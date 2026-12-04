@@ -42,6 +42,7 @@ const BOT_OR_AUTH_BLOCK_RE =
 
 export type AnalyzeOpportunityProposalOpts = {
   force?: boolean;
+  reanalyzeLlm?: boolean;
   mockLlm?: boolean;
   extraUrls?: string[];
   uploadedDoc?: {
@@ -810,9 +811,10 @@ export async function analyzeOpportunityProposal(
   const existingClauses = Array.isArray(existing.requirement_clauses_json) ? existing.requirement_clauses_json : [];
   const hasRichClauses = existingClauses.some((c) => c.fit_status && c.fit_status !== "unassessed");
 
-  // Cache hit when force is false, doc sha bundle + capabilities version match, and rich clauses already stored
+  // Cache hit when force/reanalyzeLlm are false, doc sha bundle + capabilities version match, and rich clauses already stored
   if (
     !opts.force &&
+    !opts.reanalyzeLlm &&
     existing.deep_analysis_status === "completed" &&
     hasRichClauses &&
     existingSummary.doc_sha256_bundle === bundleSha &&

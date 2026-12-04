@@ -173,7 +173,7 @@ test("Confidentiality-only breach with unaffected services -> current_relevance 
   assert.equal(g.commercial_priority, "EXCLUDED");
 });
 
-test("DDoS mitigated cleanly at traffic layer -> NONE; DDoS causing app/dependency failures -> relevant", () => {
+test("DDoS without ransomware -> NONE; Ransomware-related cascading app/dependency failure -> HIGH", () => {
   const mitigated = evaluateMeshDefendRelevance({
     incident_type: "ddos",
     routing_category: "incident",
@@ -208,8 +208,27 @@ test("DDoS mitigated cleanly at traffic layer -> NONE; DDoS causing app/dependen
     claims: [{ id: "c1", claim_type: "impact", text: "Billing API offline", assertion: "confirmed", evidence_ids: ["e1"] }],
     registry: DEFAULT_CAPABILITY_REGISTRY,
   });
-  assert.equal(complexDdos.current_relevance, "HIGH");
-  assert.ok(complexDdos.capability_matches.some((m) => m.capability_id === "application_dependency_mapping"));
+  assert.equal(complexDdos.current_relevance, "NONE");
+  assert.equal(complexDdos.capability_matches.length, 0);
+
+  const ransomwareCascade = evaluateMeshDefendRelevance({
+    incident_type: "ransomware",
+    routing_category: "incident",
+    verification_status: "CONFIRMED",
+    business_impact_status: "CONFIRMED",
+    business_impact_summary: "Ransomware extortion disrupted billing API and core banking middleware.",
+    factual_summary: "Ransomware attack cascaded across dependent apps.",
+    affected_services: ["Retail Payments", "Billing API"],
+    affected_systems: ["Core Banking DB", "Middleware Cluster"],
+    recovery_status: "RECOVERING",
+    recovery_summary: "Engineers tracing downstream service dependencies.",
+    downtime_minutes: 420,
+    post_incident_initiative_evidenced: false,
+    claims: [{ id: "c1", claim_type: "impact", text: "Billing API offline", assertion: "confirmed", evidence_ids: ["e1"] }],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(ransomwareCascade.current_relevance, "HIGH");
+  assert.ok(ransomwareCascade.capability_matches.some((m) => m.capability_id === "application_dependency_mapping"));
 });
 
 test("ERP encrypted & production halted while backups unknown -> discovery fit WITHOUT assuming backup failure, and DEFER active crisis", () => {
@@ -247,7 +266,7 @@ test("Roadmap-only automated clean-room restoration -> strategic_relevance only,
     verification_status: "CONFIRMED",
     business_impact_status: "NONE_REPORTED" as any,
     business_impact_summary: "",
-    factual_summary: "Enterprise evaluating future automated clean-room orchestration workflow.",
+    factual_summary: "Enterprise evaluating post-ransomware future automated clean-room orchestration workflow.",
     affected_services: [],
     affected_systems: [],
     recovery_status: "NO_DISRUPTION_CONFIRMED",
@@ -631,4 +650,108 @@ test("Negation blindness and non-operational fraud / breach / IAM incidents clea
     registry: DEFAULT_CAPABILITY_REGISTRY,
   });
   assert.equal(saiaRel.current_relevance, "POTENTIAL");
+});
+
+test("IODA connectivity/DDoS pings, ASN identifiers, and negated core outages never trigger High Unified Observability fit", () => {
+  // 1. ASN / BGP network alert identifiers rejected as unresolved non-company entities
+  assert.equal(isNonEntityOrGenericVictim("AS2708 -- Guanajuato"), true);
+  assert.equal(isNonEntityOrGenericVictim("AS21859 (ZEN-ECN)"), true);
+  assert.equal(isNonEntityOrGenericVictim("WIND-AS -- Kentriki Makedonia"), true);
+  assert.equal(isNonEntityOrGenericVictim("UK Department for Work and Pensions (DWP)"), false);
+
+  // 2. Barisal / IODA telemetry DDoS alert (no downstream app/DR failure) -> current_relevance NONE & ARCHIVE
+  const barisalRel = evaluateMeshDefendRelevance({
+    incident_type: "ddos",
+    routing_category: "outage_lead",
+    verification_status: "CONFIRMED",
+    business_impact_status: "CONFIRMED",
+    business_impact_summary: "CONFIRMED: IODA explicitly reports a connectivity disruption on 2026-12-01; no further outage duration is provided.",
+    factual_summary: "VERIFIED: On 2026-12-01 IODA telemetry recorded a significant connectivity disruption affecting Barisal. The incident is identified as a DDoS attack targeting internet infrastructure.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "UNKNOWN",
+    recovery_summary: "NOT CONFIRMED: No public statement on restoration.",
+    downtime_minutes: null,
+    post_incident_initiative_evidenced: false,
+    claims: [{ id: "c1", claim_type: "impact", text: "IODA telemetry recorded connectivity disruption", assertion: "confirmed", evidence_ids: ["e1"] }],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(barisalRel.current_relevance, "NONE");
+  assert.equal(barisalRel.capability_matches.length, 0);
+
+  // 3. Data breach with negated core outage ("No domains, DNS, email ... experienced outage") -> NEVER triggers Unified Observability HIGH
+  const negatedCoreText =
+    "CONFIRMED: No domains, DNS, email, SSL certificates or web-forwarding experienced outage; only the easyRoute53 integration was offline.";
+  assert.equal(hasExplicitNoOperationalDisruption(negatedCoreText), true);
+  const easyDnsRel = evaluateMeshDefendRelevance({
+    incident_type: "data_breach",
+    routing_category: "incident",
+    verification_status: "CONFIRMED",
+    business_impact_status: "EXPLICITLY_NONE",
+    business_impact_summary: negatedCoreText,
+    factual_summary: "EasyDNS experienced a data breach.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "NO_DISRUPTION_CONFIRMED",
+    recovery_summary: "",
+    downtime_minutes: 0,
+    post_incident_initiative_evidenced: false,
+    claims: [],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(easyDnsRel.current_relevance, "NONE");
+
+  // 4. Non-ransomware incident (e.g., UK DWP classified as 'other' with no ransomware keyword) -> NONE (excluded)
+  const dwpRel = evaluateMeshDefendRelevance({
+    incident_type: "other",
+    routing_category: "incident",
+    verification_status: "CONFIRMED",
+    business_impact_status: "CONFIRMED",
+    business_impact_summary: "CONFIRMED: The DWP explicitly stated that its pension and benefits systems were taken offline following the incident, indicating an operational outage.",
+    factual_summary: "UK DWP systems taken offline after cyber incident.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "UNKNOWN",
+    recovery_summary: "",
+    downtime_minutes: null,
+    post_incident_initiative_evidenced: false,
+    claims: [{ id: "c1", claim_type: "impact", text: "Pension and benefits systems taken offline", assertion: "confirmed", evidence_ids: ["e1"] }],
+    registry: DEFAULT_CAPABILITY_REGISTRY,
+  });
+  assert.equal(dwpRel.current_relevance, "NONE");
+  assert.equal(dwpRel.capability_matches.length, 0);
+
+  // 5. Custom capability added to registry matches ransomware incidents via addressable_signals cleanly
+  const customRel = evaluateMeshDefendRelevance({
+    incident_type: "ransomware",
+    routing_category: "incident",
+    verification_status: "CONFIRMED",
+    business_impact_status: "CONFIRMED",
+    business_impact_summary: "Vault immutability check revealed gap in immutable snapshot lock retention after ransomware attack.",
+    factual_summary: "Enterprise initiated post-ransomware vault verification review.",
+    affected_services: [],
+    affected_systems: [],
+    recovery_status: "RESTORED",
+    recovery_summary: "Restored cleanly.",
+    downtime_minutes: null,
+    post_incident_initiative_evidenced: false,
+    claims: [],
+    registry: [
+      ...DEFAULT_CAPABILITY_REGISTRY,
+      {
+        id: "immutable_vault_check",
+        label: "Immutable Vault Check",
+        availability: "current",
+        description: "Verify immutable snapshot lock retention.",
+        addressable_signals: ["immutable snapshot lock", "vault immutability check"],
+        boundaries: "Verification only.",
+        supported_integrations: ["Veeam"],
+        prerequisites: "",
+        active: true,
+        registry_version: 1,
+      },
+    ],
+  });
+  assert.equal(customRel.current_relevance, "HIGH");
+  assert.ok(customRel.capability_matches.some((m) => m.capability_id === "immutable_vault_check"));
 });

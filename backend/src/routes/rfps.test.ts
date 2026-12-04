@@ -204,6 +204,82 @@ test("GET /api/rfps applies country, PLAN_RUP stage, hideExpired, hideNoFit filt
   assert.ok(listQuery.sql.includes("o.bid_deadline_utc >= NOW()"));
 });
 
+test("GET /api/rfps supports deadline filters (7D, NO_DEADLINE, EXPIRED) and rejects invalid deadline", async () => {
+  const sample = makeSampleOpp();
+  const capturedSqls: string[] = [];
+  const mockPool = {
+    async query(sql: string) {
+      capturedSqls.push(sql);
+      if (sql.includes("_total_count")) {
+        return { rows: [{ ...sample, _total_count: 1 }], rowCount: 1 };
+      }
+      if (sql.includes("AS active_open")) {
+        return {
+          rows: [{ active_open: 1, closing_soon_7d: 1, late_discovery_closing_soon: 0, primary_verified: 1, partner_and_high_fit: 0 }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  // 7D window sorts by soonest deadline first and restricts to +7 days
+  {
+    const { req, url } = makeReq("GET", "/api/rfps?deadline=7D&hideExpired=true");
+    const res = makeRes();
+    await handleRfpRoutes({
+      request: req,
+      response: res.res,
+      url,
+      ownerOid: adminActor.oid,
+      actor: adminActor,
+      pool: mockPool,
+      deps: { seedSources: async () => ({ inserted: 0, synced: 0 }) },
+    });
+    assert.equal(res.json().status, 200);
+    const sql = capturedSqls.find((s) => s.includes("_total_count")) ?? "";
+    assert.ok(sql.includes("INTERVAL '7 days'"));
+    assert.ok(sql.includes("o.bid_deadline_utc ASC NULLS LAST"));
+  }
+
+  // NO_DEADLINE checks IS NULL
+  {
+    capturedSqls.length = 0;
+    const { req, url } = makeReq("GET", "/api/rfps?deadline=NO_DEADLINE");
+    const res = makeRes();
+    await handleRfpRoutes({
+      request: req,
+      response: res.res,
+      url,
+      ownerOid: adminActor.oid,
+      actor: adminActor,
+      pool: mockPool,
+      deps: { seedSources: async () => ({ inserted: 0, synced: 0 }) },
+    });
+    assert.equal(res.json().status, 200);
+    const sql = capturedSqls.find((s) => s.includes("_total_count")) ?? "";
+    assert.ok(sql.includes("o.bid_deadline_utc IS NULL"));
+  }
+
+  // Invalid deadline filter throws 400 ApiError
+  {
+    const { req, url } = makeReq("GET", "/api/rfps?deadline=INVALID_TOKEN");
+    const res = makeRes();
+    await assert.rejects(
+      handleRfpRoutes({
+        request: req,
+        response: res.res,
+        url,
+        ownerOid: adminActor.oid,
+        actor: adminActor,
+        pool: mockPool,
+        deps: { seedSources: async () => ({ inserted: 0, synced: 0 }) },
+      }),
+      (err: unknown) => err instanceof ApiError && err.status === 400,
+    );
+  }
+});
+
 test("POST /api/rfps/track-url blocks private SSRF IPs before any HTTP fetch", async () => {
   let fetchCalled = false;
   const mockPool = { async query() { return { rows: [], rowCount: 0 }; } } as unknown as Pool;

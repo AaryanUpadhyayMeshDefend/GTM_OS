@@ -5,12 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
-  Activity,
-  BarChart3,
   BriefcaseBusiness,
   ChevronLeft,
   ChevronRight,
-  FolderKanban,
   Layers,
   LoaderCircle,
   LogOut,
@@ -20,13 +17,14 @@ import {
   Newspaper,
   Settings2,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
-  UsersRound,
+  User,
+  Users,
   X,
 } from "lucide-react";
 import { SuperIntelDrawer } from "@/components/super-intelligence-client";
 import { NotificationBell } from "@/components/notification-bell";
+import { ThemeToggle } from "@/components/theme-provider";
 import type { LucideIcon } from "lucide-react";
 import type { AppRole, CurrentUser } from "@/lib/types";
 
@@ -56,46 +54,38 @@ export type NavItem = {
   requiresRole?: AppRole;
 };
 
-const navSections: Array<{ label: string; items: NavItem[] }> = [
+const navSections: Array<{ id: string; label?: string; items: NavItem[] }> = [
   {
-    label: "Command",
+    id: "main",
     items: [
       {
         id: "super-intel",
-        label: "Super Intelligence",
+        label: "Ask AI",
         icon: Sparkles,
         href: "/super-intelligence",
         match: (p) => p.startsWith("/super-intelligence"),
       },
-    ],
-  },
-  {
-    label: "Intelligence",
-    items: [
       {
         id: "social",
-        label: "Social Intelligence",
+        label: "Social Signals",
         icon: Radio,
         href: "/social-intelligence",
-        match: (p) => p === "/" || p === "/social-intelligence",
-      },
-      {
-        id: "people",
-        label: "People Tracker",
-        icon: UsersRound,
-        href: "/social-intelligence/people-tracker",
-        match: (p) => p.startsWith("/social-intelligence/people-tracker") || p.startsWith("/people-tracker"),
+        match: (p) =>
+          p === "/" ||
+          p === "/social-intelligence" ||
+          p.startsWith("/social-intelligence/people-tracker") ||
+          p.startsWith("/people-tracker"),
       },
       {
         id: "blogs",
-        label: "Blog & Web Intel",
+        label: "Web Intel",
         icon: Newspaper,
         href: "/blog-intelligence",
         match: (p) => p === "/blog-intelligence",
       },
       {
         id: "cyber-incidents",
-        label: "Cyber Incidents",
+        label: "Incidents",
         icon: ShieldAlert,
         href: "/cyber-incidents",
         match: (p) => p.startsWith("/cyber-incidents"),
@@ -114,14 +104,9 @@ const navSections: Array<{ label: string; items: NavItem[] }> = [
         href: "/hiring-radar",
         match: (p) => p.startsWith("/hiring-radar"),
       },
-    ],
-  },
-  {
-    label: "Studio",
-    items: [
       {
         id: "create-publish",
-        label: "Create & Publish",
+        label: "Studio",
         icon: Layers,
         href: "/create-publish",
         match: (p) =>
@@ -129,46 +114,30 @@ const navSections: Array<{ label: string; items: NavItem[] }> = [
           p.startsWith("/social-intelligence/tools") ||
           p.startsWith("/social-intelligence/create-post") ||
           p.startsWith("/founder-hub") ||
-          p.startsWith("/blog-intelligence/draft") ||
           p.startsWith("/blog-intelligence/create-blog") ||
           p.startsWith("/blog-intelligence/create-newsletter") ||
           p.startsWith("/writing-knowledge") ||
           p.startsWith("/subscribers") ||
           p.startsWith("/company"),
       },
-    ],
-  },
-  {
-    label: "Team",
-    items: [
       {
-        id: "team-collections",
-        label: "Campaigns",
-        icon: FolderKanban,
-        href: "/collections",
-        match: (p) => p.startsWith("/collections"),
+        id: "teams",
+        label: "Teams",
+        icon: Users,
+        href: "/teams",
+        match: (p) =>
+          p.startsWith("/teams") ||
+          p.startsWith("/collections") ||
+          p.startsWith("/team/analytics") ||
+          p.startsWith("/activity") ||
+          p === "/team",
       },
       {
-        id: "team-analytics",
-        label: "GTM Analytics",
-        icon: BarChart3,
-        href: "/team/analytics",
-        match: (p) => p.startsWith("/team/analytics"),
-      },
-      {
-        id: "team-activity",
-        label: "Team Activity",
-        icon: Activity,
-        href: "/activity",
-        match: (p) => p.startsWith("/activity"),
-      },
-      {
-        id: "team-admin",
-        label: "Team Admin",
-        icon: ShieldCheck,
-        href: "/team",
-        match: (p) => p === "/team",
-        requiresRole: "admin",
+        id: "personal",
+        label: "Personal",
+        icon: User,
+        href: "/personal",
+        match: (p) => p.startsWith("/personal"),
       },
     ],
   },
@@ -367,8 +336,8 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           collapsed ? "justify-center gap-0 lg:px-0" : "justify-between"
         } ${
           active
-            ? "bg-[#EEF2FF] text-[#4F46E5]"
-            : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
+            ? "bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-500/15 dark:text-indigo-300"
+            : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -376,7 +345,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             size={16}
             strokeWidth={active ? 2 : 1.75}
             className={`shrink-0 transition-colors ${
-              active ? "text-[#4F46E5]" : "text-slate-400 group-hover:text-slate-700"
+              active
+                ? "text-[#4F46E5] dark:text-indigo-300"
+                : "text-slate-400 group-hover:text-slate-700 dark:text-zinc-500 dark:group-hover:text-zinc-200"
             }`}
           />
           <span className={collapsed ? "lg:sr-only" : "truncate text-[13px] tracking-tight"}>
@@ -384,7 +355,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           </span>
         </div>
         {isNavigatingTo && !collapsed && (
-          <LoaderCircle size={13} className="shrink-0 animate-spin text-[#4F46E5]" />
+          <LoaderCircle size={13} className="shrink-0 animate-spin text-[#4F46E5] dark:text-indigo-300" />
         )}
       </Link>
     );
@@ -408,7 +379,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
       type="button"
       onClick={() => void handleSignOut()}
       disabled={signingOut}
-      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-rose-600 transition-colors hover:border-rose-200/80 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
+      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-rose-600 transition-colors hover:border-rose-200/80 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none dark:text-rose-400 dark:hover:border-rose-500/30 dark:hover:bg-rose-500/12 dark:hover:text-rose-300"
       aria-label="Sign out"
       title="Log out"
     >
@@ -421,16 +392,16 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
 
   return (
     <ShellContext.Provider value={context}>
-      <div className="min-h-screen bg-[#F9FAFB] text-slate-900">
+      <div className="min-h-screen bg-[#F9FAFB] text-slate-900 dark:bg-[#09090B] dark:text-zinc-100">
         {/* Desktop and Mobile Sidebar */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/80 bg-white text-slate-900 transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/80 bg-white text-slate-900 transition-[width,transform] duration-200 ease-out motion-reduce:transition-none dark:border-zinc-800/85 dark:bg-[#111114] dark:text-zinc-100 lg:translate-x-0 ${
             collapsed ? "w-64 lg:w-16" : "w-60 lg:w-60"
           } ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
         >
           {/* Brand Header */}
           <div
-            className={`flex shrink-0 items-center border-b border-slate-100 ${
+            className={`flex shrink-0 items-center border-b border-slate-100 dark:border-zinc-800/80 ${
               collapsed
                 ? "justify-between gap-2 px-3 py-3 lg:flex-col lg:justify-center lg:gap-2 lg:px-2 lg:py-3"
                 : "h-14 justify-between gap-2 px-3.5"
@@ -447,10 +418,10 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               />
 
               <div className={`min-w-0 flex-1 ${collapsed ? "lg:hidden" : ""}`}>
-                <div className="truncate text-[14px] font-bold tracking-tight text-slate-950 leading-tight">
+                <div className="truncate text-[14px] font-bold tracking-tight text-slate-950 leading-tight dark:text-zinc-100">
                   {brandName}
                 </div>
-                <div className="truncate text-[10.5px] font-medium text-slate-500 leading-tight">
+                <div className="truncate text-[10.5px] font-medium text-slate-500 leading-tight dark:text-zinc-400">
                   GTM OS
                 </div>
               </div>
@@ -463,7 +434,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-expanded={!collapsed}
               title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className={`hidden size-7 shrink-0 cursor-pointer place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none lg:grid ${
+              className={`hidden size-7 shrink-0 cursor-pointer place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 motion-reduce:transition-none dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 lg:grid ${
                 collapsed ? "mx-auto" : "ml-auto"
               }`}
             >
@@ -475,7 +446,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close menu"
-              className="ml-auto grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden"
+              className="ml-auto grid size-7.5 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 lg:hidden"
             >
               <X size={15} />
             </button>
@@ -483,7 +454,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
 
           {/* Navigation Sections */}
           <nav
-            className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5 space-y-3.5"
+            className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3 space-y-1"
             aria-label="Main navigation"
           >
             {navSections.map((section) => {
@@ -492,14 +463,16 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               );
               if (visibleItems.length === 0) return null;
               return (
-                <div key={section.label}>
-                  <div
-                    className={`mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${
-                      collapsed ? "lg:sr-only" : ""
-                    }`}
-                  >
-                    {section.label}
-                  </div>
+                <div key={section.id} className={section.label ? "pb-2" : undefined}>
+                  {section.label && (
+                    <div
+                      className={`mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 ${
+                        collapsed ? "lg:sr-only" : ""
+                      }`}
+                    >
+                      {section.label}
+                    </div>
+                  )}
                   <div className="space-y-1">{visibleItems.map(renderNavItem)}</div>
                 </div>
               );
@@ -507,15 +480,16 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           </nav>
 
           {/* User Footer */}
-          <footer className="shrink-0 border-t border-slate-100 bg-white px-2.5 py-2.5">
+          <footer className="shrink-0 border-t border-slate-100 bg-white px-2.5 py-2.5 dark:border-zinc-800/80 dark:bg-[#111114]">
             {collapsed ? (
               <div className="flex flex-col items-center gap-2">
                 <NotificationBell compact placement="sidebar" />
+                <ThemeToggle compact className="size-8" />
                 <button
                   type="button"
                   onClick={openProfileModal}
                   title={`${displayUserName} (${displayUserSubtitle}) — Profile settings`}
-                  className="grid size-8 cursor-pointer place-items-center rounded-lg bg-[#EEF2FF] text-[11px] font-semibold text-[#4F46E5] hover:bg-indigo-100"
+                  className="grid size-8 cursor-pointer place-items-center rounded-lg bg-[#EEF2FF] text-[11px] font-semibold text-[#4F46E5] hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
                 >
                   {initials(displayUserName)}
                 </button>
@@ -523,24 +497,29 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
               </div>
             ) : (
               <div className="space-y-2">
-                <NotificationBell placement="sidebar" />
-                <div className="space-y-2 rounded-xl border border-slate-200/80 bg-[#FAFAFB] p-2">
+                <div className="flex items-center gap-1.5">
+                  <div className="min-w-0 flex-1">
+                    <NotificationBell placement="sidebar" />
+                  </div>
+                  <ThemeToggle compact />
+                </div>
+                <div className="space-y-2 rounded-xl border border-slate-200/80 bg-[#FAFAFB] p-2 dark:border-zinc-800 dark:bg-[#17171B]">
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#EEF2FF] text-[11px] font-semibold text-[#4F46E5]">
+                    <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#EEF2FF] text-[11px] font-semibold text-[#4F46E5] dark:bg-indigo-500/15 dark:text-indigo-300">
                       {initials(displayUserName)}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-slate-900">
+                        <span className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">
                           {displayUserName}
                         </span>
                         {user?.roles?.[0] && (
-                          <span className="shrink-0 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#4F46E5]">
+                          <span className="shrink-0 rounded-full border border-indigo-200/80 bg-[#EEF2FF] px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#4F46E5] dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300">
                             {user.roles[0]}
                           </span>
                         )}
                       </div>
-                      <div className="truncate text-[10.5px] text-slate-500">
+                      <div className="truncate text-[10.5px] text-slate-500 dark:text-zinc-400">
                         {displayUserSubtitle}
                       </div>
                     </div>
@@ -550,7 +529,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                         onClick={openProfileModal}
                         aria-label="Profile & Password Settings"
                         title="Profile & Password"
-                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-900"
+                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
                       >
                         <Settings2 size={14} />
                       </button>
@@ -561,7 +540,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     onClick={() => void handleSignOut()}
                     disabled={signingOut}
                     aria-label="Sign out"
-                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 transition-colors hover:border-rose-200/80 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60"
+                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 transition-colors hover:border-rose-200/80 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 dark:bg-zinc-900 dark:text-rose-400 dark:hover:border-rose-500/30 dark:hover:bg-rose-500/12 dark:hover:text-rose-300"
                   >
                     {signingOut ? (
                       <LoaderCircle size={13} className="animate-spin" />
@@ -579,7 +558,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         {/* Mobile backdrop */}
         {mobileOpen && (
           <button
-            className="fixed inset-0 z-30 bg-slate-950/20 backdrop-blur-xs transition-opacity lg:hidden"
+            className="fixed inset-0 z-30 bg-slate-950/20 backdrop-blur-xs transition-opacity dark:bg-black/60 lg:hidden"
             onClick={() => setMobileOpen(false)}
             aria-label="Close navigation"
           />
@@ -595,19 +574,19 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             {pendingHref && (
               <div
                 aria-hidden="true"
-                className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-indigo-100/80 ${
+                className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-indigo-100/80 dark:bg-indigo-950/60 ${
                   collapsed ? "lg:left-16" : "lg:left-60"
                 }`}
               >
-                <div className="nav-progress-bar h-full w-1/2 bg-[#4F46E5]" />
+                <div className="nav-progress-bar h-full w-1/2 bg-[#4F46E5] dark:bg-indigo-400" />
               </div>
             )}
             {/* Mobile Top Header */}
-            <div className="fixed inset-x-0 top-0 z-20 flex h-13 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-sm px-3 lg:hidden">
+            <div className="fixed inset-x-0 top-0 z-20 flex h-13 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-sm px-3 dark:border-zinc-800/85 dark:bg-[#111114]/95 lg:hidden">
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  className="grid size-8 place-items-center rounded-md text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 motion-reduce:transition-none"
+                  className="grid size-8 place-items-center rounded-md text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1 motion-reduce:transition-none dark:text-zinc-300 dark:hover:bg-zinc-800"
                   onClick={() => {
                     setCollapsed(false);
                     setMobileOpen(true);
@@ -622,21 +601,22 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     alt="MeshDefend"
                     className="size-7 shrink-0 scale-125 object-contain"
                   />
-                  <span className="text-[13.5px] font-bold tracking-tight text-slate-950">{brandName}</span>
+                  <span className="text-[13.5px] font-bold tracking-tight text-slate-950 dark:text-zinc-100">{brandName}</span>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <NotificationBell compact placement="header" />
+                <ThemeToggle compact className="size-8" />
                 <button
                   type="button"
                   onClick={() => setCopilotOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
-                  <Sparkles className="size-3 text-emerald-600" />
+                  <Sparkles className="size-3 text-emerald-600 dark:text-emerald-400" />
                   Ask AI
                 </button>
-                <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
+                <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-zinc-400">
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                   Live
                 </div>
@@ -651,17 +631,17 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
       <SuperIntelDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
 
       {profileOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs dark:bg-black/70">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-[#111114]">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-zinc-800">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Account Profile & Password</h2>
-                <p className="text-[11px] text-slate-500">{user?.email || "MeshDefend Member"}</p>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-zinc-100">Account Profile & Password</h2>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">{user?.email || "MeshDefend Member"}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setProfileOpen(false)}
-                className="grid size-7 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                className="grid size-7 cursor-pointer place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 <X size={15} />
               </button>
@@ -669,23 +649,23 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
 
             <form className="mt-4 space-y-3" onSubmit={(e) => void saveProfile(e)}>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Display Name</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">Display Name</label>
                 <input
                   type="text"
                   required
                   minLength={2}
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
-                  className="h-9.5 w-full rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                  className="h-9.5 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Department</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">Department</label>
                 <select
                   value={profileDepartment}
                   onChange={(e) => setProfileDepartment(e.target.value)}
-                  className="h-9.5 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                  className="h-9.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 >
                   <option value="GTM / Sales">GTM / Sales</option>
                   <option value="Security Intel">Security Intel</option>
@@ -694,9 +674,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 </select>
               </div>
 
-              <div className="border-t border-slate-100 pt-3">
-                <div className="mb-2 text-[11px] font-semibold text-slate-700">
-                  Change Password <span className="font-normal text-slate-400">(optional)</span>
+              <div className="border-t border-slate-100 pt-3 dark:border-zinc-800">
+                <div className="mb-2 text-[11px] font-semibold text-slate-700 dark:text-zinc-300">
+                  Change Password <span className="font-normal text-slate-400 dark:text-zinc-500">(optional)</span>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
@@ -704,7 +684,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     placeholder="Current password"
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                   <input
                     type="password"
@@ -712,30 +692,30 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                     placeholder="New password (10+)"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
               </div>
 
               {profileErr && (
-                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{profileErr}</p>
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300">{profileErr}</p>
               )}
               {profileMsg && (
-                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">{profileMsg}</p>
+                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:border dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-300">{profileMsg}</p>
               )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setProfileOpen(false)}
-                  className="h-9 cursor-pointer rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="h-9 cursor-pointer rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
                   Close
                 </button>
                 <button
                   type="submit"
                   disabled={profileSaving}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-950 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-950 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
                 >
                   {profileSaving && <LoaderCircle size={13} className="animate-spin" />}
                   Save Changes

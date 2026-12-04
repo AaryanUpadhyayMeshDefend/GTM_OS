@@ -10,20 +10,18 @@ import {
 } from "react";
 import Link from "next/link";
 import { CreatePublishBackLink } from "@/components/create-publish-back-link";
+import { triggerNotificationRefresh } from "@/components/notification-bell";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
-  Bold,
   BookOpen,
   Check,
   Code,
   Copy,
+  Download,
   Eye,
   FileText,
-  Heading2,
-  Heading3,
-  Link2,
-  List,
+  ListTree,
   LoaderCircle,
   Mail,
   Maximize2,
@@ -31,7 +29,7 @@ import {
   Minimize2,
   PenSquare,
   Plus,
-  Quote,
+  Printer,
   RotateCcw,
   Save,
   Search,
@@ -41,6 +39,14 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { StudioPaperStyleButton, useStudioPaperPrefs } from "@/components/studio-paper-controls";
+import { WriterPadEditor } from "@/components/writer-pad-editor";
+import {
+  EMPTY_TIPTAP_DOC,
+  extractHeadingsOutline,
+  markdownToTipTapDoc,
+  tipTapDocToMarkdown,
+} from "@/lib/personal-notes-utils";
 import type { BlogArticle } from "@/lib/blog-types";
 
 type CreatedBlogDraft = {
@@ -110,6 +116,14 @@ function formatInlineHtml(text: string): string {
     '<strong style="color:#0f172a;">$1</strong>',
   );
   escaped = escaped.replace(
+    /\*([^*]+)\*/g,
+    '<em>$1</em>',
+  );
+  escaped = escaped.replace(
+    /==([^=]+)==/g,
+    '<mark style="background:#fef08a;padding:0 3px;border-radius:2px;">$1</mark>',
+  );
+  escaped = escaped.replace(
     /`([^`]+)`/g,
     '<code style="background:#f1f5f9;padding:1px 4px;border-radius:3px;font-size:12px;">$1</code>',
   );
@@ -128,12 +142,12 @@ function buildNewsletterEmailHtml(input: {
   const safePreview = escapeHtml(input.previewText.trim());
   const lines = (input.fullMarkdown || "").split(/\r?\n/);
   const blocks: string[] = [];
-  let inList = false;
+  let listTag: "ul" | "ol" | null = null;
 
   const closeList = () => {
-    if (inList) {
-      blocks.push("</ul>");
-      inList = false;
+    if (listTag) {
+      blocks.push(`</${listTag}>`);
+      listTag = null;
     }
   };
 
@@ -146,6 +160,14 @@ function buildNewsletterEmailHtml(input: {
     if (trimmed === "---") {
       closeList();
       blocks.push('<hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;" />');
+      continue;
+    }
+    if (/^>\s*\[!(NOTE|TIP|IDEA|WARN)\]\s*$/i.test(trimmed)) {
+      closeList();
+      const toneLabel = trimmed.replace(/^>\s*\[!([^\]]+)\]\s*$/i, "$1").toUpperCase();
+      blocks.push(
+        `<p style="margin:12px 0 4px;font-size:10px;font-weight:700;letter-spacing:0.8px;color:#4f46e5;">${toneLabel}</p>`,
+      );
       continue;
     }
     if (trimmed.startsWith("### ")) {
@@ -172,16 +194,45 @@ function buildNewsletterEmailHtml(input: {
     if (trimmed.startsWith("> ")) {
       closeList();
       blocks.push(
-        `<blockquote style="margin:12px 0;padding:10px 14px;background:#f8fafc;border-left:3px solid #0f172a;font-size:13px;color:#334155;font-style:italic;">${formatInlineHtml(trimmed.slice(2))}</blockquote>`,
+        `<blockquote style="margin:6px 0 12px;padding:10px 14px;background:#f8fafc;border-left:3px solid #0f172a;font-size:13px;color:#334155;">${formatInlineHtml(trimmed.slice(2))}</blockquote>`,
+      );
+      continue;
+    }
+    const taskMatch = trimmed.match(/^-\s*\[([ xX])\]\s+(.*)$/);
+    if (taskMatch) {
+      if (listTag !== "ul") {
+        closeList();
+        blocks.push(
+          '<ul style="margin:8px 0 14px;padding-left:6px;list-style:none;color:#334155;font-size:13px;line-height:1.6;">',
+        );
+        listTag = "ul";
+      }
+      const checked = taskMatch[1].toLowerCase() === "x";
+      blocks.push(
+        `<li style="margin-bottom:6px;">${checked ? "☑" : "☐"} ${formatInlineHtml(taskMatch[2])}</li>`,
+      );
+      continue;
+    }
+    if (/^\d+\.\s+/.test(trimmed)) {
+      if (listTag !== "ol") {
+        closeList();
+        blocks.push(
+          '<ol style="margin:8px 0 14px;padding-left:20px;color:#334155;font-size:13px;line-height:1.6;">',
+        );
+        listTag = "ol";
+      }
+      blocks.push(
+        `<li style="margin-bottom:6px;">${formatInlineHtml(trimmed.replace(/^\d+\.\s+/, ""))}</li>`,
       );
       continue;
     }
     if (/^[-*]\s+/.test(trimmed)) {
-      if (!inList) {
+      if (listTag !== "ul") {
+        closeList();
         blocks.push(
           '<ul style="margin:8px 0 14px;padding-left:20px;color:#334155;font-size:13px;line-height:1.6;">',
         );
-        inList = true;
+        listTag = "ul";
       }
       blocks.push(
         `<li style="margin-bottom:6px;">${formatInlineHtml(trimmed.replace(/^[-*]\s+/, ""))}</li>`,
@@ -223,6 +274,67 @@ function buildNewsletterEmailHtml(input: {
 </html>`;
 }
 
+const NEWSLETTER_STARTERS: Array<{
+  label: string;
+  subject: string;
+  preview: string;
+  markdown: string;
+}> = [
+  {
+    label: "Weekly CISO Brief",
+    subject: "Cyber Resilience Weekly: What Broke & What Held",
+    preview: "3 tactical lessons from this week's recovery & security shifts.",
+    markdown: [
+      "> [!NOTE]",
+      "> Editorial Note: Welcome readers with 2 crisp lines on why this week matters.",
+      "",
+      "## 1. Signal of the Week",
+      "",
+      "Summarize the core development with real operational impact.",
+      "",
+      "## 2. Executive Takeaways",
+      "",
+      "- **Detection vs Recovery:** Key distinction",
+      "- **Board Metric:** What security leaders are verifying now",
+      "",
+      "## 3. Recommended Action Checklist",
+      "",
+      "- [ ] Review privileged identity & immutable recovery paths",
+    ].join("\n"),
+  },
+  {
+    label: "Incident Roundup",
+    subject: "Threat Roundup: Recovery Timelines & Exposure Patterns",
+    preview: "Quick scan of notable breaches and containment takeaways.",
+    markdown: [
+      "## What Happened This Week",
+      "",
+      "| Incident / Trend | Root Vector | Lesson for Defender Teams |",
+      "| --- | --- | --- |",
+      "| | | |",
+      "",
+      "## Deep Dive Spotlight",
+      "",
+    ].join("\n"),
+  },
+  {
+    label: "Editorial Dispatch",
+    subject: "One Architectural Truth Security Teams Keep Learning Late",
+    preview: "Short essay + curated links from MeshDefend Research.",
+    markdown: [
+      "## The Hidden Bottleneck",
+      "",
+      "> Quote or core insight worth highlighting.",
+      "",
+      "---",
+      "",
+      "## Worth Reading",
+      "",
+      "- ",
+    ].join("\n"),
+  },
+];
+
 function CreateNewsletterStudioContent() {
   const searchParams = useSearchParams();
   const refParam = searchParams.get("ref") || "";
@@ -244,16 +356,30 @@ function CreateNewsletterStudioContent() {
   const [savedNewsletters, setSavedNewsletters] = useState<SavedNewsletter[]>([]);
   const [loadingData, setLoadingData] = useState(true);
 
-  // Newsletter Pad State (Manual + Built from Created Blogs)
+  // Newsletter Pad State (Rich TipTap Stationery <-> Markdown sync)
   const [activeNewsletterId, setActiveNewsletterId] = useState<string | null>(null);
   const [issueNumber, setIssueNumber] = useState<number>(42);
   const [subjectLine, setSubjectLine] = useState("");
   const [previewText, setPreviewText] = useState("");
   const [newsletterMarkdown, setNewsletterMarkdown] = useState("");
+  const [padDocSeed, setPadDocSeed] = useState<Record<string, unknown>>(EMPTY_TIPTAP_DOC);
+  const [padSyncVersion, setPadSyncVersion] = useState(0);
+  const [padWordCount, setPadWordCount] = useState(0);
+  const [paperPrefs, updatePaperPrefs] = useStudioPaperPrefs("meshdefend_pad_prefs_newsletter", {
+    paperTone: "ivory",
+    paperRuling: "plain",
+    fontFamily: "sans",
+    fontSize: "md",
+    sheetWidth: "standard",
+  });
+
   const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
   const [attachedArticleIds, setAttachedArticleIds] = useState<string[]>(urlRefIds);
   const [padTab, setPadTab] = useState<PadTab>("write");
   const [padExpanded, setPadExpanded] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [showOutlineMenu, setShowOutlineMenu] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   // Generation & Saving Feedback
@@ -279,8 +405,48 @@ function CreateNewsletterStudioContent() {
   const [includeGlobalKnowledge, setIncludeGlobalKnowledge] = useState(true);
   const [copiedReplyId, setCopiedReplyId] = useState<string | null>(null);
 
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const padInsertRef = useRef<((markdownSnippet: string) => void) | null>(null);
+  const jumpToHeadingRef = useRef<((headingIndex: number) => void) | null>(null);
+  const sheetMenuRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadMarkdownIntoPad = useCallback((md: string) => {
+    setNewsletterMarkdown(md);
+    setPadDocSeed(markdownToTipTapDoc(md));
+    setPadWordCount(md.trim().split(/\s+/).filter(Boolean).length);
+    setPadSyncVersion((v) => v + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!showOutlineMenu && !showExportMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (sheetMenuRef.current && !sheetMenuRef.current.contains(e.target as Node)) {
+        setShowOutlineMenu(false);
+        setShowExportMenu(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowOutlineMenu(false);
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [showExportMenu, showOutlineMenu]);
+
+  useEffect(() => {
+    if (!focusMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFocusMode(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [focusMode]);
 
   useEffect(() => {
     if (urlRefIds.length > 0) {
@@ -310,7 +476,7 @@ function CreateNewsletterStudioContent() {
           setIssueNumber(requestedEdition.issue_number);
           setSubjectLine(requestedEdition.subject_line);
           setPreviewText(requestedEdition.preview_text || "");
-          setNewsletterMarkdown(requestedEdition.full_markdown || "");
+          loadMarkdownIntoPad(requestedEdition.full_markdown || "");
           const knownDraftSet = new Set(loadedDrafts.map((d) => d.id));
           const knownArtSet = new Set(loadedArticles.map((a) => a.id));
           const refs = requestedEdition.reference_article_ids || [];
@@ -399,8 +565,14 @@ function CreateNewsletterStudioContent() {
   );
 
   const wordCount = useMemo(() => {
+    if (padTab === "write" && padWordCount > 0) return padWordCount;
     return newsletterMarkdown.trim().split(/\s+/).filter(Boolean).length;
-  }, [newsletterMarkdown]);
+  }, [newsletterMarkdown, padTab, padWordCount]);
+
+  const outlineHeadings = useMemo(
+    () => extractHeadingsOutline(markdownToTipTapDoc(newsletterMarkdown)),
+    [newsletterMarkdown],
+  );
 
   const toggleSelectDraft = (draftId: string) => {
     setSelectedDraftIds((prev) =>
@@ -421,25 +593,15 @@ function CreateNewsletterStudioContent() {
   };
 
   const insertAtCursor = (snippet: string) => {
-    const textarea = editorRef.current;
-    if (!textarea || padTab !== "write") {
-      setNewsletterMarkdown((prev) => (prev ? `${prev}\n\n${snippet}` : snippet));
+    if (padTab === "write" && padInsertRef.current) {
+      padInsertRef.current(snippet);
       setDirty(true);
       return;
     }
-    const start = textarea.selectionStart ?? newsletterMarkdown.length;
-    const end = textarea.selectionEnd ?? newsletterMarkdown.length;
-    const before = newsletterMarkdown.slice(0, start);
-    const after = newsletterMarkdown.slice(end);
-    const prefix = before.length > 0 && !before.endsWith("\n") ? "\n\n" : "";
-    const next = `${before}${prefix}${snippet}${after}`;
-    setNewsletterMarkdown(next);
+    const next = newsletterMarkdown ? `${newsletterMarkdown}\n\n${snippet}` : snippet;
+    loadMarkdownIntoPad(next);
+    setPadTab("write");
     setDirty(true);
-    requestAnimationFrame(() => {
-      textarea.focus();
-      const cursor = before.length + prefix.length + snippet.length;
-      textarea.setSelectionRange(cursor, cursor);
-    });
   };
 
   const handleAddCreatedBlogToPad = (draft: CreatedBlogDraft) => {
@@ -498,11 +660,10 @@ function CreateNewsletterStudioContent() {
       if (!previewText.trim() && data.previewText) {
         setPreviewText(data.previewText);
       }
-      setNewsletterMarkdown((prev) =>
-        prev.trim()
-          ? `${prev.trim()}\n\n---\n\n${data.fullMarkdown}`
-          : data.fullMarkdown,
-      );
+      const nextMd = newsletterMarkdown.trim()
+        ? `${newsletterMarkdown.trim()}\n\n---\n\n${data.fullMarkdown}`
+        : data.fullMarkdown;
+      loadMarkdownIntoPad(nextMd);
       setPadTab("write");
       setDirty(true);
       setNotice({
@@ -579,7 +740,8 @@ function CreateNewsletterStudioContent() {
     setIssueNumber(edition.issue_number);
     setSubjectLine(edition.subject_line);
     setPreviewText(edition.preview_text || "");
-    setNewsletterMarkdown(edition.full_markdown || "");
+    loadMarkdownIntoPad(edition.full_markdown || "");
+    setPadTab("write");
     const knownDraftIds = new Set(createdDrafts.map((d) => d.id));
     const knownArticleIds = new Set(articles.map((a) => a.id));
     const refs = edition.reference_article_ids || [];
@@ -610,9 +772,42 @@ function CreateNewsletterStudioContent() {
     setActiveNewsletterId(null);
     setSubjectLine("");
     setPreviewText("");
-    setNewsletterMarkdown("");
+    loadMarkdownIntoPad("");
+    setPadTab("write");
     setDirty(false);
     setNotice(null);
+  };
+
+  const handleDownloadMarkdown = () => {
+    const fullDoc = subjectLine.trim()
+      ? `# Issue #${issueNumber}: ${subjectLine.trim()}\n\n${newsletterMarkdown}`
+      : newsletterMarkdown;
+    const blob = new Blob([fullDoc], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `issue-${issueNumber}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setShowExportMenu(false);
+  };
+
+  const handleSendToTodo = async (selectedText: string) => {
+    const tzOffset = new Date().getTimezoneOffset();
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    await fetch(`/api/personal/todos?tzOffsetMinutes=${encodeURIComponent(String(tzOffset))}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: selectedText,
+        note: `Issue #${issueNumber}${subjectLine.trim() ? `: ${subjectLine.trim()}` : ""}`,
+        priority: "normal",
+        recurrence: "one_time",
+        dueDate: todayStr,
+      }),
+    });
+    triggerNotificationRefresh();
   };
 
   const handleCopyHtml = async () => {
@@ -698,414 +893,554 @@ function CreateNewsletterStudioContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-4">
-        {/* Top Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+    <div
+      className={
+        focusMode
+          ? "fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#F4F3EF] dark:bg-[#09090B]"
+          : "flex flex-col bg-[#F4F3EF] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden"
+      }
+    >
+      <div
+        className={
+          focusMode
+            ? "flex min-h-0 flex-1 flex-col"
+            : "mx-auto flex min-h-0 w-full max-w-[1620px] flex-1 flex-col gap-2.5"
+        }
+      >
+        {/* Top Studio Bar */}
+        {!focusMode && (
+          <header className="no-print flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <CreatePublishBackLink />
-              <span className="text-slate-300">/</span>
-              <Link
-                href="/blog-intelligence/draft"
-                className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 transition-colors"
-              >
-                <ArrowLeft size={13} />
-                Draft Studio
-              </Link>
-              <span className="text-slate-300">/</span>
+              <span className="text-slate-300 dark:text-zinc-700">/</span>
               <Link
                 href="/blog-intelligence"
-                className="hover:text-slate-900 transition-colors"
+                className="text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
               >
-                Blog Intelligence
+                Web Intel
               </Link>
-              <span className="text-slate-300">/</span>
-              <span className="font-medium text-slate-800">Newsletter Studio</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
+              <span className="text-slate-300 dark:text-zinc-700">/</span>
+              <h1 className="text-[16px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
                 Newsletter Studio
               </h1>
-              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
-                <Mail size={11} className="text-slate-500" />
-                From Created Blogs · Manual Pad · Groq AI Chat
-              </span>
+
               {dirty && (
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                  Unsaved changes
+                <span className="rounded-full border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-300">
+                  Unsaved
                 </span>
               )}
               {notice && (
                 <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                  className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium ${
                     notice.type === "error"
-                      ? "border-red-200 bg-red-50 text-red-700"
-                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      ? "border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 text-red-700 dark:text-rose-300"
+                      : "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
                   }`}
                 >
                   {notice.text}
                 </span>
               )}
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/blog-intelligence/create-blog"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <PenSquare size={13} className="text-slate-500" />
-              Blog Pad
-            </Link>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Link
+                href="/blog-intelligence/create-blog"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
+              >
+                <PenSquare size={13} className="text-slate-500 dark:text-zinc-400" />
+                Blog Pad
+              </Link>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPadExpanded((v) => !v)}
-              className="hidden lg:inline-flex h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {padExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              {padExpanded ? "Show Side Screen" : "Full-Width Pad"}
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPadExpanded((v) => !v)}
+                className="hidden lg:inline-flex h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {padExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                {padExpanded ? "Side Screen" : "Expand"}
+              </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleNewEdition}
-              className="h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              <Plus size={13} />
-              New Edition
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setPadTab("write");
+                  setFocusMode(true);
+                }}
+                className="h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                <Maximize2 size={12.5} />
+                Focus
+              </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleCopyMarkdown()}
-              className="h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {copiedMarkdown ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-              {copiedMarkdown ? "Copied MD" : "Copy MD"}
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleNewEdition}
+                className="h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                <Plus size={13} />
+                New Edition
+              </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleCopyHtml()}
-              className="h-8 gap-1.5 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {copiedHtml ? <Check size={13} className="text-emerald-600" /> : <Code size={13} />}
-              {copiedHtml ? "Copied HTML" : "Copy HTML"}
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopyHtml()}
+                className="h-8 gap-1.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {copiedHtml ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Code size={13} />}
+                {copiedHtml ? "Copied HTML" : "Copy HTML"}
+              </Button>
 
+              <Button
+                size="sm"
+                onClick={() => void handleSaveNewsletter()}
+                disabled={isSaving}
+                className="h-8 gap-1.5 bg-slate-900 dark:bg-white px-3.5 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+              >
+                <Save size={13} />
+                {isSaving ? "Saving..." : activeNewsletterId ? "Update Edition" : "Save Edition"}
+              </Button>
+            </div>
+          </header>
+        )}
+
+        {focusMode && (
+          <div className="no-print fixed right-4 top-3 z-50 flex items-center gap-2">
             <Button
               size="sm"
               onClick={() => void handleSaveNewsletter()}
               disabled={isSaving}
-              className="h-8 gap-1.5 bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="h-7.5 gap-1 rounded-full bg-slate-900 dark:bg-white px-3 text-[11px] font-medium text-white dark:text-zinc-950 shadow-sm"
             >
-              <Save size={13} />
-              {isSaving ? "Saving..." : activeNewsletterId ? "Update Edition" : "Save Edition"}
+              <Save size={11.5} />
+              {isSaving ? "Saving..." : dirty ? "Save Edition*" : "Saved"}
             </Button>
+            <button
+              type="button"
+              onClick={() => setFocusMode(false)}
+              className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-xs hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-200"
+            >
+              <Minimize2 size={12} />
+              Exit Focus
+            </button>
           </div>
-        </header>
+        )}
 
         {/* Main Split Workspace */}
         <div
-          className={`grid gap-4 items-start ${
-            padExpanded
-              ? "grid-cols-1"
-              : "grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(410px,5fr)]"
-          }`}
+          className={
+            focusMode
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : `grid min-h-0 flex-1 gap-3.5 ${
+                  padExpanded
+                    ? "grid-cols-1"
+                    : "grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(350px,1fr)]"
+                }`
+          }
         >
-          {/* Left: Manual Newsletter Writing Pad */}
+          {/* Left: Real Stationery Newsletter Pad */}
           <section
             aria-label="Manual newsletter writing pad"
-            className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden"
+            className={
+              focusMode
+                ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F4F3EF] dark:bg-[#09090B]"
+                : "flex min-h-[540px] flex-col rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-[#F4F3EF] dark:bg-[#09090B] shadow-2xs overflow-hidden lg:h-full lg:min-h-0"
+            }
           >
-            {/* Issue #, Subject Line, Preheader */}
-            <div className="border-b border-slate-100 p-4 space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[110px_minmax(0,1fr)]">
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-500">
-                    Issue #
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={issueNumber}
-                    onChange={(e) => {
-                      setIssueNumber(Number(e.target.value) || 1);
-                      setDirty(true);
-                    }}
-                    className="mt-1 h-9 w-full rounded-md border border-slate-200 bg-slate-50/50 px-2.5 font-mono text-xs font-semibold text-slate-900 outline-none focus:border-slate-400 focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-500">
-                    Newsletter Subject Line
-                  </label>
-                  <input
-                    type="text"
-                    value={subjectLine}
-                    onChange={(e) => {
-                      setSubjectLine(e.target.value);
-                      setDirty(true);
-                    }}
-                    placeholder="e.g. Issue #42: Why Cleanroom Validation Beats Static Immutability"
-                    className="mt-1 h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 placeholder:text-slate-400 outline-none focus:border-slate-400"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="flex-1 min-w-[240px]">
-                  <label className="block text-[11px] font-medium text-slate-500">
-                    Inbox Preview Text (Preheader)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={140}
-                    value={previewText}
-                    onChange={(e) => {
-                      setPreviewText(e.target.value);
-                      setDirty(true);
-                    }}
-                    placeholder="Optional short inbox summary shown under subject line..."
-                    className="mt-1 h-8.5 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-slate-400"
-                  />
-                </div>
-
-                <Button
-                  size="sm"
-                  onClick={() => void handleAssembleFromCreatedBlogs()}
-                  disabled={isGenerating}
-                  className="h-8.5 gap-1.5 bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800"
-                >
-                  {isGenerating ? (
-                    <>
-                      <LoaderCircle size={13} className="animate-spin" />
-                      Building...
-                    </>
-                  ) : (
-                    <>
-                      <FileText size={13} />
-                      Generate from Selected Blogs ({selectedCreatedDrafts.length})
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-
-            {/* Formatting & View Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <div className="mr-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setPadTab("write")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                      padTab === "write"
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <PenSquare size={12} />
-                    Write Manually
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPadTab("email")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                      padTab === "email"
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <Eye size={12} />
-                    Email Preview
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPadTab("markdown")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                      padTab === "markdown"
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <Code size={12} />
-                    HTML Source
-                  </button>
-                </div>
-
-                {padTab === "write" && (
-                  <>
-                    <button
-                      type="button"
-                      title="Insert H2 Section"
-                      onClick={() => insertAtCursor("## Executive Highlight\n")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Heading2 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert H3 Subheading"
-                      onClick={() => insertAtCursor("### Key Takeaway\n")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Heading3 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Bold"
-                      onClick={() => insertAtCursor("**key insight**")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Bold size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Bullet Item"
-                      onClick={() => insertAtCursor("- Bullet point")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <List size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Blockquote"
-                      onClick={() => insertAtCursor("> Quoted highlight")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Quote size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Insert Link / CTA"
-                      onClick={() => insertAtCursor("[Read the full deep dive](https://example.com)")}
-                      className="grid size-7 place-items-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <Link2 size={14} />
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3 text-[11px] font-medium text-slate-500">
-                <span>{wordCount} words</span>
-                <span className="text-slate-300">·</span>
-                <span>{selectedCreatedDrafts.length} created blogs selected</span>
-              </div>
-            </div>
-
-            {/* Editor / Email Preview / HTML Source */}
-            {padTab === "write" && (
-              <textarea
-                ref={editorRef}
-                value={newsletterMarkdown}
-                onChange={(e) => {
-                  setNewsletterMarkdown(e.target.value);
+            {padTab === "write" ? (
+              <WriterPadEditor
+                noteId={activeNewsletterId ?? "newsletter-pad"}
+                docVersion={padSyncVersion}
+                initialDoc={padDocSeed}
+                paperTone={paperPrefs.paperTone}
+                paperRuling={paperPrefs.paperRuling}
+                fontFamily={paperPrefs.fontFamily}
+                fontSize={paperPrefs.fontSize}
+                sheetWidth={paperPrefs.sheetWidth}
+                embedded={!focusMode && !padExpanded}
+                placeholder="Write your newsletter issue here, or type '/' for sections, callouts, checklists & tables..."
+                onContentChange={(doc, _text, words) => {
+                  const md = tipTapDocToMarkdown(doc);
+                  setNewsletterMarkdown(md);
+                  setPadWordCount(words);
                   setDirty(true);
                 }}
-                placeholder="Write and customize your newsletter manually here in Markdown... Click '+ Add to Pad' on any Created Blog in the side panel to include it cleanly, or ask Groq AI Chat on the right for help and questions."
-                className="min-h-[calc(100vh-22.5rem)] w-full flex-1 resize-none bg-white px-6 py-5 text-[14px] leading-7 text-slate-800 placeholder:text-slate-400 outline-none"
-              />
-            )}
+                onSendToTodo={handleSendToTodo}
+                onJumpReady={(fn) => {
+                  jumpToHeadingRef.current = fn;
+                }}
+                externalInsertRef={padInsertRef}
+                headerSlot={
+                  <div className="space-y-3 border-b border-current/10 pb-4">
+                    {/* Issue Meta + Stationery Controls Row */}
+                    <div className="no-print relative z-20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1 rounded-md border border-current/15 bg-black/[0.03] px-2 py-0.5 font-mono text-[11px] font-semibold dark:bg-white/[0.06]">
+                          <span>Issue #</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={issueNumber}
+                            onChange={(e) => {
+                              setIssueNumber(Number(e.target.value) || 1);
+                              setDirty(true);
+                            }}
+                            className="w-11 bg-transparent font-mono outline-none"
+                          />
+                        </label>
+                        <span className="opacity-65">
+                          {wordCount} words · {selectedCreatedDrafts.length} blogs selected
+                        </span>
+                      </div>
 
-            {padTab === "email" && (
-              <div className="min-h-[calc(100vh-22.5rem)] max-h-[calc(100vh-18rem)] overflow-y-auto bg-slate-100/80 p-4">
-                <div dangerouslySetInnerHTML={{ __html: liveRenderedHtml }} />
-              </div>
-            )}
+                      <div ref={sheetMenuRef} className="relative flex flex-wrap items-center gap-1">
+                        <div className="mr-1 inline-flex rounded-lg border border-current/15 bg-black/[0.03] p-0.5 text-[11px] dark:bg-white/[0.05]">
+                          <button
+                            type="button"
+                            onClick={() => setPadTab("write")}
+                            className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-medium text-slate-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100"
+                          >
+                            <PenSquare size={10.5} />
+                            Pad
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPadTab("email")}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium opacity-70 hover:opacity-100"
+                          >
+                            <Eye size={10.5} />
+                            Email
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPadTab("markdown")}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium opacity-70 hover:opacity-100"
+                          >
+                            <Code size={10.5} />
+                            HTML
+                          </button>
+                        </div>
 
-            {padTab === "markdown" && (
-              <pre className="min-h-[calc(100vh-22.5rem)] max-h-[calc(100vh-18rem)] overflow-auto bg-slate-950 p-5 font-mono text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap">
-                {liveRenderedHtml}
-              </pre>
-            )}
+                        {outlineHeadings.length > 0 && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowOutlineMenu((v) => !v);
+                                setShowExportMenu(false);
+                              }}
+                              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10 ${
+                                showOutlineMenu ? "bg-black/5 opacity-100 dark:bg-white/10" : "opacity-75 hover:opacity-100"
+                              }`}
+                            >
+                              <ListTree size={12} />
+                              Outline
+                            </button>
+                            {showOutlineMenu && (
+                              <div className="absolute right-0 top-8 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 text-slate-800 shadow-2xl ring-1 ring-slate-900/5 dark:border-zinc-800 dark:bg-[#17171B] dark:text-zinc-200 dark:ring-white/10">
+                                <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                  Jump to Section
+                                </p>
+                                <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                                  {outlineHeadings.map((h) => (
+                                    <button
+                                      key={`${h.index}-${h.text}`}
+                                      type="button"
+                                      onClick={() => {
+                                        jumpToHeadingRef.current?.(h.index);
+                                        setShowOutlineMenu(false);
+                                      }}
+                                      style={{ paddingLeft: `${(h.level - 1) * 10 + 8}px` }}
+                                      className="block w-full cursor-pointer truncate rounded-md py-1 pr-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-zinc-800"
+                                    >
+                                      {h.text}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-            {/* Selected Created Blogs Footer Strip */}
-            {(selectedCreatedDrafts.length > 0 || attachedArticleIds.length > 0) && (
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 bg-slate-50/70 px-5 py-2.5">
-                <span className="text-[11px] font-medium text-slate-500 mr-1">
-                  Included Sources:
-                </span>
-                {selectedCreatedDrafts.map((d) => (
-                  <span
-                    key={d.id}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-800"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInspectDraftId(d.id);
-                        setInspectArticleId(null);
-                        setLibraryView("created");
-                        setSideTab("blogs");
-                        if (padExpanded) setPadExpanded(false);
+                        <StudioPaperStyleButton prefs={paperPrefs} onChange={updatePaperPrefs} showWidthOption />
+
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowExportMenu((v) => !v);
+                              setShowOutlineMenu(false);
+                            }}
+                            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10 ${
+                              showExportMenu ? "bg-black/5 opacity-100 dark:bg-white/10" : "opacity-75 hover:opacity-100"
+                            }`}
+                          >
+                            <Download size={12} />
+                            Export
+                          </button>
+                          {showExportMenu && (
+                            <div className="absolute right-0 top-8 z-50 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-xs text-slate-700 shadow-2xl ring-1 ring-slate-900/5 dark:border-zinc-800 dark:bg-[#17171B] dark:text-zinc-200 dark:ring-white/10">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowExportMenu(false);
+                                  void handleCopyMarkdown();
+                                }}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Copy size={12.5} />
+                                Copy Markdown
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowExportMenu(false);
+                                  void handleCopyHtml();
+                                }}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Code size={12.5} />
+                                Copy HTML
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDownloadMarkdown}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Download size={12.5} />
+                                Download .md
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowExportMenu(false);
+                                  window.print();
+                                }}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              >
+                                <Printer size={12.5} />
+                                Print / Save PDF
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Subject Line Title */}
+                    <input
+                      type="text"
+                      value={subjectLine}
+                      onChange={(e) => {
+                        setSubjectLine(e.target.value);
+                        setDirty(true);
                       }}
-                      className="max-w-[180px] truncate hover:underline"
+                      placeholder={`Issue #${issueNumber} subject line...`}
+                      className="w-full bg-transparent text-2xl font-bold tracking-tight outline-none placeholder:opacity-35 sm:text-3xl"
+                    />
+
+                    {/* Stationery Preheader Strip + Assemble Action */}
+                    <div className="no-print flex flex-wrap items-center gap-2 border-t border-dashed border-current/15 pt-2">
+                      <span className="text-[11px] font-medium opacity-55">Preheader:</span>
+                      <input
+                        type="text"
+                        maxLength={140}
+                        value={previewText}
+                        onChange={(e) => {
+                          setPreviewText(e.target.value);
+                          setDirty(true);
+                        }}
+                        placeholder="Short inbox preview snippet..."
+                        className="min-w-[180px] flex-1 bg-transparent py-0.5 text-xs outline-none placeholder:opacity-45"
+                      />
+                      <Button
+                        size="sm"
+                        onClick={() => void handleAssembleFromCreatedBlogs()}
+                        disabled={isGenerating}
+                        className="h-7 gap-1.5 rounded-lg bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+                      >
+                        {isGenerating ? (
+                          <>
+                            <LoaderCircle size={12} className="animate-spin" />
+                            Building...
+                          </>
+                        ) : (
+                          <>
+                            <FileText size={12} />
+                            Assemble ({selectedCreatedDrafts.length})
+                          </>
+                        )}
+                      </Button>
+                    </div>
+
+                    {!newsletterMarkdown.trim() && (
+                      <div className="no-print flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[11px] opacity-55">Quick starters:</span>
+                        {NEWSLETTER_STARTERS.map((tpl) => (
+                          <button
+                            key={tpl.label}
+                            type="button"
+                            onClick={() => {
+                              if (!subjectLine.trim()) setSubjectLine(tpl.subject);
+                              if (!previewText.trim()) setPreviewText(tpl.preview);
+                              loadMarkdownIntoPad(tpl.markdown);
+                              setDirty(true);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-current/15 bg-black/[0.025] px-2 py-0.5 text-[11px] font-medium opacity-80 transition hover:border-indigo-400/50 hover:opacity-100 dark:bg-white/[0.04]"
+                          >
+                            <Sparkles size={10} className="text-indigo-500" />
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                }
+                footerSlot={
+                  selectedCreatedDrafts.length > 0 || attachedArticleIds.length > 0 ? (
+                    <div className="no-print mt-auto flex flex-wrap items-center gap-1.5 border-t border-current/10 pt-3.5">
+                      <span className="mr-1 text-[11px] font-medium opacity-65">Included Sources:</span>
+                      {selectedCreatedDrafts.map((d) => (
+                        <span
+                          key={d.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-current/15 bg-black/[0.03] px-2.5 py-0.5 text-[11px] font-medium dark:bg-white/[0.06]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectDraftId(d.id);
+                              setInspectArticleId(null);
+                              setLibraryView("created");
+                              setSideTab("blogs");
+                              if (padExpanded) setPadExpanded(false);
+                              if (focusMode) setFocusMode(false);
+                            }}
+                            className="max-w-[180px] truncate hover:underline"
+                          >
+                            Blog: {d.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectDraft(d.id)}
+                            aria-label={`Remove ${d.title}`}
+                            className="opacity-60 hover:opacity-100"
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                      {attachedArticleIds.map((id) => {
+                        const art = articles.find((a) => a.id === id);
+                        if (!art) return null;
+                        return (
+                          <span
+                            key={id}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-current/15 bg-black/[0.03] px-2.5 py-0.5 text-[11px] dark:bg-white/[0.06]"
+                          >
+                            <span className="max-w-[150px] truncate">
+                              {art.domain}: {art.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectArticle(id)}
+                              className="opacity-60 hover:opacity-100"
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null
+                }
+              />
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-4 py-2 text-xs">
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setPadTab("write")}
+                      className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                     >
-                      Blog: {d.title}
+                      <PenSquare size={12} />
+                      Stationery Pad
                     </button>
                     <button
                       type="button"
-                      onClick={() => toggleSelectDraft(d.id)}
-                      aria-label={`Remove ${d.title}`}
-                      className="text-slate-400 hover:text-slate-900"
+                      onClick={() => setPadTab("email")}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                        padTab === "email"
+                          ? "bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-500/20 dark:text-indigo-300"
+                          : "text-slate-600 dark:text-zinc-400"
+                      }`}
                     >
-                      <X size={11} />
+                      <Eye size={12} />
+                      Email Preview
                     </button>
-                  </span>
-                ))}
-                {attachedArticleIds.map((id) => {
-                  const art = articles.find((a) => a.id === id);
-                  if (!art) return null;
-                  return (
-                    <span
-                      key={id}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] text-slate-700"
+                    <button
+                      type="button"
+                      onClick={() => setPadTab("markdown")}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                        padTab === "markdown"
+                          ? "bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-500/20 dark:text-indigo-300"
+                          : "text-slate-600 dark:text-zinc-400"
+                      }`}
                     >
-                      <span className="max-w-[150px] truncate">{art.domain}: {art.title}</span>
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectArticle(id)}
-                        className="text-slate-400 hover:text-slate-900"
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  );
-                })}
+                      <Code size={12} />
+                      HTML Source
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Issue #{issueNumber} · {wordCount} words
+                  </span>
+                </div>
+
+                {padTab === "email" && (
+                  <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 sm:p-4">
+                    <iframe
+                      title="Newsletter Email Preview"
+                      sandbox=""
+                      srcDoc={liveRenderedHtml}
+                      className="h-full min-h-[480px] w-full flex-1 rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-zinc-800"
+                    />
+                  </div>
+                )}
+
+                {padTab === "markdown" && (
+                  <div className="flex min-h-0 flex-1 flex-col p-2.5 sm:p-4">
+                    <pre className="min-h-0 flex-1 overflow-auto rounded-2xl border border-slate-800 bg-slate-950 dark:bg-[#0B0B0E] p-5 font-mono text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap">
+                      {liveRenderedHtml}
+                    </pre>
+                  </div>
+                )}
               </div>
             )}
           </section>
 
           {/* Right Sticky Side Screen: Our Created Blogs + Groq AI Chat + Saved Editions */}
-          {!padExpanded && (
+          {!padExpanded && !focusMode && (
             <aside
               aria-label="Created blogs library and Groq newsletter chat"
-              className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden lg:sticky lg:top-4 lg:h-[calc(100vh-6.75rem)]"
+              className="no-print flex min-h-[480px] flex-col rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xs overflow-hidden lg:h-full lg:min-h-0"
             >
               {/* Side Tabs */}
-              <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/80 p-1 text-xs">
+              <div className="grid grid-cols-3 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-[#17171B] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setSideTab("blogs")}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "blogs"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   <FileText size={13} />
                   <span>Created Blogs</span>
-                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                  <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                     {createdDrafts.length}
                   </span>
                 </button>
@@ -1115,13 +1450,13 @@ function CreateNewsletterStudioContent() {
                   onClick={() => setSideTab("chat")}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "chat"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   <MessageSquare size={13} />
                   <span>AI Chat</span>
-                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <span className="rounded-full border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                     Groq
                   </span>
                 </button>
@@ -1131,13 +1466,13 @@ function CreateNewsletterStudioContent() {
                   onClick={() => setSideTab("saved")}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "saved"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
                   <Mail size={13} />
                   <span>Editions</span>
-                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                  <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                     {savedNewsletters.length}
                   </span>
                 </button>
@@ -1149,11 +1484,11 @@ function CreateNewsletterStudioContent() {
                   {inspectedDraft ? (
                     /* Full Reader for Selected Created Blog */
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/50 px-4 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-slate-50/50 dark:bg-[#17171B]/80 px-4 py-2.5">
                         <button
                           type="button"
                           onClick={() => setInspectDraftId(null)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         >
                           <ArrowLeft size={13} />
                           All Created Blogs ({createdDrafts.length})
@@ -1165,8 +1500,8 @@ function CreateNewsletterStudioContent() {
                             onClick={() => toggleSelectDraft(inspectedDraft.id)}
                             className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
                               selectedDraftSet.has(inspectedDraft.id)
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                                : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                             }`}
                           >
                             {selectedDraftSet.has(inspectedDraft.id) ? "Selected ✓" : "Select"}
@@ -1174,14 +1509,14 @@ function CreateNewsletterStudioContent() {
                           <button
                             type="button"
                             onClick={() => handleAddCreatedBlogToPad(inspectedDraft)}
-                            className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                            className="rounded-md bg-slate-900 dark:bg-white px-2.5 py-1 text-[11px] font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                           >
                             + Add to Pad
                           </button>
                           <button
                             type="button"
                             onClick={() => handleAskAiAboutDraft(inspectedDraft)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                           >
                             <MessageSquare size={11} />
                             Ask AI
@@ -1190,13 +1525,13 @@ function CreateNewsletterStudioContent() {
                       </div>
 
                       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
-                        <span className="inline-block rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                        <span className="inline-block rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-zinc-400">
                           Created Blog · v{inspectedDraft.version}
                         </span>
-                        <h2 className="text-base font-bold text-slate-900">
+                        <h2 className="text-base font-bold text-slate-900 dark:text-zinc-100">
                           {inspectedDraft.title}
                         </h2>
-                        <div className="border-t border-slate-100 pt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800">
+                        <div className="border-t border-slate-100 dark:border-zinc-800/70 pt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800 dark:text-zinc-200">
                           {inspectedDraft.markdown_content || "No content written in this blog yet."}
                         </div>
                       </div>
@@ -1204,11 +1539,11 @@ function CreateNewsletterStudioContent() {
                   ) : inspectedArticle ? (
                     /* Full Reader for Saved Intel */
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/50 px-4 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-slate-50/50 dark:bg-[#17171B]/80 px-4 py-2.5">
                         <button
                           type="button"
                           onClick={() => setInspectArticleId(null)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         >
                           <ArrowLeft size={13} />
                           Back to List
@@ -1216,20 +1551,20 @@ function CreateNewsletterStudioContent() {
                         <button
                           type="button"
                           onClick={() => handleAddArticleToPad(inspectedArticle)}
-                          className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                          className="rounded-md bg-slate-900 dark:bg-white px-2.5 py-1 text-[11px] font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                         >
                           + Add to Pad
                         </button>
                       </div>
 
                       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-3">
-                        <span className="inline-block rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                        <span className="inline-block rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-zinc-400">
                           {inspectedArticle.domain}
                         </span>
-                        <h2 className="text-base font-bold text-slate-900">
+                        <h2 className="text-base font-bold text-slate-900 dark:text-zinc-100">
                           {inspectedArticle.title}
                         </h2>
-                        <div className="border-t border-slate-100 pt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800">
+                        <div className="border-t border-slate-100 dark:border-zinc-800/70 pt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-800 dark:text-zinc-200">
                           {inspectedArticle.content_markdown || inspectedArticle.summary}
                         </div>
                       </div>
@@ -1237,15 +1572,15 @@ function CreateNewsletterStudioContent() {
                   ) : (
                     /* List View: Created Blogs vs Saved Intel */
                     <div className="flex min-h-0 flex-1 flex-col">
-                      <div className="border-b border-slate-100 p-3 space-y-2.5">
-                        <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                      <div className="border-b border-slate-100 dark:border-zinc-800/70 p-3 space-y-2.5">
+                        <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-0.5 text-[11px]">
                           <button
                             type="button"
                             onClick={() => setLibraryView("created")}
                             className={`flex-1 rounded py-1 font-medium transition-colors ${
                               libraryView === "created"
-                                ? "bg-white text-slate-900 shadow-2xs"
-                                : "text-slate-600 hover:text-slate-900"
+                                ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                             }`}
                           >
                             Our Created Blogs ({createdDrafts.length})
@@ -1255,8 +1590,8 @@ function CreateNewsletterStudioContent() {
                             onClick={() => setLibraryView("intel")}
                             className={`flex-1 rounded py-1 font-medium transition-colors ${
                               libraryView === "intel"
-                                ? "bg-white text-slate-900 shadow-2xs"
-                                : "text-slate-600 hover:text-slate-900"
+                                ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                             }`}
                           >
                             Saved Intel ({savedArticles.length || articles.length})
@@ -1266,7 +1601,7 @@ function CreateNewsletterStudioContent() {
                         <div className="relative">
                           <Search
                             size={13}
-                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                           />
                           <input
                             type="text"
@@ -1277,29 +1612,29 @@ function CreateNewsletterStudioContent() {
                                 ? "Search your created blogs..."
                                 : "Search saved research articles..."
                             }
-                            className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-slate-400"
+                            className="h-8 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] pl-8 pr-3 text-xs text-slate-800 dark:text-zinc-200 placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none focus:border-slate-400 dark:focus:border-zinc-600"
                           />
                         </div>
                       </div>
 
-                      <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100">
+                      <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800/80">
                         {loadingData ? (
-                          <div className="p-6 text-center text-xs text-slate-500">
+                          <div className="p-6 text-center text-xs text-slate-500 dark:text-zinc-400">
                             Loading your created blogs...
                           </div>
                         ) : libraryView === "created" ? (
                           filteredCreatedDrafts.length === 0 ? (
                             <div className="p-6 text-center space-y-2.5">
-                              <BookOpen size={22} className="mx-auto text-slate-300" />
-                              <p className="text-xs font-medium text-slate-700">
+                              <BookOpen size={22} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                              <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                                 No created blogs found yet
                               </p>
-                              <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
+                              <p className="text-[11px] text-slate-500 dark:text-zinc-400 max-w-xs mx-auto">
                                 Write a blog in the Blog Writing Pad and click Save Draft — your created blogs appear here so you can add them straight into your newsletter.
                               </p>
                               <Link
                                 href="/blog-intelligence/create-blog"
-                                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-3 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                               >
                                 <PenSquare size={12} />
                                 Open Blog Writing Pad
@@ -1309,13 +1644,13 @@ function CreateNewsletterStudioContent() {
                             filteredCreatedDrafts.map((draft) => (
                               <div
                                 key={draft.id}
-                                className="p-3.5 hover:bg-slate-50/70 transition-colors space-y-1.5"
+                                className="p-3.5 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70 transition-colors space-y-1.5"
                               >
                                 <div className="flex items-center justify-between gap-2 text-[10px]">
-                                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700">
+                                  <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                                     v{draft.version} · {draft.markdown_content.split(/\s+/).filter(Boolean).length} words
                                   </span>
-                                  <span className="text-slate-400">
+                                  <span className="text-slate-400 dark:text-zinc-500">
                                     {new Date(draft.updated_at).toLocaleDateString("en-IN", {
                                       day: "numeric",
                                       month: "short",
@@ -1326,12 +1661,12 @@ function CreateNewsletterStudioContent() {
                                 <button
                                   type="button"
                                   onClick={() => setInspectDraftId(draft.id)}
-                                  className="block w-full text-left text-xs font-semibold text-slate-900 hover:underline"
+                                  className="block w-full text-left text-xs font-semibold text-slate-900 dark:text-zinc-100 hover:underline"
                                 >
                                   {draft.title}
                                 </button>
 
-                                <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+                                <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
                                   {draft.markdown_content || "No body content yet."}
                                 </p>
 
@@ -1339,7 +1674,7 @@ function CreateNewsletterStudioContent() {
                                   <button
                                     type="button"
                                     onClick={() => handleAddCreatedBlogToPad(draft)}
-                                    className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-slate-800"
+                                    className="rounded bg-slate-900 dark:bg-white px-2 py-0.5 text-[11px] font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                                   >
                                     + Add to Pad
                                   </button>
@@ -1348,25 +1683,25 @@ function CreateNewsletterStudioContent() {
                                     onClick={() => toggleSelectDraft(draft.id)}
                                     className={`text-[11px] font-medium ${
                                       selectedDraftSet.has(draft.id)
-                                        ? "text-emerald-700"
-                                        : "text-slate-600 hover:text-slate-900"
+                                        ? "text-emerald-700 dark:text-emerald-300"
+                                        : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                                     }`}
                                   >
                                     {selectedDraftSet.has(draft.id) ? "Selected ✓" : "Select"}
                                   </button>
-                                  <span className="text-slate-300">·</span>
+                                  <span className="text-slate-300 dark:text-zinc-600">·</span>
                                   <button
                                     type="button"
                                     onClick={() => setInspectDraftId(draft.id)}
-                                    className="text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                    className="text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                                   >
                                     Read
                                   </button>
-                                  <span className="text-slate-300">·</span>
+                                  <span className="text-slate-300 dark:text-zinc-600">·</span>
                                   <button
                                     type="button"
                                     onClick={() => handleAskAiAboutDraft(draft)}
-                                    className="text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                    className="text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                                   >
                                     Ask AI
                                   </button>
@@ -1375,20 +1710,20 @@ function CreateNewsletterStudioContent() {
                             ))
                           )
                         ) : filteredIntelArticles.length === 0 ? (
-                          <div className="p-6 text-center text-xs text-slate-500">
+                          <div className="p-6 text-center text-xs text-slate-500 dark:text-zinc-400">
                             No matching research articles.
                           </div>
                         ) : (
                           filteredIntelArticles.map((art) => (
                             <div
                               key={art.id}
-                              className="p-3.5 hover:bg-slate-50/70 transition-colors space-y-1.5"
+                              className="p-3.5 hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70 transition-colors space-y-1.5"
                             >
                               <div className="flex items-center justify-between gap-2 text-[10px]">
-                                <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700">
+                                <span className="rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 font-medium text-slate-700 dark:text-zinc-300">
                                   {art.domain}
                                 </span>
-                                <span className="text-slate-400">
+                                <span className="text-slate-400 dark:text-zinc-500">
                                   {new Date(art.published_at).toLocaleDateString("en-IN", {
                                     day: "numeric",
                                     month: "short",
@@ -1398,7 +1733,7 @@ function CreateNewsletterStudioContent() {
                               <button
                                 type="button"
                                 onClick={() => setInspectArticleId(art.id)}
-                                className="block w-full text-left text-xs font-semibold text-slate-900 hover:underline"
+                                className="block w-full text-left text-xs font-semibold text-slate-900 dark:text-zinc-100 hover:underline"
                               >
                                 {art.title}
                               </button>
@@ -1406,14 +1741,14 @@ function CreateNewsletterStudioContent() {
                                 <button
                                   type="button"
                                   onClick={() => handleAddArticleToPad(art)}
-                                  className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-slate-800"
+                                  className="rounded bg-slate-900 dark:bg-white px-2 py-0.5 text-[11px] font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                                 >
                                   + Add to Pad
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setInspectArticleId(art.id)}
-                                  className="text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                  className="text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                                 >
                                   Read
                                 </button>
@@ -1430,10 +1765,10 @@ function CreateNewsletterStudioContent() {
               {/* TAB 2: GROQ AI CHAT BOX FOR HELP & QUESTIONS */}
               {sideTab === "chat" && (
                 <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 space-y-2">
+                  <div className="border-b border-slate-100 dark:border-zinc-800/70 bg-slate-50/70 dark:bg-[#17171B] px-4 py-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
-                        <Sparkles size={12} className="text-emerald-600" />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-zinc-300">
+                        <Sparkles size={12} className="text-emerald-600 dark:text-emerald-400" />
                         Groq Newsletter Assistant · Help &amp; Q&amp;A
                       </span>
                       {chatMessages.length > 0 && (
@@ -1443,7 +1778,7 @@ function CreateNewsletterStudioContent() {
                             setChatMessages([]);
                             setChatError(null);
                           }}
-                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                         >
                           <RotateCcw size={11} />
                           Clear
@@ -1453,29 +1788,29 @@ function CreateNewsletterStudioContent() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <div className="flex flex-wrap items-center gap-3">
-                        <label className="flex cursor-pointer items-center gap-1.5 text-slate-600">
+                        <label className="flex cursor-pointer items-center gap-1.5 text-slate-600 dark:text-zinc-400">
                           <input
                             type="checkbox"
                             checked={sharePadWithAi}
                             onChange={(e) => setSharePadWithAi(e.target.checked)}
-                            className="size-3.5 rounded border-slate-300 accent-slate-900"
+                            className="size-3.5 rounded border-slate-300 dark:border-zinc-700 accent-slate-900"
                           />
                           Share newsletter pad ({wordCount}w) for feedback
                         </label>
                         <label
-                          className="flex cursor-pointer items-center gap-1.5 text-slate-700 font-medium"
+                          className="flex cursor-pointer items-center gap-1.5 text-slate-700 dark:text-zinc-300 font-medium"
                           title="Include LinkedIn feed, People Tracker leaders, saved blogs, and founder voice memory"
                         >
                           <input
                             type="checkbox"
                             checked={includeGlobalKnowledge}
                             onChange={(e) => setIncludeGlobalKnowledge(e.target.checked)}
-                            className="size-3.5 rounded border-slate-300 accent-slate-900"
+                            className="size-3.5 rounded border-slate-300 dark:border-zinc-700 accent-slate-900"
                           />
                           Full Super Knowledge
                         </label>
                       </div>
-                      <span className="text-slate-500">
+                      <span className="text-slate-500 dark:text-zinc-400">
                         Blogs:{" "}
                         {selectedCreatedDrafts.length > 0
                           ? `${selectedCreatedDrafts.length} selected`
@@ -1487,16 +1822,16 @@ function CreateNewsletterStudioContent() {
                   <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 space-y-3">
                     {chatMessages.length === 0 ? (
                       <div className="space-y-3 py-4">
-                        <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
+                        <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-3.5 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
                           Ask Groq for help while drafting your newsletter manually from{" "}
-                          <strong className="text-slate-800">
+                          <strong className="text-slate-800 dark:text-zinc-200">
                             {selectedCreatedDrafts.length || Math.min(5, createdDrafts.length)} created blog(s)
                           </strong>
                           . Ask for subject lines, preheader ideas, executive summaries, or clarity feedback.
                         </div>
 
                         <div className="space-y-1.5">
-                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                             Ask for Newsletter Help
                           </span>
                           {[
@@ -1509,7 +1844,7 @@ function CreateNewsletterStudioContent() {
                               key={starter}
                               type="button"
                               onClick={() => void sendChatMessage(starter)}
-                              className="block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-700 hover:border-slate-400 hover:bg-slate-50 transition-colors"
+                              className="block w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 text-left text-xs text-slate-700 dark:text-zinc-300 hover:border-slate-400 dark:hover:border-zinc-600 hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
                             >
                               {starter}
                             </button>
@@ -1527,15 +1862,15 @@ function CreateNewsletterStudioContent() {
                           <div
                             className={`max-w-[92%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                               msg.role === "user"
-                                ? "bg-slate-900 text-white"
-                                : "border border-slate-200 bg-slate-50 text-slate-800"
+                                ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                                : "border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-800 dark:text-zinc-200"
                             }`}
                           >
                             {msg.content}
                           </div>
 
                           {msg.role === "assistant" && (
-                            <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-slate-400">
+                            <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-slate-400 dark:text-zinc-500">
                               <span>Groq{msg.model ? ` · ${msg.model}` : ""}</span>
                               <button
                                 type="button"
@@ -1544,11 +1879,11 @@ function CreateNewsletterStudioContent() {
                                   setCopiedReplyId(msg.id);
                                   setTimeout(() => setCopiedReplyId(null), 1500);
                                 }}
-                                className="inline-flex items-center gap-1 hover:text-slate-700"
+                                className="inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-zinc-200"
                               >
                                 {copiedReplyId === msg.id ? (
                                   <>
-                                    <Check size={10} className="text-emerald-600" />
+                                    <Check size={10} className="text-emerald-600 dark:text-emerald-400" />
                                     Copied
                                   </>
                                 ) : (
@@ -1558,6 +1893,14 @@ function CreateNewsletterStudioContent() {
                                   </>
                                 )}
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => insertAtCursor(msg.content)}
+                                className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                              >
+                                <Plus size={10} />
+                                Insert into Pad
+                              </button>
                             </div>
                           )}
                         </div>
@@ -1566,21 +1909,21 @@ function CreateNewsletterStudioContent() {
 
                     {chatLoading && (
                       <div className="flex items-start">
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
+                        <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-3.5 py-2.5 text-xs text-slate-500 dark:text-zinc-400">
                           Thinking with Groq...
                         </div>
                       </div>
                     )}
 
                     {chatError && (
-                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      <div className="rounded-lg border border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-red-700 dark:text-rose-300">
                         {chatError}
                       </div>
                     )}
                     <div ref={chatEndRef} />
                   </div>
 
-                  <div className="border-t border-slate-200 bg-white p-3">
+                  <div className="border-t border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -1599,13 +1942,13 @@ function CreateNewsletterStudioContent() {
                         }}
                         rows={2}
                         placeholder="Ask Groq any question about your created blogs or newsletter draft..."
-                        className="min-h-[42px] max-h-28 flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-slate-400 focus:bg-white"
+                        className="min-h-[42px] max-h-28 flex-1 resize-none rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-[#17171B]/80 px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none focus:border-slate-400 dark:focus:border-zinc-600 focus:bg-white dark:focus:bg-[#111114]"
                       />
                       <Button
                         type="submit"
                         size="sm"
                         disabled={!chatInput.trim() || chatLoading}
-                        className="h-[42px] bg-slate-900 px-3 text-white hover:bg-slate-800"
+                        className="h-[42px] bg-slate-900 dark:bg-white px-3 text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                         aria-label="Send message"
                       >
                         <Send size={14} />
@@ -1617,14 +1960,14 @@ function CreateNewsletterStudioContent() {
 
               {/* TAB 3: SAVED NEWSLETTER EDITIONS */}
               {sideTab === "saved" && (
-                <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100">
+                <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800/80">
                   {savedNewsletters.length === 0 ? (
                     <div className="p-6 text-center space-y-1.5">
-                      <Mail size={20} className="mx-auto text-slate-300" />
-                      <p className="text-xs font-medium text-slate-700">
+                      <Mail size={20} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                      <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                         No saved newsletter editions yet
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                         Draft your newsletter from your created blogs and click Save Edition above.
                       </p>
                     </div>
@@ -1633,15 +1976,15 @@ function CreateNewsletterStudioContent() {
                       <div
                         key={ed.id}
                         className={`p-3.5 transition-colors ${
-                          activeNewsletterId === ed.id ? "bg-slate-50" : "hover:bg-slate-50/70"
+                          activeNewsletterId === ed.id ? "bg-slate-50 dark:bg-[#17171B]" : "hover:bg-slate-50/70 dark:hover:bg-zinc-900/65 dark:hover:bg-zinc-900/70"
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-slate-900">
+                            <p className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">
                               #{ed.issue_number} · {ed.subject_line}
                             </p>
-                            <p className="mt-0.5 text-[11px] text-slate-500">
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
                               {ed.full_markdown.split(/\s+/).filter(Boolean).length} words ·{" "}
                               {new Date(ed.created_at).toLocaleDateString("en-IN", {
                                 day: "numeric",
@@ -1661,7 +2004,7 @@ function CreateNewsletterStudioContent() {
                               type="button"
                               onClick={() => void handleDeleteNewsletter(ed.id)}
                               aria-label={`Delete ${ed.subject_line}`}
-                              className="grid size-6 place-items-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              className="grid size-6 place-items-center rounded text-slate-400 dark:text-zinc-500 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-600 dark:hover:text-rose-400"
                             >
                               <Trash2 size={12} />
                             </button>
@@ -1684,7 +2027,7 @@ export default function CreateNewsletterPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6 text-xs text-slate-500">
+        <div className="min-h-screen bg-slate-50 dark:bg-[#17171B] px-4 py-8 sm:px-6 text-xs text-slate-500 dark:text-zinc-400">
           Loading Newsletter Studio...
         </div>
       }

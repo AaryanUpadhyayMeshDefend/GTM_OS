@@ -6,6 +6,15 @@ import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { DraftClaimChecks } from "@/components/draft-claim-checks";
 import { FounderHubPage } from "@/components/founder-hub-page";
 import { MarkdownMessage } from "@/components/markdown-message";
+import {
+  STUDIO_PAPER_FONT_CLASS,
+  STUDIO_PAPER_RULING_CLASS,
+  STUDIO_PAPER_SIZE_CLASS,
+  STUDIO_PAPER_TONE_CLASS,
+  StudioPaperStyleButton,
+  toggleLinkedInUnicodeStyle,
+  useStudioPaperPrefs,
+} from "@/components/studio-paper-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,25 +35,34 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Bold,
   Bookmark,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCopy,
   Database,
+  Download,
   ExternalLink,
   Eye,
   FilePlus2,
   FileText,
   History,
   Info,
+  Italic,
   LoaderCircle,
   Maximize2,
   MessageSquare,
+  Mic,
+  MicOff,
   Minimize2,
   PenLine,
+  Printer,
   Quote,
   Redo2,
   RefreshCw,
+  Replace,
   Save,
   Search,
   Send,
@@ -55,6 +73,24 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+
+const LINKEDIN_STARTER_TEMPLATES: Array<{ label: string; title: string; text: string }> = [
+  {
+    label: "Contrarian POV",
+    title: "Why standard playbooks miss the real bottleneck",
+    text: "Most security teams optimize the wrong step.\n\nThey focus on detection alerts while recovery validation stays manual.\n\nHere is what breaks when speed matters:\n• Blind spots hide inside untouched snapshots\n• Unverified backups fail under time pressure\n→ Teams spend hours guessing instead of restoring\n\nWhere does your recovery workflow still rely on manual checks?",
+  },
+  {
+    label: "Incident Lesson",
+    title: "3 takeaways from analyzing real attack timelines",
+    text: "Three patterns keep showing up in enterprise incidents:\n\n1. Initial access took hours; clean verification took days.\n2. Teams had backups, but no deterministic validation gate.\n3. Recovery stalls when identity and storage teams work blind.\n\nThe real differentiator is repeatable cleanroom validation before workloads return to production.\n\nWhat is the hardest part of validating recovery in your environment?",
+  },
+  {
+    label: "3-Step Playbook",
+    title: "A simple framework for verifiable resilience",
+    text: "A practical 3-step check before your next recovery drill:\n\n→ Isolate recovery snapshots outside production blast radius\n→ Run deterministic malware and config integrity checks automatically\n→ Measure real time-to-clean, not just alert volume\n\nSimple shifts beat complex tool sprawl every quarter.\n\nWhich step gets skipped most often in your experience?",
+  },
+];
 
 type AuthorOption = {
   id: string;
@@ -181,7 +217,7 @@ type FlatDraftItem = {
 };
 
 const fieldCls =
-  "w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15";
+  "w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 text-xs text-slate-800 dark:text-zinc-200 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15";
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
@@ -260,41 +296,41 @@ function LinkedInPreviewCard({
 
   if (!text.trim()) {
     return (
-      <div className="flex min-h-[380px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-8 text-center text-xs text-slate-400">
+      <div className="flex min-h-[220px] items-center justify-center rounded-lg border border-dashed border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-8 text-center text-xs text-slate-400 dark:text-zinc-500">
         Nothing on the writing pad yet. Switch to Write or ask AI Assistant to brainstorm a hook.
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-[560px] rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="mx-auto max-w-[560px] rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4 shadow-sm">
       <div className="flex items-start gap-3">
-        <div className="grid size-11 shrink-0 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white">
+        <div className="grid size-11 shrink-0 place-items-center rounded-full bg-slate-900 dark:bg-white text-xs font-bold text-white dark:text-zinc-950">
           {initials || "LI"}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-slate-900">{authorName || "Founder"}</p>
-          <p className="truncate text-[11px] text-slate-500">{authorRole || "Author"}</p>
-          <p className="mt-0.5 text-[10px] text-slate-400">Now · Public on LinkedIn</p>
+          <p className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">{authorName || "Founder"}</p>
+          <p className="truncate text-[11px] text-slate-500 dark:text-zinc-400">{authorRole || "Author"}</p>
+          <p className="mt-0.5 text-[10px] text-slate-400 dark:text-zinc-500">Now · Public on LinkedIn</p>
         </div>
       </div>
 
-      <div className="mt-3.5 whitespace-pre-wrap break-words text-[13.5px] leading-[1.55] text-slate-900">
+      <div className="mt-3.5 whitespace-pre-wrap break-words text-[13.5px] leading-[1.55] text-slate-900 dark:text-zinc-100">
         {aboveFold}
         {folded && (
           <>
-            <span className="ml-1.5 text-xs font-medium text-slate-400">…see more</span>
-            <div className="my-3 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-amber-700">
-              <span className="h-px flex-1 bg-amber-200" />
+            <span className="ml-1.5 text-xs font-medium text-slate-400 dark:text-zinc-500">…see more</span>
+            <div className="my-3 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              <span className="h-px flex-1 bg-amber-200 dark:bg-amber-500/25" />
               <span>LinkedIn Feed Fold (~210 chars / 3 lines)</span>
-              <span className="h-px flex-1 bg-amber-200" />
+              <span className="h-px flex-1 bg-amber-200 dark:bg-amber-500/25" />
             </div>
             <div>{belowFold}</div>
           </>
         )}
       </div>
 
-      <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] font-medium text-slate-400">
+      <div className="mt-4 flex items-center justify-between border-t border-slate-100 dark:border-zinc-800/70 pt-2.5 text-[11px] font-medium text-slate-400 dark:text-zinc-500">
         <span>Like</span>
         <span>Comment</span>
         <span>Repost</span>
@@ -344,6 +380,30 @@ export function CreatePostStudio({
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [padMode, setPadMode] = useState<"write" | "preview">("write");
   const [expandPad, setExpandPad] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [paperPrefs, updatePaperPrefs] = useStudioPaperPrefs("meshdefend_pad_prefs_linkedin", {
+    paperTone: "white",
+    paperRuling: "plain",
+    fontFamily: "sans",
+    fontSize: "md",
+    sheetWidth: "standard",
+  });
+  const [showFindBar, setShowFindBar] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [replaceQuery, setReplaceQuery] = useState("");
+  const [findCursor, setFindCursor] = useState(0);
+  const [listening, setListening] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const speechRef = useRef<{
+    continuous: boolean;
+    interimResults: boolean;
+    lang: string;
+    onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+    onerror: (() => void) | null;
+    onend: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  } | null>(null);
 
   // Loaded AI Audit Metadata (preserved when loading a generated draft into pad)
   const [loadedMeta, setLoadedMeta] = useState<{
@@ -806,6 +866,115 @@ export function CreatePostStudio({
     });
   }
 
+  function applyUnicodeFormat(style: "bold" | "italic") {
+    const textarea = editorRef.current;
+    if (!textarea || padMode !== "write") return;
+    const start = textarea.selectionStart ?? 0;
+    const end = textarea.selectionEnd ?? 0;
+    if (start === end) {
+      setNotice(`Select a phrase first to format it in LinkedIn ${style}.`);
+      return;
+    }
+    const selected = padText.slice(start, end);
+    const transformed = toggleLinkedInUnicodeStyle(selected, style);
+    const next = padText.slice(0, start) + transformed + padText.slice(end);
+    commitPadAction(next);
+    setHasUnsavedChanges(true);
+    requestAnimationFrame(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start, start + transformed.length);
+    });
+  }
+
+  function toggleVoiceDictation() {
+    if (listening && speechRef.current) {
+      speechRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => NonNullable<typeof speechRef.current>;
+      webkitSpeechRecognition?: new () => NonNullable<typeof speechRef.current>;
+    };
+    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechCtor) return;
+    const rec = new SpeechCtor();
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.lang = "en-US";
+    rec.onresult = (event) => {
+      let spoken = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        if (res?.isFinal && res[0]?.transcript) {
+          spoken += `${res[0].transcript.trim()} `;
+        }
+      }
+      if (spoken.trim()) {
+        insertAtCursor(`${spoken.trim()} `);
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    speechRef.current = rec;
+    rec.start();
+    setListening(true);
+  }
+
+  const findOffsets = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!showFindBar || !q) return [];
+    const haystack = padText.toLowerCase();
+    const out: number[] = [];
+    let idx = haystack.indexOf(q);
+    while (idx !== -1) {
+      out.push(idx);
+      idx = haystack.indexOf(q, idx + q.length);
+    }
+    return out;
+  }, [findQuery, padText, showFindBar]);
+
+  function jumpToFindOffset(index: number) {
+    if (findOffsets.length === 0 || !editorRef.current) return;
+    const wrapped = (index + findOffsets.length) % findOffsets.length;
+    const start = findOffsets[wrapped]!;
+    setFindCursor(wrapped);
+    setPadMode("write");
+    requestAnimationFrame(() => {
+      editorRef.current?.focus();
+      editorRef.current?.setSelectionRange(start, start + findQuery.trim().length);
+    });
+  }
+
+  function replaceCurrentFindMatch() {
+    const q = findQuery.trim();
+    if (!q || findOffsets.length === 0) return;
+    const start = findOffsets[findCursor % findOffsets.length]!;
+    const next = padText.slice(0, start) + replaceQuery + padText.slice(start + q.length);
+    commitPadAction(next);
+    setHasUnsavedChanges(true);
+  }
+
+  function replaceAllFindMatches() {
+    const q = findQuery.trim();
+    if (!q || findOffsets.length === 0) return;
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const next = padText.replace(new RegExp(escaped, "gi"), replaceQuery);
+    commitPadAction(next);
+    setHasUnsavedChanges(true);
+  }
+
+  function downloadPostTxt() {
+    const full = padTitle.trim() ? `${padTitle.trim()}\n\n${padText}` : padText;
+    const blob = new Blob([full], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "linkedin-post.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function startNewBlankDraft() {
     setActiveDraftId(null);
     setPadTitle("");
@@ -1048,14 +1217,31 @@ export function CreatePostStudio({
     }
   }
 
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    setSpeechSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    return () => {
+      speechRef.current?.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!focusMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFocusMode(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [focusMode]);
+
   if (viewMode === "voice") {
     return (
       <section className="mx-auto max-w-[1440px] space-y-4 px-4 py-5 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/85 bg-white px-5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] px-5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div>
             <CreatePublishBackLink className="mb-1.5" />
-            <h1 className="text-base font-bold text-slate-900">Voice Corpus, Training &amp; Agent Trace</h1>
-            <p className="text-xs text-slate-500">
+            <h1 className="text-base font-bold text-slate-900 dark:text-zinc-100">Voice Corpus, Training &amp; Agent Trace</h1>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
               Sync founder LinkedIn posts, export JSONL fine-tuning examples, and inspect run traces.
             </p>
           </div>
@@ -1072,139 +1258,187 @@ export function CreatePostStudio({
   const progress = studioProgress(trace);
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-4">
+    <div
+      className={
+        focusMode
+          ? "fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#F4F3EF] dark:bg-[#09090B]"
+          : "flex flex-col bg-[#F4F3EF] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden"
+      }
+    >
+      <div
+        className={
+          focusMode
+            ? "flex min-h-0 flex-1 flex-col"
+            : "mx-auto flex min-h-0 w-full max-w-[1620px] flex-1 flex-col gap-2.5"
+        }
+      >
         {/* Clean Editorial Studio Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <CreatePublishBackLink />
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
-              LinkedIn Studio
-            </h1>
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                padStatus === "approved"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : padStatus === "flagged_warning"
-                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                    : "border-slate-200 bg-white text-slate-600"
-              }`}
-            >
-              {padStatus.replaceAll("_", " ")}
-            </span>
-            {hasUnsavedChanges && (
-              <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
-                Unsaved
+        {!focusMode && (
+          <header className="no-print flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <CreatePublishBackLink />
+              <span className="text-slate-300 dark:text-zinc-700">/</span>
+              <h1 className="text-[16px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+                LinkedIn Studio
+              </h1>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
+                  padStatus === "approved"
+                    ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                    : padStatus === "flagged_warning"
+                      ? "border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 text-amber-800 dark:text-amber-300"
+                      : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400"
+                }`}
+              >
+                {padStatus.replaceAll("_", " ")}
               </span>
-            )}
-
-            {brainOptions.authors.length > 0 && (
-              <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-700 hover:border-slate-300">
-                <UserCheck size={12} className="text-slate-500" />
-                <span className="sr-only">Author voice profile</span>
-                <select
-                  value={selectedAuthorId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setSelectedAuthorId(nextId);
-                    void loadBrain(nextId);
-                  }}
-                  className="bg-transparent font-medium outline-none cursor-pointer"
-                >
-                  {brainOptions.authors.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.displayName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setViewMode("voice")}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
-            >
-              <Database size={12} />
-              Voice &amp; Sync
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setExpandPad((v) => !v)}
-              className="h-8 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {expandPad ? <Minimize2 size={13} className="mr-1.5" /> : <Maximize2 size={13} className="mr-1.5" />}
-              {expandPad ? "Show Side Screen" : "Full-Width Pad"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={startNewBlankDraft}
-              className="h-8 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              <FilePlus2 size={13} className="mr-1.5" />
-              New Draft
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!padText.trim()}
-              onClick={() => void copyPadText()}
-              className="h-8 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
-            >
-              {copiedPad ? (
-                <Check size={13} className="mr-1.5 text-emerald-700" />
-              ) : (
-                <ClipboardCopy size={13} className="mr-1.5" />
+              {hasUnsavedChanges && (
+                <span className="rounded-full border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-300">
+                  Unsaved
+                </span>
               )}
-              {copiedPad ? "Copied" : "Copy"}
-            </Button>
+
+              {brainOptions.authors.length > 0 && (
+                <label className="inline-flex h-7 items-center gap-1.5 rounded-full border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-[11px] text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700">
+                  <UserCheck size={12} className="text-slate-500 dark:text-zinc-400" />
+                  <span className="sr-only">Author voice profile</span>
+                  <select
+                    value={selectedAuthorId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedAuthorId(nextId);
+                      void loadBrain(nextId);
+                    }}
+                    className="bg-transparent font-medium outline-none cursor-pointer"
+                  >
+                    {brainOptions.authors.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setViewMode("voice")}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-[11px] font-medium text-slate-600 dark:text-zinc-400 transition hover:border-slate-300 dark:hover:border-zinc-700 hover:text-slate-900 dark:hover:text-zinc-100"
+              >
+                <Database size={12} />
+                Voice &amp; Sync
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setExpandPad((v) => !v)}
+                className="hidden lg:inline-flex h-8 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {expandPad ? <Minimize2 size={13} className="mr-1.5" /> : <Maximize2 size={13} className="mr-1.5" />}
+                {expandPad ? "Side Screen" : "Expand"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setFocusMode(true)}
+                className="h-8 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                <Maximize2 size={12.5} className="mr-1.5" />
+                Focus
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={startNewBlankDraft}
+                className="h-8 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                <FilePlus2 size={13} className="mr-1.5" />
+                New Draft
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!padText.trim()}
+                onClick={() => void copyPadText()}
+                className="h-8 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {copiedPad ? (
+                  <Check size={13} className="mr-1.5 text-emerald-700 dark:text-emerald-300" />
+                ) : (
+                  <ClipboardCopy size={13} className="mr-1.5" />
+                )}
+                {copiedPad ? "Copied" : "Copy"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={Boolean(savingPad) || !padText.trim()}
+                onClick={() => void savePad(false)}
+                className="h-8 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+              >
+                {savingPad === "draft" ? (
+                  <LoaderCircle size={13} className="mr-1.5 animate-spin" />
+                ) : (
+                  <Save size={13} className="mr-1.5" />
+                )}
+                Save Draft
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={Boolean(savingPad) || !padText.trim()}
+                onClick={() => void savePad(true)}
+                className="h-8 bg-slate-900 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+              >
+                {savingPad === "approve" ? (
+                  <LoaderCircle size={13} className="mr-1.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 size={13} className="mr-1.5" />
+                )}
+                {padStatus === "approved" ? "Save Approved" : "Approve & Save"}
+              </Button>
+            </div>
+          </header>
+        )}
+
+        {focusMode && (
+          <div className="no-print fixed right-4 top-3 z-50 flex items-center gap-2">
             <Button
               type="button"
-              variant="outline"
               size="sm"
               disabled={Boolean(savingPad) || !padText.trim()}
               onClick={() => void savePad(false)}
-              className="h-8 border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50"
+              className="h-7.5 rounded-full bg-slate-900 dark:bg-white px-3 text-[11px] font-medium text-white dark:text-zinc-950 shadow-sm"
             >
-              {savingPad === "draft" ? (
-                <LoaderCircle size={13} className="mr-1.5 animate-spin" />
-              ) : (
-                <Save size={13} className="mr-1.5" />
-              )}
-              Save Draft
+              <Save size={11.5} className="mr-1" />
+              {savingPad === "draft" ? "Saving..." : hasUnsavedChanges ? "Save Draft*" : "Saved"}
             </Button>
-            <Button
+            <button
               type="button"
-              size="sm"
-              disabled={Boolean(savingPad) || !padText.trim()}
-              onClick={() => void savePad(true)}
-              className="h-8 bg-slate-900 text-xs text-white hover:bg-slate-800"
+              onClick={() => setFocusMode(false)}
+              className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-xs hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-200"
             >
-              {savingPad === "approve" ? (
-                <LoaderCircle size={13} className="mr-1.5 animate-spin" />
-              ) : (
-                <CheckCircle2 size={13} className="mr-1.5" />
-              )}
-              {padStatus === "approved" ? "Save Approved" : "Approve & Save"}
-            </Button>
+              <Minimize2 size={12} />
+              Exit Focus
+            </button>
           </div>
-        </header>
+        )}
 
-      {(notice || error) && (
+      {(notice || error) && !focusMode && (
         <div
           role={error ? "alert" : "status"}
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
+          className={`no-print flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-xs ${
             error
-              ? "border-red-200 bg-red-50 text-red-900"
-              : "border-emerald-200 bg-emerald-50 text-emerald-950"
+              ? "border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 text-red-900 dark:text-rose-200"
+              : "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-950 dark:text-emerald-100"
           }`}
         >
           <span className="flex items-center gap-2">
@@ -1225,18 +1459,18 @@ export function CreatePostStudio({
         </div>
       )}
 
-      {contentBriefBanner && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs text-blue-950">
+      {contentBriefBanner && !focusMode && (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 dark:border-sky-500/25 bg-blue-50/70 dark:bg-sky-500/12 px-4 py-2.5 text-xs text-blue-950 dark:text-sky-100">
           <div className="min-w-0 flex-1">
             <p className="font-semibold">Content Workspace Brief Loaded: {contentBriefBanner.title}</p>
-            <p className="mt-0.5 line-clamp-2 text-[11px] text-blue-900/80">{contentBriefBanner.brief}</p>
+            <p className="mt-0.5 line-clamp-2 text-[11px] text-blue-900/80 dark:text-sky-200/80">{contentBriefBanner.brief}</p>
           </div>
           <div className="flex items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 bg-white text-[11px]"
+              className="h-7 bg-white dark:bg-[#111114] text-[11px]"
               onClick={() => insertAtCursor(contentBriefBanner.brief)}
             >
               Insert into Pad
@@ -1245,7 +1479,7 @@ export function CreatePostStudio({
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 bg-white text-[11px]"
+              className="h-7 bg-white dark:bg-[#111114] text-[11px]"
               onClick={() => {
                 setSideTab("chat");
                 setAiMode("chat");
@@ -1261,7 +1495,7 @@ export function CreatePostStudio({
               type="button"
               aria-label="Close brief banner"
               onClick={() => setContentBriefBanner(null)}
-              className="rounded p-1 hover:bg-blue-100"
+              className="rounded p-1 hover:bg-blue-100 dark:hover:bg-sky-500/25"
             >
               <X size={13} />
             </button>
@@ -1269,193 +1503,403 @@ export function CreatePostStudio({
         </div>
       )}
 
-      {/* Main Split Studio */}
-      <div
-        className={`grid gap-4 ${
-          expandPad ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(410px,5fr)]"
-        }`}
-      >
-        {/* LEFT COLUMN: CALM EDITORIAL WRITING PAD */}
-        <section className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-          {/* Generous Headline / Angle Area */}
-          <div className="border-b border-slate-100 px-6 pt-5 pb-3.5">
-            <input
-              type="text"
-              value={padTitle}
-              onChange={(e) => {
-                setPadTitle(e.target.value);
-                setHasUnsavedChanges(true);
-              }}
-              placeholder="Post headline, hook idea, or topic angle…"
-              aria-label="Draft angle or working title"
-              className="w-full bg-transparent text-lg font-bold tracking-tight text-slate-900 placeholder:text-slate-300 outline-none sm:text-xl"
-            />
-          </div>
+        {/* Main Split Studio */}
+        <div
+          className={
+            focusMode
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : `grid min-h-0 flex-1 gap-3.5 ${
+                  expandPad ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(350px,1fr)]"
+                }`
+          }
+        >
+          {/* LEFT COLUMN: REAL TACTILE LINKEDIN STATIONERY PAD */}
+          <section
+            className={
+              focusMode
+                ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F4F3EF] dark:bg-[#09090B]"
+                : "flex min-h-[540px] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-[#F4F3EF] dark:bg-[#09090B] shadow-2xs lg:h-full lg:min-h-0"
+            }
+          >
+            {/* Unified Single-Row Composer Toolbar */}
+            <div className="no-print relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-slate-200/80 dark:border-zinc-800 bg-white px-3 py-1.5 dark:bg-[#111114]">
+              <div className="flex flex-wrap items-center gap-0.5">
+                <div className="mr-1 inline-flex items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900 p-0.5 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setPadMode("write")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
+                      padMode === "write"
+                        ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-2xs"
+                        : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    <PenLine size={11} />
+                    Write
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPadMode("preview")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
+                      padMode === "preview"
+                        ? "bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#4F46E5] dark:text-indigo-300"
+                        : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    <Eye size={11} />
+                    Preview
+                  </button>
+                </div>
 
-          {/* Single Unified Minimalist Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2">
-            <div className="flex flex-wrap items-center gap-1">
-              <div className="mr-1.5 inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-medium">
-                <button
-                  type="button"
-                  onClick={() => setPadMode("write")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
-                    padMode === "write" ? "bg-[#EEF2FF] text-[#4F46E5]" : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <PenLine size={11} />
-                  Write
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPadMode("preview")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
-                    padMode === "preview"
-                      ? "bg-[#EEF2FF] text-[#4F46E5]"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Eye size={11} />
-                  LinkedIn Preview
-                </button>
+                {padMode === "write" && (
+                  <>
+                    <button
+                      type="button"
+                      title="Undo (Ctrl+Z)"
+                      aria-label="Undo edit"
+                      disabled={!canUndo}
+                      onClick={handleUndoPad}
+                      className="grid size-6.5 place-items-center rounded-md text-slate-600 dark:text-zinc-400 transition hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <Undo2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+                      aria-label="Redo edit"
+                      disabled={!canRedo}
+                      onClick={handleRedoPad}
+                      className="grid size-6.5 place-items-center rounded-md text-slate-600 dark:text-zinc-400 transition hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <Redo2 size={13} />
+                    </button>
+                    <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-zinc-800" aria-hidden="true" />
+                    <button
+                      type="button"
+                      title="LinkedIn Unicode Bold (select text first)"
+                      aria-label="Bold selection for LinkedIn"
+                      onClick={() => applyUnicodeFormat("bold")}
+                      className="grid size-6.5 place-items-center rounded-md text-slate-600 dark:text-zinc-400 transition hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
+                    >
+                      <Bold size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      title="LinkedIn Unicode Italic (select text first)"
+                      aria-label="Italic selection for LinkedIn"
+                      onClick={() => applyUnicodeFormat("italic")}
+                      className="grid size-6.5 place-items-center rounded-md text-slate-600 dark:text-zinc-400 transition hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
+                    >
+                      <Italic size={13} />
+                    </button>
+                    <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-zinc-800" aria-hidden="true" />
+                    {[
+                      { label: "¶", title: "Insert paragraph break", snippet: "\n\n" },
+                      { label: "• Bullet", title: "Insert bullet point", snippet: "\n• " },
+                      { label: "1. List", title: "Insert numbered item", snippet: "\n1. " },
+                      { label: "Quote", title: "Insert pull quote", snippet: '\n> "' },
+                      { label: "→", title: "Insert takeaway arrow", snippet: "\n→ " },
+                      {
+                        label: "? Hook",
+                        title: "Insert closing question",
+                        snippet: "\n\nWhat part of this still breaks in your environment?",
+                      },
+                    ].map((tool) => (
+                      <button
+                        key={tool.label}
+                        type="button"
+                        title={tool.title}
+                        onClick={() => insertAtCursor(tool.snippet)}
+                        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-zinc-400 transition hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100"
+                      >
+                        {tool.label}
+                      </button>
+                    ))}
+                    {speechSupported && (
+                      <button
+                        type="button"
+                        onClick={toggleVoiceDictation}
+                        title={listening ? "Stop voice dictation" : "Dictate post with mic"}
+                        aria-label="Voice dictation"
+                        className={`inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition ${
+                          listening
+                            ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
+                            : "text-slate-600 hover:bg-slate-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        {listening ? <MicOff size={13} /> : <Mic size={13} />}
+                        {listening && <span className="size-1.5 animate-pulse rounded-full bg-rose-500" />}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowFindBar((v) => !v)}
+                      title="Find & Replace (Ctrl+F)"
+                      aria-label="Find and Replace"
+                      className={`grid size-6.5 place-items-center rounded-md transition ${
+                        showFindBar
+                          ? "bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-500/20 dark:text-indigo-300"
+                          : "text-slate-600 hover:bg-slate-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                      }`}
+                    >
+                      <Search size={13} />
+                    </button>
+                  </>
+                )}
               </div>
 
-              {padMode === "write" && (
-                <>
-                  <button
-                    type="button"
-                    title="Undo (Ctrl+Z)"
-                    aria-label="Undo edit"
-                    disabled={!canUndo}
-                    onClick={handleUndoPad}
-                    className="grid size-7 place-items-center rounded text-slate-600 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    <Undo2 size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-                    aria-label="Redo edit"
-                    disabled={!canRedo}
-                    onClick={handleRedoPad}
-                    className="grid size-7 place-items-center rounded text-slate-600 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    <Redo2 size={14} />
-                  </button>
-                  <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
-                  {[
-                    { label: "¶ Break", title: "Insert paragraph break", snippet: "\n\n" },
-                    { label: "• Bullet", title: "Insert bullet point", snippet: "\n• " },
-                    { label: "1. List", title: "Insert numbered item", snippet: "\n1. " },
-                    { label: "Quote", title: "Insert pull quote", snippet: '\n> "' },
-                    { label: "→ Point", title: "Insert takeaway arrow", snippet: "\n→ " },
-                    {
-                      label: "? Hook/Q",
-                      title: "Insert closing question",
-                      snippet: "\n\nWhat part of this still breaks in your environment?",
-                    },
-                  ].map((tool) => (
-                    <button
-                      key={tool.label}
-                      type="button"
-                      title={tool.title}
-                      onClick={() => insertAtCursor(tool.snippet)}
-                      className="rounded px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      {tool.label}
-                    </button>
-                  ))}
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
-              <span
-                className={
-                  overCharLimit
-                    ? "font-semibold text-red-700"
-                    : charCount > maxChars * 0.88
-                      ? "text-amber-700"
-                      : ""
-                }
-              >
-                {charCount.toLocaleString()} / {maxChars.toLocaleString()} chars · {wordCount(padText)} words
-              </span>
-              {padText.trim() && (
-                <>
-                  <span className="text-slate-300">·</span>
-                  <span className={firstFold.folded ? "text-blue-700" : ""}>
-                    Lead {firstFold.aboveFold.length}/210
-                  </span>
-                </>
-              )}
-              {ruleWarnings.bannedHits.length > 0 && (
-                <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] text-red-700">
-                  Avoid: {ruleWarnings.bannedHits[0]}
-                </span>
-              )}
-              {ruleWarnings.termHits.length > 0 && (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] text-amber-800">
-                  Prefer &ldquo;{ruleWarnings.termHits[0].use_instead}&rdquo;
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Airy Editor / Preview Area */}
-          <div className="flex-1 bg-white">
-            {padMode === "write" ? (
-              <textarea
-                ref={editorRef}
-                id="linkedin-writing-pad"
-                aria-label="LinkedIn post editor"
-                value={padText}
-                onChange={(e) => {
-                  commitPadTyping(e.target.value);
-                  setHasUnsavedChanges(true);
-                }}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-                    const key = e.key.toLowerCase();
-                    if (key === "z" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleUndoPad();
-                    } else if ((key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey)) {
-                      e.preventDefault();
-                      handleRedoPad();
-                    }
+              <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                <span
+                  className={
+                    overCharLimit
+                      ? "font-semibold text-red-700 dark:text-rose-300"
+                      : charCount > maxChars * 0.88
+                        ? "text-amber-700 dark:text-amber-300"
+                        : ""
                   }
-                }}
-                placeholder={`Start writing your LinkedIn post as ${activeAuthor.displayName}… Your first ~210 characters show above "…see more".`}
-                className="min-h-[calc(100vh-22.5rem)] w-full resize-none bg-transparent px-6 py-5 text-[15px] leading-7 text-slate-800 placeholder:text-slate-400 outline-none"
-              />
-            ) : (
-              <div className="min-h-[calc(100vh-22.5rem)] overflow-y-auto px-6 py-5">
-                <LinkedInPreviewCard
-                  authorName={activeAuthor.displayName}
-                  authorRole={activeAuthor.roleTitle || `${brainOptions.companyName}`}
-                  text={padText}
+                >
+                  {charCount.toLocaleString()}/{maxChars.toLocaleString()}
+                </span>
+                {ruleWarnings.bannedHits.length > 0 && (
+                  <span className="rounded-full bg-red-50 dark:bg-rose-500/12 px-2 py-0.5 text-[10px] text-red-700 dark:text-rose-300">
+                    Avoid: {ruleWarnings.bannedHits[0]}
+                  </span>
+                )}
+                {ruleWarnings.termHits.length > 0 && (
+                  <span className="rounded-full bg-amber-50 dark:bg-amber-500/12 px-2 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">
+                    Prefer &ldquo;{ruleWarnings.termHits[0].use_instead}&rdquo;
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Compact Find & Replace Strip */}
+            {showFindBar && padMode === "write" && (
+              <div className="no-print flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/90 dark:bg-[#17171B] px-3.5 py-1.5 text-xs">
+                <Search size={12} className="text-slate-400" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={findQuery}
+                  onChange={(e) => {
+                    setFindQuery(e.target.value);
+                    setFindCursor(0);
+                  }}
+                  placeholder="Find in post..."
+                  className="h-7 w-36 rounded-md border border-slate-200 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 />
+                <span className="min-w-[40px] text-[10.5px] text-slate-500 dark:text-zinc-400">
+                  {findQuery.trim()
+                    ? findOffsets.length > 0
+                      ? `${(findCursor % findOffsets.length) + 1}/${findOffsets.length}`
+                      : "0/0"
+                    : ""}
+                </span>
+                <button
+                  type="button"
+                  disabled={findOffsets.length === 0}
+                  onClick={() => jumpToFindOffset(findCursor - 1)}
+                  aria-label="Previous match"
+                  className="grid size-6.5 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  <ChevronUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  disabled={findOffsets.length === 0}
+                  onClick={() => jumpToFindOffset(findCursor + 1)}
+                  aria-label="Next match"
+                  className="grid size-6.5 place-items-center rounded border border-slate-200 bg-white disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  <ChevronDown size={12} />
+                </button>
+                <Replace size={12} className="ml-1 text-slate-400" />
+                <input
+                  type="text"
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  placeholder="Replace..."
+                  className="h-7 w-32 rounded-md border border-slate-200 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                />
+                <button
+                  type="button"
+                  disabled={findOffsets.length === 0}
+                  onClick={replaceCurrentFindMatch}
+                  className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  disabled={findOffsets.length === 0}
+                  onClick={replaceAllFindMatches}
+                  className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFindBar(false)}
+                  aria-label="Close find"
+                  className="ml-auto grid size-6.5 place-items-center text-slate-400 hover:text-slate-700"
+                >
+                  <X size={13} />
+                </button>
               </div>
             )}
-          </div>
 
-          {/* Pad Footer: Linked Sources + Style Learning Toggle + Audit Notes */}
-          <footer className="space-y-3 border-t border-slate-100 bg-slate-50/50 px-5 py-3.5 text-xs">
+            {/* Centered Real Stationery Sheet */}
+            <div
+              className={`min-h-0 flex-1 overflow-y-auto ${
+                focusMode || expandPad ? "px-3 py-4 sm:px-6 sm:py-6" : "px-2.5 py-2.5 sm:px-4 sm:py-3.5"
+              }`}
+            >
+              <div
+                className={`writer-print-sheet mx-auto flex min-h-full flex-col rounded-2xl border transition-colors ${
+                  focusMode || expandPad
+                    ? "px-6 py-6 shadow-[0_8px_30px_rgba(15,23,42,0.06)] sm:px-11 sm:py-8"
+                    : "px-5 py-5 shadow-[0_6px_24px_rgba(15,23,42,0.055)] sm:px-8 sm:py-6"
+                } ${STUDIO_PAPER_TONE_CLASS[paperPrefs.paperTone]} ${
+                  STUDIO_PAPER_RULING_CLASS[paperPrefs.paperRuling]
+                } ${STUDIO_PAPER_FONT_CLASS[paperPrefs.fontFamily]}`}
+                style={{
+                  maxWidth: paperPrefs.sheetWidth === "wide" ? "980px" : "740px",
+                }}
+              >
+                {/* Stationery Sheet Top Meta & Paper Controls */}
+                <div className="space-y-3 border-b border-current/10 pb-3.5">
+                  <div className="no-print relative z-20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 opacity-65">
+                      <span>{activeAuthor.displayName}</span>
+                      <span>·</span>
+                      <span>{wordCount(padText)} words</span>
+                      <span>·</span>
+                      <span>
+                        {padText.trim()
+                          ? firstFold.folded
+                            ? `Folded at 210c`
+                            : `Fold ${firstFold.aboveFold.length}/210`
+                          : "Fits above …see more"}
+                      </span>
+                    </div>
+
+                    <div className="relative flex items-center gap-1">
+                      <StudioPaperStyleButton prefs={paperPrefs} onChange={updatePaperPrefs} showWidthOption />
+                      <button
+                        type="button"
+                        onClick={downloadPostTxt}
+                        title="Download post (.txt)"
+                        aria-label="Download post text"
+                        className="grid size-7 cursor-pointer place-items-center rounded-md opacity-75 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+                      >
+                        <Download size={12.5} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        title="Print / Save PDF"
+                        aria-label="Print post"
+                        className="grid size-7 cursor-pointer place-items-center rounded-md opacity-75 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+                      >
+                        <Printer size={12.5} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={padTitle}
+                    onChange={(e) => {
+                      setPadTitle(e.target.value);
+                      setHasUnsavedChanges(true);
+                    }}
+                    placeholder="Post headline, hook idea, or topic angle…"
+                    aria-label="Draft angle or working title"
+                    className="w-full bg-transparent text-2xl font-bold tracking-tight outline-none placeholder:opacity-35 sm:text-3xl"
+                  />
+
+                  {!padText.trim() && (
+                    <div className="no-print flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] opacity-55">Quick hooks:</span>
+                      {LINKEDIN_STARTER_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.label}
+                          type="button"
+                          onClick={() => {
+                            if (!padTitle.trim()) setPadTitle(tpl.title);
+                            commitPadAction(tpl.text);
+                            setHasUnsavedChanges(true);
+                            requestAnimationFrame(() => editorRef.current?.focus());
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-current/15 bg-black/[0.025] px-2 py-0.5 text-[11px] font-medium opacity-80 transition hover:border-indigo-400/50 hover:opacity-100 dark:bg-white/[0.04]"
+                        >
+                          <Sparkles size={10} className="text-indigo-500" />
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Writing Canvas / LinkedIn Preview */}
+                <div className="mt-4 flex flex-1 flex-col">
+                  {padMode === "write" ? (
+                    <textarea
+                      ref={editorRef}
+                      id="linkedin-writing-pad"
+                      aria-label="LinkedIn post editor"
+                      value={padText}
+                      onChange={(e) => {
+                        commitPadTyping(e.target.value);
+                        setHasUnsavedChanges(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                          const key = e.key.toLowerCase();
+                          if (key === "z" && !e.shiftKey) {
+                            e.preventDefault();
+                            handleUndoPad();
+                          } else if ((key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey)) {
+                            e.preventDefault();
+                            handleRedoPad();
+                          } else if (key === "f") {
+                            e.preventDefault();
+                            setShowFindBar(true);
+                          }
+                        }
+                      }}
+                      placeholder={`Start writing your LinkedIn post as ${activeAuthor.displayName}… Select text and click B / I for Unicode LinkedIn formatting. First ~210 chars show above "…see more".`}
+                      className={`min-h-[220px] w-full flex-1 resize-none bg-transparent outline-none placeholder:opacity-45 ${
+                        STUDIO_PAPER_SIZE_CLASS[paperPrefs.fontSize]
+                      }`}
+                    />
+                  ) : (
+                    <div className="flex-1 py-1 text-slate-900 dark:text-zinc-100">
+                      <LinkedInPreviewCard
+                        authorName={activeAuthor.displayName}
+                        authorRole={activeAuthor.roleTitle || `${brainOptions.companyName}`}
+                        text={padText}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Pad Footer: Linked Sources + Style Learning Toggle + Audit Notes */}
+                <footer className="no-print mt-auto space-y-2.5 border-t border-current/10 pt-3.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-slate-500">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
                   Linked References ({linkedPosts.length}):
                 </span>
                 {linkedPosts.length === 0 ? (
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-slate-400 dark:text-zinc-500">
                     None linked yet — pick posts from Saved Posts tab.
                   </span>
                 ) : (
                   linkedPosts.map((item) => (
                     <span
                       key={item.post.id}
-                      className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-900"
+                      className="inline-flex items-center gap-1 rounded-full border border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-medium text-blue-900 dark:text-sky-200"
                     >
                       <button
                         type="button"
@@ -1472,7 +1916,7 @@ export function CreatePostStudio({
                         type="button"
                         aria-label={`Unlink post by ${item.post.author}`}
                         onClick={() => toggleLinkPost(item.post.id)}
-                        className="rounded-full p-0.5 hover:bg-blue-100"
+                        className="rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-sky-500/25"
                       >
                         <X size={11} />
                       </button>
@@ -1481,7 +1925,7 @@ export function CreatePostStudio({
                 )}
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-zinc-400">
                 <input
                   type="checkbox"
                   checked={useAsStyle}
@@ -1496,8 +1940,8 @@ export function CreatePostStudio({
             </div>
 
             {loadedMeta && (loadedMeta.groundedEvidence.length > 0 || loadedMeta.warning?.spans?.length) && (
-              <details className="rounded-md border border-slate-200 bg-white p-3">
-                <summary className="cursor-pointer font-medium text-slate-800">
+              <details className="rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
+                <summary className="cursor-pointer font-medium text-slate-800 dark:text-zinc-200">
                   AI Evidence &amp; Claim Audit (
                   {draftEvidenceLabel(
                     {
@@ -1513,18 +1957,18 @@ export function CreatePostStudio({
                 </summary>
                 <div className="mt-2 space-y-2">
                   {loadedMeta.groundedEvidence.map((ev, idx) => (
-                    <div key={`${ev.id}-${idx}`} className="rounded bg-slate-50 p-2 text-[11px]">
+                    <div key={`${ev.id}-${idx}`} className="rounded bg-slate-50 dark:bg-[#17171B] p-2 text-[11px]">
                       <Badge variant="outline" className="mb-1 text-[10px]">
                         {ev.label === "VERIFIED_INTERNAL" ? "Internal Truth" : "External Attributed"}
                       </Badge>
-                      <p className="font-medium text-slate-800">{ev.claim}</p>
-                      <p className="mt-0.5 text-slate-600">{ev.evidence}</p>
+                      <p className="font-medium text-slate-800 dark:text-zinc-200">{ev.claim}</p>
+                      <p className="mt-0.5 text-slate-600 dark:text-zinc-400">{ev.evidence}</p>
                       {ev.source_url && (
                         <a
                           href={ev.source_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="mt-1 inline-flex items-center gap-1 text-blue-700 underline"
+                          className="mt-1 inline-flex items-center gap-1 text-blue-700 dark:text-sky-300 underline"
                         >
                           <ExternalLink size={10} /> Source
                         </a>
@@ -1540,16 +1984,22 @@ export function CreatePostStudio({
                 </div>
               </details>
             )}
+            <p className="flex items-center gap-1.5 text-[10.5px] opacity-55">
+              <Info size={11.5} className="shrink-0" />
+              LinkedIn folds desktop posts around ~210 chars (~3 lines). Use Preview in the toolbar to inspect your hook.
+            </p>
           </footer>
+              </div>
+            </div>
         </section>
 
         {/* RIGHT COLUMN: STICKY 3-TAB SIDE SCREEN */}
-        {!expandPad && (
-          <aside className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-4 lg:h-[calc(100vh-6.75rem)]">
+        {!expandPad && !focusMode && (
+          <aside className="no-print flex min-h-[480px] flex-col overflow-hidden rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xs lg:h-full lg:min-h-0">
             {/* 3-Tab Header */}
             <nav
               aria-label="Studio workspace side screen"
-              className="grid shrink-0 grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1"
+              className="grid shrink-0 grid-cols-3 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-1"
             >
               {[
                 {
@@ -1577,8 +2027,8 @@ export function CreatePostStudio({
                     onClick={() => setSideTab(tab.key)}
                     className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
                       active
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-500 hover:text-slate-800"
+                        ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-xs"
+                        : "text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                     }`}
                   >
                     <Icon size={13} />
@@ -1594,11 +2044,11 @@ export function CreatePostStudio({
                 {readingPost ? (
                   /* Full In-Panel Post Reader */
                   <div className="flex min-h-0 flex-1 flex-col">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 px-4 py-2.5">
                       <button
                         type="button"
                         onClick={() => setReadingPostId(null)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                       >
                         <ArrowLeft size={14} /> Back to list
                       </button>
@@ -1621,7 +2071,7 @@ export function CreatePostStudio({
                             href={readingPost.post.postUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 px-2 text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
                           >
                             <ExternalLink size={11} /> LinkedIn
                           </a>
@@ -1631,11 +2081,11 @@ export function CreatePostStudio({
 
                     <div className="flex-1 space-y-3 overflow-y-auto p-4">
                       <div>
-                        <p className="text-sm font-bold text-slate-900">{readingPost.post.author}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-zinc-100">{readingPost.post.author}</p>
                         {readingPost.post.authorHeadline && (
-                          <p className="mt-0.5 text-[11px] text-slate-500">{readingPost.post.authorHeadline}</p>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">{readingPost.post.authorHeadline}</p>
                         )}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-zinc-400">
                           {formatDate(readingPost.post.publishedAt || readingPost.savedAt) && (
                             <span>{formatDate(readingPost.post.publishedAt || readingPost.savedAt)}</span>
                           )}
@@ -1653,18 +2103,18 @@ export function CreatePostStudio({
                       </div>
 
                       {readingPost.note && (
-                        <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                        <div className="rounded-md border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 p-2.5 text-[11px] text-amber-950 dark:text-amber-100">
                           <span className="font-semibold">Your Note: </span>
                           {readingPost.note}
                         </div>
                       )}
 
-                      <div className="whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 text-xs leading-relaxed text-slate-800">
+                      <div className="whitespace-pre-wrap rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3.5 text-xs leading-relaxed text-slate-800 dark:text-zinc-200">
                         {readingPost.post.text}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-2 border-t border-slate-100 bg-slate-50 px-4 py-2.5">
+                    <div className="flex flex-wrap gap-2 border-t border-slate-100 dark:border-zinc-800/70 bg-slate-50 dark:bg-[#17171B] px-4 py-2.5">
                       <Button
                         type="button"
                         size="sm"
@@ -1684,7 +2134,7 @@ export function CreatePostStudio({
                       <Button
                         type="button"
                         size="sm"
-                        className="h-8 flex-1 bg-slate-900 text-[11px] text-white hover:bg-slate-800"
+                        className="h-8 flex-1 bg-slate-900 dark:bg-white text-[11px] text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                         onClick={() => {
                           if (!linkedPostIds.has(readingPost.post.id)) toggleLinkPost(readingPost.post.id);
                           setSideTab("chat");
@@ -1701,8 +2151,8 @@ export function CreatePostStudio({
                 ) : (
                   /* Saved & Feed Posts Browser */
                   <>
-                    <div className="space-y-2 border-b border-slate-100 p-3">
-                      <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
+                    <div className="space-y-2 border-b border-slate-100 dark:border-zinc-800/70 p-3">
+                      <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-0.5 text-[11px] font-medium">
                         {[
                           { key: "saved" as const, label: `Saved (${savedPosts.length})` },
                           { key: "linked" as const, label: `Linked (${linkedPosts.length})` },
@@ -1714,8 +2164,8 @@ export function CreatePostStudio({
                             onClick={() => setPostScope(s.key)}
                             className={`flex-1 rounded px-2 py-1 transition ${
                               postScope === s.key
-                                ? "bg-white text-slate-900 shadow-xs"
-                                : "text-slate-500 hover:text-slate-800"
+                                ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-xs"
+                                : "text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                             }`}
                           >
                             {s.label}
@@ -1727,7 +2177,7 @@ export function CreatePostStudio({
                         <label className="relative flex-1">
                           <Search
                             size={13}
-                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                           />
                           <input
                             type="search"
@@ -1752,9 +2202,9 @@ export function CreatePostStudio({
                     </div>
 
                     <div className="flex-1 space-y-2 overflow-y-auto p-3">
-                      {postsError && <p className="text-xs text-red-700">{postsError}</p>}
+                      {postsError && <p className="text-xs text-red-700 dark:text-rose-300">{postsError}</p>}
                       {!postsLoading && scopedPosts.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                        <div className="rounded-lg border border-dashed border-slate-200 dark:border-zinc-800 p-6 text-center text-xs text-slate-400 dark:text-zinc-500">
                           {postScope === "linked"
                             ? "No posts linked yet. Click + Link on any Saved or Feed post."
                             : "No matching posts found. Sync feeds or bookmark posts in Social Intelligence."}
@@ -1768,8 +2218,8 @@ export function CreatePostStudio({
                               key={item.post.id}
                               className={`rounded-lg border p-3 transition ${
                                 isLinked
-                                  ? "border-blue-300 bg-blue-50/40"
-                                  : "border-slate-200 bg-white hover:border-slate-300"
+                                  ? "border-blue-300 dark:border-sky-500/35 bg-blue-50/40 dark:bg-sky-500/10"
+                                  : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] hover:border-slate-300 dark:hover:border-zinc-700"
                               }`}
                             >
                               <div className="flex items-start justify-between gap-2">
@@ -1778,11 +2228,11 @@ export function CreatePostStudio({
                                   onClick={() => setReadingPostId(item.post.id)}
                                   className="min-w-0 flex-1 text-left"
                                 >
-                                  <p className="truncate text-xs font-semibold text-slate-900">
+                                  <p className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">
                                     {item.post.author}
                                   </p>
                                   {item.post.authorHeadline && (
-                                    <p className="truncate text-[10px] text-slate-500">
+                                    <p className="truncate text-[10px] text-slate-500 dark:text-zinc-400">
                                       {item.post.authorHeadline}
                                     </p>
                                   )}
@@ -1793,7 +2243,7 @@ export function CreatePostStudio({
                                   className={`shrink-0 rounded px-2 py-1 text-[10px] font-semibold transition ${
                                     isLinked
                                       ? "bg-blue-700 text-white"
-                                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                                      : "border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
                                   }`}
                                 >
                                   {isLinked ? "Linked ✓" : "+ Link"}
@@ -1805,18 +2255,18 @@ export function CreatePostStudio({
                                 onClick={() => setReadingPostId(item.post.id)}
                                 className="mt-1.5 block w-full text-left"
                               >
-                                <p className="line-clamp-3 text-[11px] leading-relaxed text-slate-700">
+                                <p className="line-clamp-3 text-[11px] leading-relaxed text-slate-700 dark:text-zinc-300">
                                   {item.post.text}
                                 </p>
                               </button>
 
-                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400 dark:text-zinc-500">
                                 <div className="flex items-center gap-1.5">
                                   {formatDate(item.post.publishedAt || item.savedAt) && (
                                     <span>{formatDate(item.post.publishedAt || item.savedAt)}</span>
                                   )}
                                   {keywords[0] && (
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                                    <span className="rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-slate-600 dark:text-zinc-400">
                                       {keywords[0]}
                                     </span>
                                   )}
@@ -1824,7 +2274,7 @@ export function CreatePostStudio({
                                 <button
                                   type="button"
                                   onClick={() => setReadingPostId(item.post.id)}
-                                  className="font-medium text-blue-700 hover:underline"
+                                  className="font-medium text-blue-700 dark:text-sky-300 hover:underline"
                                 >
                                   Read full →
                                 </button>
@@ -1842,13 +2292,13 @@ export function CreatePostStudio({
             {/* TAB 2: AI ASSISTANT (CHAT CO-PILOT + GUIDED AI PIPELINE) */}
             {sideTab === "chat" && (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3 py-2">
-                  <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-0.5 text-[11px] font-medium">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-slate-50/70 dark:bg-[#17171B] px-3 py-2">
+                  <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-0.5 text-[11px] font-medium">
                     <button
                       type="button"
                       onClick={() => setAiMode("chat")}
                       className={`inline-flex items-center gap-1 rounded px-2.5 py-1 transition ${
-                        aiMode === "chat" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+                        aiMode === "chat" ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                       }`}
                     >
                       <MessageSquare size={11} />
@@ -1858,7 +2308,7 @@ export function CreatePostStudio({
                       type="button"
                       onClick={() => setAiMode("guided")}
                       className={`inline-flex items-center gap-1 rounded px-2.5 py-1 transition ${
-                        aiMode === "guided" ? "bg-emerald-700 text-white" : "text-slate-600 hover:text-slate-900"
+                        aiMode === "guided" ? "bg-emerald-700 text-white" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                       }`}
                     >
                       <Wand2 size={11} />
@@ -1870,7 +2320,7 @@ export function CreatePostStudio({
                     <button
                       type="button"
                       onClick={() => setChatMessages([])}
-                      className="text-[11px] text-slate-500 hover:text-slate-800"
+                      className="text-[11px] text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                     >
                       Clear chat
                     </button>
@@ -1880,8 +2330,8 @@ export function CreatePostStudio({
                 {aiMode === "chat" ? (
                   <>
                     {/* Context Share Toggles */}
-                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 text-[10px]">
-                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700">
+                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 dark:border-zinc-800/70 px-3 py-2 text-[10px]">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-1 text-slate-700 dark:text-zinc-300">
                         <input
                           type="checkbox"
                           checked={sharePadWithChat}
@@ -1890,7 +2340,7 @@ export function CreatePostStudio({
                         />
                         Share Pad
                       </label>
-                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-slate-700">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-1 text-slate-700 dark:text-zinc-300">
                         <input
                           type="checkbox"
                           checked={includeSuperKnowledge}
@@ -1906,7 +2356,7 @@ export function CreatePostStudio({
                             : "No posts linked yet"
                         }
                         className={`ml-auto truncate max-w-52 ${
-                          linkedPosts.length ? "font-medium text-blue-700" : "text-slate-500"
+                          linkedPosts.length ? "font-medium text-blue-700 dark:text-sky-300" : "text-slate-500 dark:text-zinc-400"
                         }`}
                       >
                         {linkedPosts.length
@@ -1923,14 +2373,14 @@ export function CreatePostStudio({
                     <div className="flex-1 space-y-3 overflow-y-auto p-3">
                       {chatMessages.length === 0 ? (
                         <div className="space-y-3 py-2">
-                          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-600">
+                          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-3 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
                             Ask for opening hook alternatives, structural critiques of your first 210 characters,
                             grounded angles from your linked posts, or exact wording refinements in{" "}
-                            <strong className="text-slate-900">{activeAuthor.displayName}&apos;s</strong> voice.
+                            <strong className="text-slate-900 dark:text-zinc-100">{activeAuthor.displayName}&apos;s</strong> voice.
                             Replies never overwrite your Writing Pad unless you click Insert.
                           </div>
                           <div className="space-y-1.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-zinc-500">
                               Quick starters
                             </p>
                             {quickPrompts.map((q) => (
@@ -1938,7 +2388,7 @@ export function CreatePostStudio({
                                 key={q}
                                 type="button"
                                 onClick={() => void sendChatMessage(q)}
-                                className="block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50/40"
+                                className="block w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 text-left text-[11px] font-medium text-slate-700 dark:text-zinc-300 hover:border-blue-300 hover:bg-blue-50/40"
                               >
                                 {q}
                               </button>
@@ -1951,8 +2401,8 @@ export function CreatePostStudio({
                             key={idx}
                             className={`rounded-2xl p-3.5 text-xs leading-relaxed ${
                               msg.role === "user"
-                                ? "ml-6 bg-slate-900 text-white whitespace-pre-wrap"
-                                : "mr-1 border border-slate-200/90 bg-white text-slate-800 shadow-2xs"
+                                ? "ml-6 bg-slate-900 dark:bg-white dark:bg-[#27272D] text-white dark:text-zinc-950 dark:text-zinc-100 whitespace-pre-wrap"
+                                : "mr-1 border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-800 dark:text-zinc-200 shadow-2xs"
                             }`}
                           >
                             {msg.role === "assistant" ? (
@@ -1961,23 +2411,23 @@ export function CreatePostStudio({
                               <div className="whitespace-pre-wrap break-words">{msg.content}</div>
                             )}
                             {msg.role === "assistant" && (
-                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2">
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 dark:border-zinc-800 pt-2">
                                 <button
                                   type="button"
                                   onClick={() => void copyPadText(msg.content)}
-                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
                                 >
                                   <ClipboardCopy size={10} /> Copy reply
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => insertAtCursor(`\n\n${msg.content}`)}
-                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-800 hover:bg-blue-100"
+                                  className="inline-flex items-center gap-1 rounded border border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 px-2 py-0.5 text-[10px] font-medium text-blue-800 dark:text-sky-300 hover:bg-blue-100 dark:hover:bg-sky-500/25"
                                 >
                                   <ArrowRight size={10} /> Insert into Pad
                                 </button>
                                 {msg.model && (
-                                  <span className="ml-auto text-[10px] text-slate-400">{msg.model}</span>
+                                  <span className="ml-auto text-[10px] text-slate-400 dark:text-zinc-500">{msg.model}</span>
                                 )}
                               </div>
                             )}
@@ -1985,8 +2435,8 @@ export function CreatePostStudio({
                         ))
                       )}
                       {chatLoading && (
-                        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
-                          <LoaderCircle size={14} className="animate-spin text-blue-700" />
+                        <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-3 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
+                          <LoaderCircle size={14} className="animate-spin text-blue-700 dark:text-sky-300" />
                           Thinking against workspace knowledge &amp; author voice…
                         </div>
                       )}
@@ -1994,13 +2444,13 @@ export function CreatePostStudio({
                     </div>
 
                     {/* Sleek Floating Chat Input */}
-                    <div className="border-t border-slate-100 bg-gradient-to-t from-slate-50/70 to-white px-3 pb-3 pt-2">
+                    <div className="border-t border-slate-100 dark:border-zinc-800/70 bg-gradient-to-t from-slate-50/70 dark:from-[#111114] to-white dark:to-[#111114] px-3 pb-3 pt-2">
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
                           void sendChatMessage();
                         }}
-                        className="rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-2xs transition focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5"
+                        className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 shadow-2xs transition focus-within:border-slate-400 dark:focus-within:border-zinc-600 focus-within:ring-2 focus-within:ring-slate-900/5 dark:focus-within:ring-white/10"
                       >
                         <textarea
                           rows={2}
@@ -2013,17 +2463,17 @@ export function CreatePostStudio({
                             }
                           }}
                           placeholder="Ask AI Co-Pilot about your hook, voice, or linked posts…"
-                          className="min-h-[42px] max-h-28 w-full resize-none border-0 bg-transparent px-0.5 py-0.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 outline-none"
+                          className="min-h-[42px] max-h-28 w-full resize-none border-0 bg-transparent px-0.5 py-0.5 text-xs leading-relaxed text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none"
                         />
-                        <div className="mt-1 flex items-center justify-between border-t border-slate-100 pt-1.5">
-                          <span className="text-[10px] text-slate-400">
+                        <div className="mt-1 flex items-center justify-between border-t border-slate-100 dark:border-zinc-800/70 pt-1.5">
+                          <span className="text-[10px] text-slate-400 dark:text-zinc-500">
                             Enter to send · Won&apos;t overwrite pad
                           </span>
                           <button
                             type="submit"
                             disabled={chatLoading || !chatInput.trim()}
                             aria-label="Send message"
-                            className="inline-flex h-7 items-center gap-1 rounded-xl bg-slate-900 px-2.5 text-[11px] font-medium text-white shadow-2xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                            className="inline-flex h-7 items-center gap-1 rounded-xl bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950 shadow-2xs transition hover:bg-slate-800 dark:hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {chatLoading ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}
                             <span>Send</span>
@@ -2036,7 +2486,7 @@ export function CreatePostStudio({
                   /* Guided AI Pipeline Mode */
                   <div className="flex-1 space-y-4 overflow-y-auto p-3.5 text-xs">
                     {metrics && !metrics.draftingConfigured && metrics.draftingBlockers?.length > 0 && (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                      <div className="rounded-lg border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 p-3 text-amber-950 dark:text-amber-100">
                         <p className="font-semibold">Pipeline Setup Incomplete</p>
                         <ul className="mt-1 list-disc pl-4 text-[11px]">
                           {metrics.draftingBlockers.map((b) => (
@@ -2046,17 +2496,17 @@ export function CreatePostStudio({
                       </div>
                     )}
 
-                    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                    <div className="space-y-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-[#17171B] p-3">
                       <div>
-                        <p className="font-semibold text-slate-900">4-Agent Grounded Draft Generator</p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
+                        <p className="font-semibold text-slate-900 dark:text-zinc-100">4-Agent Grounded Draft Generator</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
                           Uses {linkedPostIds.size}/5 linked posts, picks structure formulas first, then grounds claims
                           and loads the draft right into your Left Writing Pad.
                         </p>
                       </div>
 
                       <div>
-                        <label htmlFor="pipeline-brief" className="mb-1 block font-medium text-slate-700">
+                        <label htmlFor="pipeline-brief" className="mb-1 block font-medium text-slate-700 dark:text-zinc-300">
                           Topic / Direction Brief
                         </label>
                         <textarea
@@ -2071,7 +2521,7 @@ export function CreatePostStudio({
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
-                        <label className="text-[11px] font-medium text-slate-700">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-zinc-300">
                           Post Type
                           <select
                             disabled={pipelineBusy || awaitingFormula}
@@ -2086,7 +2536,7 @@ export function CreatePostStudio({
                             ))}
                           </select>
                         </label>
-                        <label className="text-[11px] font-medium text-slate-700">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-zinc-300">
                           Target Length
                           <select
                             disabled={pipelineBusy || awaitingFormula}
@@ -2123,7 +2573,7 @@ export function CreatePostStudio({
                             variant="outline"
                             disabled={cancellingPipeline}
                             onClick={() => void cancelGuidedPipeline()}
-                            className="text-xs text-red-700 hover:bg-red-50"
+                            className="text-xs text-red-700 dark:text-rose-300 hover:bg-red-50 dark:hover:bg-rose-500/15"
                           >
                             Cancel
                           </Button>
@@ -2133,8 +2583,8 @@ export function CreatePostStudio({
 
                     {/* Progress Tracker */}
                     {(pipelineBusy || trace.status === "failed" || awaitingFormula) && (
-                      <div className="rounded-lg border border-slate-200 bg-white p-3">
-                        <p className="font-semibold text-slate-800">{progress.label}</p>
+                      <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
+                        <p className="font-semibold text-slate-800 dark:text-zinc-200">{progress.label}</p>
                         <div className="mt-2 grid grid-cols-4 gap-1.5">
                           {progressStages.map((st, idx) => {
                             const state = progress.states[idx];
@@ -2143,12 +2593,12 @@ export function CreatePostStudio({
                                 key={st.name}
                                 className={`rounded border px-2 py-1 text-center text-[10px] font-medium ${
                                   state === "done"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                    ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
                                     : state === "active"
-                                      ? "border-blue-200 bg-blue-50 text-blue-800"
+                                      ? "border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 text-blue-800 dark:text-sky-300"
                                       : state === "failed"
-                                        ? "border-red-200 bg-red-50 text-red-800"
-                                        : "border-slate-200 bg-slate-50 text-slate-400"
+                                        ? "border-red-200 dark:border-rose-500/25 bg-red-50 dark:bg-rose-500/12 text-red-800 dark:text-rose-300"
+                                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-400 dark:text-zinc-500"
                                 }`}
                               >
                                 {st.name}
@@ -2161,10 +2611,10 @@ export function CreatePostStudio({
 
                     {/* Formula Selection Checkpoint */}
                     {awaitingFormula && trace.formulaCheckpoint && (
-                      <div className="space-y-2.5 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
+                      <div className="space-y-2.5 rounded-lg border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/40 dark:bg-emerald-500/10 p-3">
                         <div>
-                          <p className="font-semibold text-emerald-950">Pick Hook Formula to Complete Draft</p>
-                          <p className="mt-0.5 text-[11px] text-slate-600">
+                          <p className="font-semibold text-emerald-950 dark:text-emerald-100">Pick Hook Formula to Complete Draft</p>
+                          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
                             Tension: {trace.formulaCheckpoint.coreTension}
                           </p>
                         </div>
@@ -2175,8 +2625,8 @@ export function CreatePostStudio({
                               key={`${c.angle_id}-${c.formula_id}`}
                               className={`block cursor-pointer rounded-lg border p-2.5 transition ${
                                 selected
-                                  ? "border-emerald-600 bg-white ring-1 ring-emerald-600"
-                                  : "border-slate-200 bg-white hover:border-slate-300"
+                                  ? "border-emerald-600 bg-white dark:bg-[#111114] ring-1 ring-emerald-600"
+                                  : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] hover:border-slate-300 dark:hover:border-zinc-700"
                               }`}
                             >
                               <div className="flex items-start gap-2">
@@ -2188,13 +2638,13 @@ export function CreatePostStudio({
                                   className="mt-0.5 accent-emerald-700"
                                 />
                                 <div className="min-w-0 flex-1">
-                                  <p className="font-semibold text-slate-900">
-                                    {c.formula_name} · <span className="text-slate-500">{c.angle_name}</span>
+                                  <p className="font-semibold text-slate-900 dark:text-zinc-100">
+                                    {c.formula_name} · <span className="text-slate-500 dark:text-zinc-400">{c.angle_name}</span>
                                   </p>
-                                  <p className="mt-1 rounded bg-slate-50 px-2 py-1 text-[11px] italic text-slate-800">
+                                  <p className="mt-1 rounded bg-slate-50 dark:bg-[#17171B] px-2 py-1 text-[11px] italic text-slate-800 dark:text-zinc-200">
                                     &ldquo;{c.suggested_hook}&rdquo;
                                   </p>
-                                  <p className="mt-1 text-[10px] text-slate-500">{c.fit_reason || c.rationale}</p>
+                                  <p className="mt-1 text-[10px] text-slate-500 dark:text-zinc-400">{c.fit_reason || c.rationale}</p>
                                 </div>
                               </div>
                             </label>
@@ -2219,8 +2669,8 @@ export function CreatePostStudio({
             {/* TAB 3: MY DRAFTS (SAVED MANUAL + AI GENERATED DRAFTS) */}
             {sideTab === "drafts" && (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 p-3">
-                  <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 p-3">
+                  <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-0.5 text-[11px] font-medium">
                     {[
                       { key: "all" as const, label: "All" },
                       { key: "review" as const, label: "In Review" },
@@ -2232,8 +2682,8 @@ export function CreatePostStudio({
                         onClick={() => setDraftsFilter(f.key)}
                         className={`rounded px-2.5 py-1 transition ${
                           draftsFilter === f.key
-                            ? "bg-white text-slate-900 shadow-xs"
-                            : "text-slate-500 hover:text-slate-800"
+                            ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-xs"
+                            : "text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                         }`}
                       >
                         {f.label}
@@ -2255,8 +2705,8 @@ export function CreatePostStudio({
 
                 <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
                   {flatDrafts.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
-                      <FileText size={20} className="mx-auto mb-2 text-slate-300" />
+                    <div className="rounded-lg border border-dashed border-slate-200 dark:border-zinc-800 p-6 text-center text-xs text-slate-400 dark:text-zinc-500">
+                      <FileText size={20} className="mx-auto mb-2 text-slate-300 dark:text-zinc-600" />
                       No saved or generated LinkedIn drafts match this filter yet.
                     </div>
                   ) : (
@@ -2268,51 +2718,51 @@ export function CreatePostStudio({
                           key={item.id}
                           className={`rounded-lg border p-3 transition ${
                             isActive
-                              ? "border-emerald-400 bg-emerald-50/40"
-                              : "border-slate-200 bg-white hover:border-slate-300"
+                              ? "border-emerald-400 bg-emerald-50/40 dark:bg-emerald-500/10"
+                              : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] hover:border-slate-300 dark:hover:border-zinc-700"
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <p className="line-clamp-1 text-xs font-semibold text-slate-900">{item.title}</p>
+                            <p className="line-clamp-1 text-xs font-semibold text-slate-900 dark:text-zinc-100">{item.title}</p>
                             <Badge
                               variant="outline"
                               className={
                                 item.status === "approved"
-                                  ? "shrink-0 border-emerald-200 bg-emerald-50 text-[10px] text-emerald-800"
+                                  ? "shrink-0 border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-[10px] text-emerald-800 dark:text-emerald-300"
                                   : item.status === "flagged_warning"
-                                    ? "shrink-0 border-amber-200 bg-amber-50 text-[10px] text-amber-800"
-                                    : "shrink-0 border-slate-200 bg-slate-50 text-[10px] text-slate-600"
+                                    ? "shrink-0 border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 text-[10px] text-amber-800 dark:text-amber-300"
+                                    : "shrink-0 border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10px] text-slate-600 dark:text-zinc-400"
                               }
                             >
                               {item.status.replaceAll("_", " ")}
                             </Badge>
                           </div>
 
-                          <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+                          <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-600 dark:text-zinc-400">
                             {item.text}
                           </p>
 
-                          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 dark:text-zinc-500">
                             <span>{wordCount(item.text)} words</span>
                             {formatDate(item.createdAt) && <span>· {formatDate(item.createdAt)}</span>}
                             {item.useAsStyle && (
-                              <span className="rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">
+                              <span className="rounded bg-blue-50 dark:bg-sky-500/12 px-1.5 py-0.5 font-medium text-blue-700 dark:text-sky-300">
                                 Style example
                               </span>
                             )}
                             {isActive && (
-                              <span className="font-semibold text-emerald-700">In Pad</span>
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">In Pad</span>
                             )}
                           </div>
 
-                          <div className="mt-2.5 flex items-center gap-1.5 border-t border-slate-100 pt-2">
+                          <div className="mt-2.5 flex items-center gap-1.5 border-t border-slate-100 dark:border-zinc-800/70 pt-2">
                             <Button
                               type="button"
                               size="sm"
                               variant={isActive ? "outline" : "default"}
                               onClick={() => loadDraftIntoPad(item)}
                               className={`h-7 flex-1 text-[11px] ${
-                                !isActive ? "bg-slate-900 text-white hover:bg-slate-800" : ""
+                                !isActive ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200" : ""
                               }`}
                             >
                               {isActive ? "Reload into Pad" : "Load into Pad"}
@@ -2339,7 +2789,7 @@ export function CreatePostStudio({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded border border-slate-200 px-1.5 py-1 text-[10px] text-slate-600 hover:bg-slate-50"
+                                  className="rounded border border-slate-200 dark:border-zinc-800 px-1.5 py-1 text-[10px] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
                                 >
                                   Cancel
                                 </button>
@@ -2351,7 +2801,7 @@ export function CreatePostStudio({
                                 variant="outline"
                                 onClick={() => setConfirmDeleteId(item.id)}
                                 aria-label="Delete draft"
-                                className="h-7 px-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                                className="h-7 px-2 text-slate-500 dark:text-zinc-400 hover:border-red-200 hover:bg-red-50 dark:hover:bg-rose-500/15 hover:text-red-700 dark:hover:text-rose-300"
                               >
                                 <Trash2 size={12} />
                               </Button>
@@ -2366,13 +2816,7 @@ export function CreatePostStudio({
             )}
           </aside>
         )}
-      </div>
-
-      {/* Subtle footer keyboard & fold note */}
-      <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
-        <Info size={12} />
-        LinkedIn truncates desktop posts around 210 characters (~3 lines). Use LinkedIn Preview above the editor to inspect your hook before saving.
-      </p>
+        </div>
       </div>
     </div>
   );

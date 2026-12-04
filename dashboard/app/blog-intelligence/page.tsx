@@ -2,8 +2,9 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
-import { Rss, PenSquare, Plus, Database, Zap, Clock, RotateCw } from "lucide-react";
+import { Rss, PenSquare, Plus, Clock, RotateCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MeshDefendLoader } from "@/components/meshdefend-loader";
 import { BlogArticlesTable } from "@/components/blog-intelligence/blog-articles-table";
 import { ArticleReaderSheet } from "@/components/blog-intelligence/article-reader-sheet";
 import { SourceRegistryDialog } from "@/components/blog-intelligence/source-registry-dialog";
@@ -14,6 +15,8 @@ export default function BlogIntelligencePage() {
   const router = useRouter();
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [sources, setSources] = useState<BlogSource[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeArticle, setActiveArticle] = useState<BlogArticle | null>(null);
   const [sourceDialogOpen, setSourceDialogOpen] = useState(false);
@@ -24,16 +27,32 @@ export default function BlogIntelligencePage() {
 
   const refreshFeeds = useCallback(async () => {
     const [sourcesRes, articlesRes] = await Promise.all([
-      fetch("/api/blog-intelligence/sources"),
-      fetch("/api/blog-intelligence/articles"),
+      fetch("/api/blog-intelligence/sources", { cache: "no-store" }),
+      fetch("/api/blog-intelligence/articles?summaryOnly=1", { cache: "no-store" }),
     ]);
+
+    const errors: string[] = [];
+
     if (sourcesRes.ok) {
       const sData = await sourcesRes.json();
       if (Array.isArray(sData?.sources)) setSources(sData.sources);
+    } else {
+      const errBody = await sourcesRes.json().catch(() => null);
+      errors.push(errBody?.error || `Failed to load sources (HTTP ${sourcesRes.status}).`);
     }
+
     if (articlesRes.ok) {
       const aData = await articlesRes.json();
       if (Array.isArray(aData?.articles)) setArticles(aData.articles);
+    } else {
+      const errBody = await articlesRes.json().catch(() => null);
+      errors.push(errBody?.error || `Failed to load articles (HTTP ${articlesRes.status}).`);
+    }
+
+    if (errors.length > 0) {
+      setLoadError(errors.join(" "));
+    } else {
+      setLoadError(null);
     }
   }, []);
 
@@ -50,7 +69,7 @@ export default function BlogIntelligencePage() {
     pollTimerRef.current = setInterval(async () => {
       ticks++;
       try {
-        const schedRes = await fetch("/api/blog-intelligence/schedule");
+        const schedRes = await fetch("/api/blog-intelligence/schedule", { cache: "no-store" });
         if (!schedRes.ok) return;
         const sched = await schedRes.json();
         await refreshFeeds();
@@ -77,28 +96,27 @@ export default function BlogIntelligencePage() {
   useEffect(() => {
     let active = true;
 
-    const syncLiveFeeds = () => {
-      fetch("/api/blog-intelligence/articles")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (active && Array.isArray(data?.articles)) {
-            setArticles(data.articles);
-          }
-        })
-        .catch(() => {});
-
-      fetch("/api/blog-intelligence/sources")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (active && Array.isArray(data?.sources)) {
-            setSources(data.sources);
-          }
-        })
-        .catch(() => {});
+    const loadFeeds = async (showLoader: boolean) => {
+      if (showLoader) setInitialLoading(true);
+      try {
+        await refreshFeeds();
+      } catch (err) {
+        if (active) {
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : "Could not reach Web Intel backend service.",
+          );
+        }
+      } finally {
+        if (active && showLoader) {
+          setInitialLoading(false);
+        }
+      }
     };
 
-    syncLiveFeeds();
-    fetch("/api/blog-intelligence/schedule")
+    void loadFeeds(true);
+    fetch("/api/blog-intelligence/schedule", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((sched) => {
         if (active && sched?.isSyncing) {
@@ -109,14 +127,30 @@ export default function BlogIntelligencePage() {
       })
       .catch(() => {});
 
-    const interval = setInterval(syncLiveFeeds, 45000); // Continuous live sync
+    const interval = setInterval(() => {
+      void loadFeeds(false);
+    }, 45000); // Quiet background live sync (never replaces rendered content with loader)
 
     return () => {
       active = false;
       clearInterval(interval);
       stopSyncPolling();
     };
-  }, [startSyncPolling, stopSyncPolling]);
+  }, [refreshFeeds, startSyncPolling, stopSyncPolling]);
+
+  const handleRetryInitialLoad = async () => {
+    setLoadError(null);
+    setInitialLoading(true);
+    try {
+      await refreshFeeds();
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : "Could not reach Web Intel backend service.",
+      );
+    } finally {
+      setInitialLoading(false);
+    }
+  };
 
   const handleToggleSave = (articleId: string, notes?: string, tags?: string[]) => {
     setArticles((current) =>
@@ -140,58 +174,36 @@ export default function BlogIntelligencePage() {
   };
 
   const handleAddSource = async (newSource: Partial<BlogSource>) => {
-    try {
-      const res = await fetch("/api/blog-intelligence/sources", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          website_url: newSource.website_url,
-          name: newSource.name,
-        }),
-      });
+    const res = await fetch("/api/blog-intelligence/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({
+        website_url: newSource.website_url,
+        name: newSource.name,
+      }),
+    });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.source) {
-          setSources((current) => [
-            data.source,
-            ...current.filter((s) => s.id !== data.source.id && s.website_url !== data.source.website_url),
-          ]);
-          // Refresh articles to reflect freshly extracted content
-          const artRes = await fetch("/api/blog-intelligence/articles");
-          if (artRes.ok) {
-            const artData = await artRes.json();
-            if (Array.isArray(artData?.articles) && artData.articles.length > 0) {
-              setArticles(artData.articles);
-            }
-          }
-          return;
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      throw new Error(errData?.error || `Failed to add blog source (HTTP ${res.status}).`);
+    }
+
+    const data = await res.json();
+    if (data?.source) {
+      setSources((current) => [
+        data.source,
+        ...current.filter((s) => s.id !== data.source.id && s.website_url !== data.source.website_url),
+      ]);
+      const artRes = await fetch("/api/blog-intelligence/articles?summaryOnly=1", { cache: "no-store" });
+      if (artRes.ok) {
+        const artData = await artRes.json();
+        if (Array.isArray(artData?.articles)) {
+          setArticles(artData.articles);
+          setLoadError(null);
         }
       }
-    } catch {}
-
-    // Fallback if backend offline
-    const fullSource: BlogSource = {
-      id: `src-${Date.now()}`,
-      created_by_oid: "admin",
-      name: newSource.name || "Custom Blog",
-      website_url: newSource.website_url || "https://example.com/blog",
-      feed_url: newSource.feed_url || null,
-      feed_type: newSource.feed_type || "rss",
-      category: newSource.category || "competitor",
-      favicon_url: newSource.favicon_url || null,
-      is_active: true,
-      scrape_cadence_hours: 12,
-      store_full_text: newSource.store_full_text ?? true,
-      access_policy: newSource.access_policy || "public_fair_use",
-      last_synced_at: new Date().toISOString(),
-      last_status: "pending",
-      last_error: null,
-      article_count: 0,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    setSources((current) => [fullSource, ...current]);
+    }
   };
 
   const handleToggleActiveSource = (sourceId: string, active: boolean) => {
@@ -288,22 +300,24 @@ export default function BlogIntelligencePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] px-4 py-5 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1440px] space-y-4">
         {/* Header */}
-        <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-4">
+        <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 dark:border-zinc-800 pb-4">
           <div>
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-zinc-500 font-medium">
               <span>Intelligence</span>
               <span>/</span>
-              <span className="text-slate-600">Feeds & Disclosures</span>
+              <span className="text-slate-600 dark:text-zinc-400">Feeds & Disclosures</span>
               <span>·</span>
-              <span className="font-mono text-[10px] text-slate-400">{sources.length} Monitored</span>
+              <span className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
+                {initialLoading ? "Loading..." : `${sources.length} Monitored`}
+              </span>
             </div>
-            <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-slate-900">
-              Blog & Web Intelligence
+            <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+              Web Intel
             </h1>
-            <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400 max-w-2xl">
               Continuous intelligence extraction from competitor engineering blogs, cyber threat disclosures, and vendor research.
             </p>
           </div>
@@ -311,9 +325,9 @@ export default function BlogIntelligencePage() {
           {/* Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Scheduled Daily Scraping Badge */}
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
-              <span className="flex items-center gap-1.5 text-slate-600 font-medium text-[11px]">
-                <Clock size={12} className="text-slate-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-300 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+              <span className="flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 font-medium text-[11px]">
+                <Clock size={12} className="text-slate-400 dark:text-zinc-500" />
                 <span>Daily Sync: <strong>09:00 AM IST</strong></span>
               </span>
               <button
@@ -321,9 +335,9 @@ export default function BlogIntelligencePage() {
                 onClick={handleSyncAllNow}
                 disabled={isSyncingAll}
                 title="Trigger full sync across all active competitor blogs now"
-                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 transition-colors disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-md bg-slate-100 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors disabled:opacity-50 cursor-pointer"
               >
-                <RotateCw size={11} className={isSyncingAll ? "animate-spin text-[#4F46E5]" : ""} />
+                <RotateCw size={11} className={isSyncingAll ? "animate-spin text-[#4F46E5] dark:text-indigo-300" : ""} />
                 {isSyncingAll ? "Syncing..." : "Sync All Now"}
               </button>
             </div>
@@ -337,13 +351,13 @@ export default function BlogIntelligencePage() {
               }}
               className="h-8 text-xs gap-1.5"
             >
-              <Rss size={13} className="text-slate-400" />
-              Sources Registry ({sources.length})
+              <Rss size={13} className="text-slate-400 dark:text-zinc-500" />
+              {initialLoading ? "Sources Registry" : `Sources Registry (${sources.length})`}
             </Button>
 
             <Link
-              href="/blog-intelligence/draft"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-950 px-3.5 text-xs font-medium text-white hover:bg-slate-800 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+              href="/teams"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-950 dark:bg-white px-3.5 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
             >
               <PenSquare size={13} />
               Draft
@@ -351,14 +365,30 @@ export default function BlogIntelligencePage() {
           </div>
         </header>
 
+        {loadError && (
+          <div className="flex items-center justify-between gap-3 rounded-md border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-rose-800 dark:text-rose-300">
+            <span className="flex items-center gap-2">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{loadError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleRetryInitialLoad()}
+              className="shrink-0 rounded-md border border-rose-300/80 dark:border-rose-500/35 bg-white/80 dark:bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium hover:bg-white dark:hover:bg-rose-950/60 transition-colors cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {syncNotice && (
           <div
             className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs ${
               syncNotice.type === "error"
-                ? "border-rose-200 bg-rose-50 text-rose-800"
+                ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
                 : syncNotice.type === "success"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-slate-200 bg-white text-slate-700"
+                ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
             }`}
           >
             <span>{syncNotice.text}</span>
@@ -372,27 +402,49 @@ export default function BlogIntelligencePage() {
           </div>
         )}
 
-        {/* Intelligence Table or Empty State */}
-        {sources.length === 0 && articles.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-12 text-center shadow-2xs">
-            <div className="mx-auto flex size-10 items-center justify-center rounded-md bg-slate-100 text-slate-700">
+        {/* Loading State (shown only while initial feeds are actively fetching) */}
+        {initialLoading ? (
+          <div
+            className="flex min-h-[380px] items-center justify-center rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] p-8 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+            aria-busy="true"
+            aria-label="Loading web intelligence"
+          >
+            <MeshDefendLoader label="Loading web intelligence..." />
+          </div>
+        ) : sources.length === 0 && articles.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-12 text-center shadow-2xs">
+            <div className="mx-auto flex size-10 items-center justify-center rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
               <Rss size={18} />
             </div>
-            <h2 className="mt-3 text-sm font-semibold text-slate-900">No Intelligence Sources Added</h2>
-            <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
-              Add competitor websites, engineering blogs, or security publication URLs to begin extracting live intelligence feeds.
+            <h2 className="mt-3 text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              {loadError ? "Unable to Load Web Intelligence" : "No Intelligence Sources Added"}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
+              {loadError
+                ? "Verify the backend service is running, then retry loading your monitored feeds."
+                : "Add competitor websites, engineering blogs, or security publication URLs to begin extracting live intelligence feeds."}
             </p>
             <div className="mt-4 flex items-center justify-center gap-2">
-              <Button
-                size="sm"
-                onClick={() => {
-                  setDialogTab("add");
-                  setSourceDialogOpen(true);
-                }}
-                className="bg-slate-900 text-white hover:bg-slate-800 text-xs h-8 px-3.5 gap-1.5"
-              >
-                <Plus size={13} /> Add Website URL
-              </Button>
+              {loadError ? (
+                <Button
+                  size="sm"
+                  onClick={() => void handleRetryInitialLoad()}
+                  className="bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200 text-xs h-8 px-3.5 gap-1.5"
+                >
+                  <RotateCw size={13} /> Retry Load
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setDialogTab("add");
+                    setSourceDialogOpen(true);
+                  }}
+                  className="bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200 text-xs h-8 px-3.5 gap-1.5"
+                >
+                  <Plus size={13} /> Add Website URL
+                </Button>
+              )}
             </div>
           </div>
         ) : (

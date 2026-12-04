@@ -205,6 +205,90 @@ export async function loadCapabilityRegistry(pool: Pool): Promise<CapabilityDefi
   }
 }
 
+export function slugifyCapabilityId(raw: string): string {
+  const clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .replace(/^[^a-z]+/, "");
+  return (clean || `cap_${Date.now().toString(36)}`).slice(0, 64);
+}
+
+function mapCapabilityRow(r: any): CapabilityDefinition {
+  return {
+    id: r.id,
+    label: r.label,
+    availability: r.availability,
+    description: r.description,
+    addressable_signals: Array.isArray(r.addressable_signals) ? r.addressable_signals : [],
+    boundaries: r.boundaries || "",
+    supported_integrations: Array.isArray(r.supported_integrations) ? r.supported_integrations : [],
+    prerequisites: r.prerequisites || "",
+    active: Boolean(r.active ?? true),
+    registry_version: Number(r.registry_version ?? 1),
+  };
+}
+
+export async function createCapabilityDefinition(
+  pool: Pool,
+  cap: Omit<CapabilityDefinition, "id" | "registry_version"> & { id?: string },
+  actorOid: string,
+): Promise<CapabilityDefinition> {
+  const id = cap.id?.trim() || slugifyCapabilityId(cap.label);
+  const res = await pool.query<any>(
+    `INSERT INTO cyber_capability_registry
+       (id, label, availability, description, addressable_signals, boundaries,
+        supported_integrations, prerequisites, active, registry_version, updated_by_oid, updated_at)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, 1, $10, NOW())
+     RETURNING id, label, availability, description, addressable_signals, boundaries,
+               supported_integrations, prerequisites, active, registry_version`,
+    [
+      id,
+      cap.label,
+      cap.availability,
+      cap.description,
+      JSON.stringify(cap.addressable_signals ?? []),
+      cap.boundaries ?? "",
+      JSON.stringify(cap.supported_integrations ?? []),
+      cap.prerequisites ?? "",
+      cap.active !== false,
+      actorOid,
+    ],
+  );
+  return mapCapabilityRow(res.rows[0]!);
+}
+
+export async function deleteCapabilityDefinition(
+  pool: Pool,
+  id: string,
+): Promise<{ deleted: boolean; id: string; label?: string; reason?: "not_found" | "last_remaining" }> {
+  const existingRes = await pool.query<{ id: string; label: string }>(
+    `SELECT id, label FROM cyber_capability_registry WHERE id = $1 LIMIT 1`,
+    [id],
+  );
+  if (!existingRes.rows[0]) {
+    return { deleted: false, id, reason: "not_found" };
+  }
+  const countRes = await pool.query<{ cnt: number }>(`SELECT count(*)::int AS cnt FROM cyber_capability_registry`);
+  const existingCount = Number(countRes.rows[0]?.cnt ?? 0);
+  if (existingCount <= 1) {
+    return { deleted: false, id, label: existingRes.rows[0].label, reason: "last_remaining" };
+  }
+  const res = await pool.query<{ id: string; label: string }>(
+    `DELETE FROM cyber_capability_registry WHERE id = $1 RETURNING id, label`,
+    [id],
+  );
+  if (!res.rows[0]) {
+    return { deleted: false, id, reason: "not_found" };
+  }
+  return {
+    deleted: true,
+    id: res.rows[0].id,
+    label: res.rows[0].label,
+  };
+}
+
 export async function upsertCapabilityDefinition(
   pool: Pool,
   cap: Omit<CapabilityDefinition, "registry_version">,
@@ -242,19 +326,7 @@ export async function upsertCapabilityDefinition(
       actorOid,
     ],
   );
-  const r = res.rows[0]!;
-  return {
-    id: r.id,
-    label: r.label,
-    availability: r.availability,
-    description: r.description,
-    addressable_signals: Array.isArray(r.addressable_signals) ? r.addressable_signals : [],
-    boundaries: r.boundaries || "",
-    supported_integrations: Array.isArray(r.supported_integrations) ? r.supported_integrations : [],
-    prerequisites: r.prerequisites || "",
-    active: Boolean(r.active),
-    registry_version: Number(r.registry_version ?? 1),
-  };
+  return mapCapabilityRow(res.rows[0]!);
 }
 
 // ============================================================================
@@ -572,12 +644,28 @@ export async function recomputeIncidentQualification(
   let businessImpactStatus = (inc.business_impact_status || "UNKNOWN") as BusinessImpactStatus;
   let recoveryStatus = (inc.recovery_status_enum || "UNKNOWN") as RecoveryStatusEnum;
   const combinedStatusText = `${inc.disruption_downtime || ""} ${inc.factual_summary_short || inc.verified_attack_facts || inc.summary || ""} ${inc.recovery_status || ""}`;
-  if (businessImpactStatus === "UNKNOWN" && hasExplicitNoOperationalDisruption(combinedStatusText)) {
+  const positiveImpactCheck = stripNegatedOperationalClauses(combinedStatusText);
+  if (
+    hasExplicitNoOperationalDisruption(combinedStatusText) &&
+    (businessImpactStatus === "UNKNOWN" ||
+      !/\b(erp|sap|clinical|core\s+banking|billing\s+api|manufacturing|multiple\s+systems|backup\s+failure)\b/i.test(
+        positiveImpactCheck,
+      ))
+  ) {
     businessImpactStatus = "EXPLICITLY_NONE";
-    if (recoveryStatus === "UNKNOWN") {
+    if (recoveryStatus === "UNKNOWN" || recoveryStatus === "ACTIVE_DISRUPTION") {
       recoveryStatus = "NO_DISRUPTION_CONFIRMED";
     }
   }
+
+  const isExternalOutageFeed =
+    /ioda\.inetintel\.cc\.gatech\.edu/i.test(`${inc.official_source_url || ""} ${inc.additional_source_urls || ""}`) ||
+    articles.some((a: any) => /ioda|cloudflare radar/i.test(String(a.source_name || a.canonical_url || ""))) ||
+    /\bIODA\s+(?:telemetry|explicitly\s+reports|reported|indicates|confirmed)\b/i.test(combinedStatusText);
+
+  const effectiveRoutingCategory: RoutingCategory = isExternalOutageFeed
+    ? "outage_lead"
+    : ((inc.routing_category || inc.kind || "incident") as RoutingCategory);
 
   const postIncidentInitiative =
     Boolean(opts?.postIncidentInitiative) ||
@@ -588,7 +676,9 @@ export async function recomputeIncidentQualification(
 
   const relevanceResult = evaluateMeshDefendRelevance({
     incident_type: (inc.incident_type_v2 || inc.attack_type || "unknown") as IncidentTypeV2,
-    routing_category: (inc.routing_category || inc.kind || "incident") as RoutingCategory,
+    attack_type: inc.attack_type || null,
+    title: inc.title || "",
+    routing_category: effectiveRoutingCategory,
     verification_status: verificationStatus,
     business_impact_status: businessImpactStatus,
     business_impact_summary: inc.business_impact_short || inc.disruption_downtime || "",
@@ -607,8 +697,13 @@ export async function recomputeIncidentQualification(
   const finalCurrentRelevance = opts?.overrideRelevance ?? relevanceResult.current_relevance;
   const finalStrategicRelevance = relevanceResult.strategic_relevance;
 
+  const isUnresolvedOutagePing =
+    effectiveRoutingCategory === "outage_lead" &&
+    !company?.primary_domain &&
+    company?.entity_resolution_status !== "manually_resolved";
   const isBlocklistedNonEntity =
-    isNonEntityOrGenericVictim(inc.victim) && company?.entity_resolution_status !== "manually_resolved";
+    (isNonEntityOrGenericVictim(inc.victim) || isUnresolvedOutagePing) &&
+    company?.entity_resolution_status !== "manually_resolved";
   const effectiveCompany = isBlocklistedNonEntity ? null : company;
   const entityResolutionStatus = (
     isBlocklistedNonEntity
@@ -817,6 +912,7 @@ export async function recomputeIncidentQualification(
             resoc_operational_fit = $22,
             people_to_contact = $23,
             unknowns_json = $24::jsonb,
+            routing_category = $25,
             last_checked_at = NOW(),
             version = COALESCE(version, 1) + 1
       WHERE id = $1`,
@@ -845,6 +941,7 @@ export async function recomputeIncidentQualification(
       cleanedResocFit,
       cleanedPeopleToContact,
       JSON.stringify(cleanedUnknowns),
+      effectiveRoutingCategory,
     ],
   );
 

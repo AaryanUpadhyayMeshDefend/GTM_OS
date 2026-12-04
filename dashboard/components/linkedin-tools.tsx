@@ -66,7 +66,7 @@ type Catalog = {
 };
 
 const field =
-  "w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-[13px] outline-none focus:border-slate-400 focus:ring-1 focus:ring-slate-400";
+  "w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2 text-[13px] outline-none focus:border-slate-400 dark:focus:border-zinc-600 focus:ring-1 focus:ring-slate-400";
 
 const FALLBACK_SKILLS: Record<string, { name: string; description: string; icon: LucideIcon }> = {
   "linkedin-interviewer": {
@@ -478,15 +478,15 @@ export function LinkedInTools() {
     : [];
 
   return (
-    <section className="min-h-screen bg-[#F9FAFB] px-4 py-5 text-[13px] text-slate-900 sm:px-6 lg:px-8">
+    <section className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-5 text-[13px] text-slate-900 dark:text-zinc-100 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1440px] space-y-4">
-        <header className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-end sm:justify-between">
+        <header className="flex flex-col gap-3 border-b border-slate-200/80 dark:border-zinc-800 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             <CreatePublishBackLink className="mb-2" />
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
+            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
               {companyLabel} Content Workspace
             </h1>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
               Capture company &amp; author knowledge, plan calendars, review drafts, and prepare comment replies in one place.
             </p>
           </div>
@@ -494,12 +494,12 @@ export function LinkedInTools() {
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href="/writing-knowledge"
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs font-medium text-slate-700 dark:text-zinc-300 shadow-[0_1px_2px_rgba(15,23,42,0.02)] hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 hover:text-slate-900 dark:hover:text-zinc-100"
             >
-              <BookOpen size={13} className="text-slate-400" />
+              <BookOpen size={13} className="text-slate-400 dark:text-zinc-500" />
               Writing Knowledge
             </Link>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
               {(
                 [
                   ["workspace", "Tools"],
@@ -512,7 +512,7 @@ export function LinkedInTools() {
                   variant={view === tabKey ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => setView(tabKey)}
-                  className={`h-7 text-xs ${view === tabKey ? "bg-[#EEF2FF] text-[#4F46E5] hover:bg-indigo-100/80 hover:text-[#4F46E5]" : "text-slate-600"}`}
+                  className={`h-7 text-xs ${view === tabKey ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/25 hover:text-[#4F46E5] dark:hover:text-indigo-200" : "text-slate-600 dark:text-zinc-400"}`}
                 >
                   {tabLabel}
                 </Button>
@@ -522,17 +522,17 @@ export function LinkedInTools() {
         </header>
 
         {error && (
-          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+          <p role="alert" className="rounded-xl border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-2.5 text-xs text-rose-800 dark:text-rose-300">
             {error}
           </p>
         )}
         {notice && (
           <p
             role="status"
-            className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+            className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200"
           >
             <span>{notice}</span>
-            <button type="button" onClick={() => setNotice("")} aria-label="Dismiss" className="text-emerald-700 hover:text-emerald-950">
+            <button type="button" onClick={() => setNotice("")} aria-label="Dismiss" className="text-emerald-700 dark:text-emerald-300 hover:text-emerald-950">
               <X size={14} />
             </button>
           </p>
@@ -542,9 +542,9 @@ export function LinkedInTools() {
           <div className="grid gap-4 lg:h-[calc(100vh-148px)] lg:min-h-[600px] lg:grid-cols-[296px_minmax(0,1fr)]">
             {/* Left Rail: Organized Tools + Recent Sessions */}
             <aside className="flex min-h-0 flex-col gap-3">
-              <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200/85 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
                 {catalogLoading && !catalog && (
-                  <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-slate-400">
+                  <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-slate-400 dark:text-zinc-500">
                     <LoaderCircle size={12} className="animate-spin" /> Syncing workspace assistants…
                   </div>
                 )}
@@ -560,7 +560,7 @@ export function LinkedInTools() {
                           type="button"
                           aria-expanded={!isHiddenGrowth}
                           onClick={() => setShowGrowthTools((v) => !v)}
-                          className="flex w-full items-center justify-between px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-700"
+                          className="flex w-full items-center justify-between px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200"
                         >
                           <span>
                             {section.label} ({items.length})
@@ -568,7 +568,7 @@ export function LinkedInTools() {
                           <ChevronDown size={12} className={`transition-transform ${!isHiddenGrowth ? "rotate-180" : ""}`} />
                         </button>
                       ) : (
-                        <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                           {section.label}
                         </p>
                       )}
@@ -591,18 +591,18 @@ export function LinkedInTools() {
                               }}
                               className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
                                 active
-                                  ? "bg-[#EEF2FF] text-[#4F46E5]"
-                                  : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-900"
+                                  ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300"
+                                  : "text-slate-700 dark:text-zinc-300 hover:bg-slate-100/80 dark:hover:bg-zinc-800/80 hover:text-slate-900 dark:hover:text-zinc-100"
                               }`}
                             >
                               <Icon
                                 size={14}
-                                className={`mt-0.5 shrink-0 ${active ? "text-[#4F46E5]" : "text-slate-400"}`}
+                                className={`mt-0.5 shrink-0 ${active ? "text-[#4F46E5] dark:text-indigo-300" : "text-slate-400 dark:text-zinc-500"}`}
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-xs font-medium">{item.name}</div>
                                 {active && (
-                                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-indigo-600/80">
+                                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-indigo-600/80 dark:text-indigo-300/80">
                                     {item.description}
                                   </p>
                                 )}
@@ -616,24 +616,24 @@ export function LinkedInTools() {
               </div>
 
               {/* Recent Sessions */}
-              <div className="shrink-0 rounded-xl border border-slate-200/85 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="shrink-0 rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                    <History size={13} className="text-slate-400" />
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                    <History size={13} className="text-slate-400 dark:text-zinc-500" />
                     Recent sessions
                   </span>
-                  <div className="inline-flex rounded border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
+                  <div className="inline-flex rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] p-0.5 text-[10px]">
                     <button
                       type="button"
                       onClick={() => setSessionScope("skill")}
-                      className={`rounded px-1.5 py-0.5 font-medium ${sessionScope === "skill" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500"}`}
+                      className={`rounded px-1.5 py-0.5 font-medium ${sessionScope === "skill" ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs" : "text-slate-500 dark:text-zinc-400"}`}
                     >
                       This tool
                     </button>
                     <button
                       type="button"
                       onClick={() => setSessionScope("all")}
-                      className={`rounded px-1.5 py-0.5 font-medium ${sessionScope === "all" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500"}`}
+                      className={`rounded px-1.5 py-0.5 font-medium ${sessionScope === "all" ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs" : "text-slate-500 dark:text-zinc-400"}`}
                     >
                       All ({sessions.length})
                     </button>
@@ -641,7 +641,7 @@ export function LinkedInTools() {
                 </div>
 
                 {visibleSessions.length === 0 ? (
-                  <p className="rounded-md bg-slate-50 px-2.5 py-3 text-center text-[11px] leading-relaxed text-slate-400">
+                  <p className="rounded-md bg-slate-50 dark:bg-[#17171B] px-2.5 py-3 text-center text-[11px] leading-relaxed text-slate-400 dark:text-zinc-500">
                     No saved sessions for {currentSkill.name} yet.
                   </p>
                 ) : (
@@ -663,11 +663,11 @@ export function LinkedInTools() {
                             setAttachments([]);
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                            isSelected ? "bg-slate-100 font-medium text-slate-900" : "text-slate-600 hover:bg-slate-50"
+                            isSelected ? "bg-slate-100 dark:bg-zinc-800 font-medium text-slate-900 dark:text-zinc-100" : "text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
                           }`}
                         >
                           <span className="truncate">{entryMeta?.name ?? item.title}</span>
-                          <span className="shrink-0 text-[10px] font-mono text-slate-400">
+                          <span className="shrink-0 text-[10px] font-mono text-slate-400 dark:text-zinc-500">
                             {item.status === "running"
                               ? "running"
                               : new Date(item.updated_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
@@ -681,16 +681,16 @@ export function LinkedInTools() {
             </aside>
 
             {/* Right Main Workbench */}
-            <div className="flex min-h-[540px] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
+            <div className="flex min-h-[540px] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114]">
               {/* Workbench Header */}
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-3 sm:flex-nowrap">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-zinc-800 px-4 py-3 sm:flex-nowrap">
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
+                  <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300">
                     <CurrentIcon size={15} />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-sm font-semibold text-slate-900">{currentSkill.name}</h2>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500" title={currentSkill.description}>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">{currentSkill.name}</h2>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-zinc-400" title={currentSkill.description}>
                       {currentSkill.description}
                     </p>
                   </div>
@@ -699,11 +699,11 @@ export function LinkedInTools() {
                 <div className="flex shrink-0 items-center gap-2">
                   <Link
                     href="/social-intelligence/create-post"
-                    className="inline-flex h-7.5 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    className="inline-flex h-7.5 items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900 hover:text-slate-900 dark:hover:text-zinc-100"
                   >
                     <PenLine size={12} />
                     LinkedIn Studio
-                    <ArrowUpRight size={11} className="text-slate-400" />
+                    <ArrowUpRight size={11} className="text-slate-400 dark:text-zinc-500" />
                   </Link>
                   <Button
                     type="button"
@@ -711,7 +711,7 @@ export function LinkedInTools() {
                     variant="outline"
                     disabled={busy}
                     onClick={() => void newConversation()}
-                    className="h-7.5 border-slate-200 text-xs"
+                    className="h-7.5 border-slate-200 dark:border-zinc-800 text-xs"
                   >
                     <Plus size={13} />
                     New Session
@@ -724,8 +724,8 @@ export function LinkedInTools() {
                 {!conversation?.session.messages.length && (
                   <div className="mx-auto flex h-full max-w-2xl flex-col justify-center py-4">
                     <div className="mb-3 flex items-center gap-2">
-                      <MessageSquare size={16} className="text-slate-600" />
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                      <MessageSquare size={16} className="text-slate-600 dark:text-zinc-400" />
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-zinc-400">
                         Quick Starters for {currentSkill.name}
                       </h3>
                     </div>
@@ -735,18 +735,18 @@ export function LinkedInTools() {
                           key={starter}
                           type="button"
                           onClick={() => setText(starter)}
-                          className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-left transition-all hover:border-slate-300 hover:bg-white hover:shadow-2xs"
+                          className="group flex flex-col justify-between rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-3.5 text-left transition-all hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900 hover:shadow-2xs"
                         >
-                          <span className="text-xs leading-relaxed text-slate-700 group-hover:text-slate-900">
+                          <span className="text-xs leading-relaxed text-slate-700 dark:text-zinc-300 group-hover:text-slate-900">
                             {starter.trim()}
                           </span>
-                          <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 group-hover:text-slate-700">
+                          <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 dark:text-zinc-500 group-hover:text-slate-700">
                             Use prompt <ArrowUpRight size={11} />
                           </span>
                         </button>
                       ))}
                     </div>
-                    <p className="mt-4 text-[11px] text-slate-400">
+                    <p className="mt-4 text-[11px] text-slate-400 dark:text-zinc-500">
                       Tip: Attach PDFs, DOCX, Markdown, or paste full transcripts below — unlimited characters, optionally saving straight to the verified Knowledge Base.
                     </p>
                   </div>
@@ -757,14 +757,14 @@ export function LinkedInTools() {
                     key={index}
                     className={`rounded-lg border p-3.5 ${
                       message.role === "user"
-                        ? "ml-8 border-slate-200 bg-slate-100/75 text-slate-900"
+                        ? "ml-8 border-slate-200 dark:border-zinc-800 bg-slate-100/75 dark:bg-zinc-800/75 text-slate-900 dark:text-zinc-100"
                         : message.role === "tool"
-                          ? "border-slate-200 bg-slate-50 text-slate-700"
-                          : "border-slate-200 bg-white text-slate-800 shadow-2xs"
+                          ? "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300"
+                          : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-800 dark:text-zinc-200 shadow-2xs"
                     }`}
                   >
                     <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                         {message.role === "user"
                           ? "You"
                           : message.role === "tool"
@@ -775,14 +775,14 @@ export function LinkedInTools() {
                         type="button"
                         aria-label="Copy message"
                         onClick={() => void copy(message.text)}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        className="rounded p-1 text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-slate-700 dark:hover:text-zinc-200"
                       >
                         <Copy size={13} />
                       </button>
                     </div>
                     {message.role === "tool" ? (
                       <details>
-                        <summary className="cursor-pointer text-xs font-medium text-slate-600">
+                        <summary className="cursor-pointer text-xs font-medium text-slate-600 dark:text-zinc-400">
                           View returned data
                         </summary>
                         <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{message.text}</pre>
@@ -796,16 +796,16 @@ export function LinkedInTools() {
                 ))}
 
                 {!running && conversation?.session.writing_brief && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/70 dark:bg-emerald-500/12 p-3.5">
                     <div>
-                      <h3 className="text-xs font-semibold text-emerald-950">Brief ready for LinkedIn Studio</h3>
-                      <p className="mt-0.5 text-[11px] text-emerald-800">
+                      <h3 className="text-xs font-semibold text-emerald-950 dark:text-emerald-100">Brief ready for LinkedIn Studio</h3>
+                      <p className="mt-0.5 text-[11px] text-emerald-800 dark:text-emerald-300">
                         Continue with reference selection, writing formulas, claim verification, and approval history.
                       </p>
                     </div>
                     <Link
                       href={`/social-intelligence/create-post?brief=${id}`}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-3 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                     >
                       Open Brief in LinkedIn Studio
                       <ArrowUpRight size={13} />
@@ -814,26 +814,26 @@ export function LinkedInTools() {
                 )}
 
                 {conversation?.actions.map((item) => (
-                  <article key={item.id} className="rounded-lg border border-amber-200 bg-amber-50/50 p-3.5">
+                  <article key={item.id} className="rounded-lg border border-amber-200 dark:border-amber-500/25 bg-amber-50/50 dark:bg-amber-500/10 p-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-semibold capitalize text-slate-900">
+                      <h3 className="text-xs font-semibold capitalize text-slate-900 dark:text-zinc-100">
                         {item.tool.replaceAll("_", " ")}
                       </h3>
-                      <span className="rounded bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-900">
+                      <span className="rounded bg-amber-100 dark:bg-amber-500/18 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-900 dark:text-amber-200">
                         {item.status}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-slate-600">{item.reason}</p>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-zinc-400">{item.reason}</p>
                     <details className="mt-2 text-xs" open={item.status === "pending"}>
-                      <summary className="cursor-pointer font-medium text-slate-700">Review exact payload</summary>
-                      <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded border border-amber-100 bg-white p-2 font-mono text-[11px]">
+                      <summary className="cursor-pointer font-medium text-slate-700 dark:text-zinc-300">Review exact payload</summary>
+                      <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded border border-amber-100 dark:border-amber-500/20 bg-white dark:bg-[#111114] p-2 font-mono text-[11px]">
                         {JSON.stringify(item.args, null, 2)}
                       </pre>
                     </details>
                     {item.result != null && (
                       <details className="mt-2 text-xs">
-                        <summary className="cursor-pointer font-medium text-slate-700">Result</summary>
-                        <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 font-mono text-[11px]">
+                        <summary className="cursor-pointer font-medium text-slate-700 dark:text-zinc-300">Result</summary>
+                        <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2 font-mono text-[11px]">
                           {JSON.stringify(item.result, null, 2)}
                         </pre>
                       </details>
@@ -845,7 +845,7 @@ export function LinkedInTools() {
                           size="sm"
                           disabled={busy || running}
                           onClick={() => void action(item.id, "approve")}
-                          className="h-7.5 bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
+                          className="h-7.5 bg-slate-900 dark:bg-white px-3 text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                         >
                           <Check size={13} />
                           Approve Action
@@ -856,7 +856,7 @@ export function LinkedInTools() {
                           variant="outline"
                           disabled={busy || running}
                           onClick={() => void action(item.id, "reject")}
-                          className="h-7.5 border-slate-200 bg-white text-xs"
+                          className="h-7.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs"
                         >
                           Reject
                         </Button>
@@ -866,8 +866,8 @@ export function LinkedInTools() {
                 ))}
 
                 {running && (
-                  <p role="status" className="flex items-center gap-2 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    <LoaderCircle size={13} className="animate-spin text-slate-500" />
+                  <p role="status" className="flex items-center gap-2 rounded-md bg-slate-50 dark:bg-[#17171B] px-3 py-2 text-xs text-slate-600 dark:text-zinc-400">
+                    <LoaderCircle size={13} className="animate-spin text-slate-500 dark:text-zinc-400" />
                     Processing with {companyLabel} context and workspace rules…
                   </p>
                 )}
@@ -876,7 +876,7 @@ export function LinkedInTools() {
 
               {/* Docked Input Composer */}
               <form
-                className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50/70 p-3.5"
+                className="shrink-0 space-y-2 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] p-3.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   void send();
@@ -887,15 +887,15 @@ export function LinkedInTools() {
                     {attachments.map((file, idx) => (
                       <span
                         key={`${file.name}-${idx}`}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-1 text-[11px] text-slate-700 dark:text-zinc-300"
                       >
-                        <FileText size={12} className="text-slate-500" />
+                        <FileText size={12} className="text-slate-500 dark:text-zinc-400" />
                         <span className="max-w-[180px] truncate">{file.name}</span>
-                        <span className="text-slate-400">({Math.max(1, Math.round(file.size / 1024))}KB)</span>
+                        <span className="text-slate-400 dark:text-zinc-500">({Math.max(1, Math.round(file.size / 1024))}KB)</span>
                         <button
                           type="button"
                           onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-slate-400 hover:text-red-600"
+                          className="text-slate-400 dark:text-zinc-500 hover:text-red-600 dark:hover:text-rose-400"
                           aria-label={`Remove ${file.name}`}
                         >
                           <X size={12} />
@@ -932,13 +932,13 @@ export function LinkedInTools() {
                       variant="outline"
                       disabled={busy || running}
                       onClick={() => chatFileRef.current?.click()}
-                      className="h-7.5 border-slate-200 bg-white px-2.5 text-xs"
+                      className="h-7.5 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
                     >
                       <Paperclip size={13} />
                       Attach file(s)
                     </Button>
                     <label
-                      className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600"
+                      className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-zinc-400"
                       title="Save pasted input directly into your verified Knowledge Base (attached files are always indexed)"
                     >
                       <input
@@ -949,7 +949,7 @@ export function LinkedInTools() {
                       />
                       Save paste to Knowledge Base
                     </label>
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
                       {text.length.toLocaleString()} chars · Unlimited input
                     </span>
                   </div>
@@ -958,7 +958,7 @@ export function LinkedInTools() {
                     type="submit"
                     size="sm"
                     disabled={busy || running || (!text.trim() && attachments.length === 0)}
-                    className="h-7.5 bg-slate-900 px-3.5 text-xs text-white hover:bg-slate-800"
+                    className="h-7.5 bg-slate-900 dark:bg-white px-3.5 text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
                   >
                     {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Send size={13} />}
                     Send
@@ -975,37 +975,37 @@ export function LinkedInTools() {
               {integrationRows.map((item) => (
                 <article
                   key={item.key}
-                  className="flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-4"
+                  className="flex flex-col justify-between rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-xs font-semibold text-slate-900">{item.label}</h2>
+                    <h2 className="text-xs font-semibold text-slate-900 dark:text-zinc-100">{item.label}</h2>
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
                         item.ready
-                          ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
-                          : "border border-slate-200 bg-slate-50 text-slate-500"
+                          ? "border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                          : "border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-500 dark:text-zinc-400"
                       }`}
                     >
                       {item.badge}
                     </span>
                   </div>
-                  <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{item.desc}</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">{item.desc}</p>
                 </article>
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-4 py-3.5">
               <div className="space-y-0.5">
-                <p className="text-xs font-medium text-slate-800">
+                <p className="text-xs font-medium text-slate-800 dark:text-zinc-200">
                   Brand Voices, Knowledge Docs &amp; Publishing Guardrails
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                   All Content Workspace tools automatically enforce your active docs, author personas, banned phrases, and approval-first workflow.
                 </p>
               </div>
               <Link
                 href="/writing-knowledge"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-3 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
               >
                 Open Writing Knowledge
                 <ArrowUpRight size={13} />

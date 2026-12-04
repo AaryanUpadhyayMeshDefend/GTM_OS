@@ -471,6 +471,16 @@ function computeEffectivePortalStatusJs(row: {
   return row.portal_status;
 }
 
+const VALID_DEADLINE_FILTERS = new Set([
+  "ALL",
+  "3D",
+  "7D",
+  "14D",
+  "30D",
+  "NO_DEADLINE",
+  "EXPIRED",
+]);
+
 function buildListFilters(url: URL, opts?: { defaultLimit?: number; maxLimit?: number }) {
   const countryRaw = (url.searchParams.get("country") ?? "all").trim();
   const country = countryRaw.toLowerCase() === "all" ? "ALL" : normalizeRfpCountry(countryRaw);
@@ -494,6 +504,15 @@ function buildListFilters(url: URL, opts?: { defaultLimit?: number; maxLimit?: n
   const routeUpper = routeRaw.toUpperCase();
   if (routeRaw.toLowerCase() !== "all" && !FitRouteSchema.safeParse(routeUpper).success) {
     throw new ApiError(400, "Invalid route filter.");
+  }
+
+  const deadlineRaw = (url.searchParams.get("deadline") ?? "all").trim();
+  const deadlineUpper = deadlineRaw.toUpperCase();
+  if (!VALID_DEADLINE_FILTERS.has(deadlineUpper)) {
+    throw new ApiError(
+      400,
+      "Invalid deadline filter. Expected 3D, 7D, 14D, 30D, NO_DEADLINE, EXPIRED, or all.",
+    );
   }
 
   const tech = (url.searchParams.get("tech") ?? "").trim();
@@ -539,7 +558,30 @@ function buildListFilters(url: URL, opts?: { defaultLimit?: number; maxLimit?: n
     params.push(tech);
     conditions.push(`EXISTS (SELECT 1 FROM unnest(o.tech_tags) t WHERE lower(t) = lower($${params.length}))`);
   }
-  if (hideExpired) {
+  if (deadlineUpper === "3D") {
+    conditions.push(
+      `o.portal_status NOT IN ('deadline_passed', 'cancelled') AND o.bid_deadline_utc IS NOT NULL AND o.bid_deadline_utc >= NOW() AND o.bid_deadline_utc <= NOW() + INTERVAL '3 days'`,
+    );
+  } else if (deadlineUpper === "7D") {
+    conditions.push(
+      `o.portal_status NOT IN ('deadline_passed', 'cancelled') AND o.bid_deadline_utc IS NOT NULL AND o.bid_deadline_utc >= NOW() AND o.bid_deadline_utc <= NOW() + INTERVAL '7 days'`,
+    );
+  } else if (deadlineUpper === "14D") {
+    conditions.push(
+      `o.portal_status NOT IN ('deadline_passed', 'cancelled') AND o.bid_deadline_utc IS NOT NULL AND o.bid_deadline_utc >= NOW() AND o.bid_deadline_utc <= NOW() + INTERVAL '14 days'`,
+    );
+  } else if (deadlineUpper === "30D") {
+    conditions.push(
+      `o.portal_status NOT IN ('deadline_passed', 'cancelled') AND o.bid_deadline_utc IS NOT NULL AND o.bid_deadline_utc >= NOW() AND o.bid_deadline_utc <= NOW() + INTERVAL '30 days'`,
+    );
+  } else if (deadlineUpper === "NO_DEADLINE") {
+    conditions.push(`o.portal_status NOT IN ('deadline_passed', 'cancelled') AND o.bid_deadline_utc IS NULL`);
+  } else if (deadlineUpper === "EXPIRED") {
+    conditions.push(
+      `((o.bid_deadline_utc IS NOT NULL AND o.bid_deadline_utc < NOW()) OR o.portal_status IN ('deadline_passed', 'cancelled'))`,
+    );
+  }
+  if (hideExpired && deadlineUpper !== "EXPIRED") {
     conditions.push(
       `(o.bid_deadline_utc IS NULL OR o.bid_deadline_utc >= NOW()) AND o.portal_status NOT IN ('deadline_passed', 'cancelled')`,
     );
@@ -559,7 +601,7 @@ function buildListFilters(url: URL, opts?: { defaultLimit?: number; maxLimit?: n
   }
 
   if (conditions.length === 0) conditions.push("TRUE");
-  return { conditions, params, limit, offset };
+  return { conditions, params, limit, offset, deadline: deadlineUpper };
 }
 
 export function mapRawHarvestedToAnalyzeInput(item: RawHarvestedOpportunity, ownerOid: string, mockLlm?: boolean) {
@@ -825,10 +867,21 @@ export async function handleRfpRoutes(input: {
     const db = requirePool(pool);
     await seedSourcesFn(db).catch(() => {});
 
-    const { conditions, params, limit, offset } = buildListFilters(url, { defaultLimit: 100, maxLimit: 500 });
+    const { conditions, params, limit, offset, deadline } = buildListFilters(url, { defaultLimit: 100, maxLimit: 500 });
     params.push(limit, offset);
     const limitIdx = params.length - 1;
     const offsetIdx = params.length;
+
+    const orderByClause =
+      deadline === "3D" || deadline === "7D" || deadline === "14D" || deadline === "30D"
+        ? `CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
+           o.bid_deadline_utc ASC NULLS LAST,
+           o.fit_score DESC,
+           o.updated_at DESC`
+        : `CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
+           o.fit_score DESC,
+           o.bid_deadline_utc ASC NULLS LAST,
+           o.updated_at DESC`;
 
     const [listRes, kpiRes] = await Promise.all([
       db.query<RfpOpportunityRecord & { _total_count?: number }>(
@@ -836,10 +889,7 @@ export async function handleRfpRoutes(input: {
            FROM rfp_opportunities o
           WHERE ${conditions.join(" AND ")}
           ORDER BY
-            CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
-            o.fit_score DESC,
-            o.bid_deadline_utc ASC NULLS LAST,
-            o.updated_at DESC
+            ${orderByClause}
           LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         params,
       ),
@@ -857,7 +907,7 @@ export async function handleRfpRoutes(input: {
            )::int AS active_open,
            count(*) FILTER (
              WHERE o.archived_at IS NULL
-               AND o.portal_status <> 'cancelled'
+               AND o.portal_status NOT IN ('deadline_passed', 'cancelled')
                AND o.bid_deadline_utc >= NOW()
                AND o.bid_deadline_utc <= NOW() + INTERVAL '7 days'
            )::int AS closing_soon_7d,
