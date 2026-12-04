@@ -58,7 +58,9 @@ export default async function LoginPage({
               alt="MeshDefend"
               className="size-10 shrink-0 scale-125 object-contain"
             />
-            <span className="text-lg font-bold tracking-tight text-neutral-950 dark:text-zinc-100">MeshDefend</span>
+            <span className="text-lg font-bold tracking-tight text-neutral-950 dark:text-zinc-100">
+              MeshDefend GTM OS
+            </span>
           </div>
 
           {accessError && (
@@ -129,12 +131,15 @@ export default async function LoginPage({
         />
 
         {/* Pure Transparent Orange MeshDefend Emblem (no white background box) */}
-        <div className="login-reveal-2 relative z-10 flex items-center justify-center p-8">
+        <div className="login-reveal-2 relative z-10 flex flex-col items-center justify-center gap-5 p-8 text-center">
           <img
             src="/meshdefend-logo.png"
             alt="MeshDefend"
             className="size-48 select-none object-contain drop-shadow-[0_0_48px_rgba(242,86,45,0.38)]"
           />
+          <span className="text-3xl font-bold tracking-tight text-white xl:text-4xl">
+            MeshDefend GTM OS
+          </span>
         </div>
       </aside>
     </main>
