@@ -300,35 +300,30 @@ export default function BlogIntelligencePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-5 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1440px] space-y-4">
-        {/* Header */}
-        <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 dark:border-zinc-800 pb-4">
-          <div>
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-zinc-500 font-medium">
-              <span>Intelligence</span>
-              <span>/</span>
-              <span className="text-slate-600 dark:text-zinc-400">Feeds & Disclosures</span>
-              <span>·</span>
-              <span className="font-mono text-[10px] text-slate-400 dark:text-zinc-500">
-                {initialLoading ? "Loading..." : `${sources.length} Monitored`}
-              </span>
-            </div>
-            <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+    <div className="flex flex-col bg-[#F9FAFB] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden">
+      <div className="mx-auto flex w-full max-w-[1620px] min-h-0 flex-1 flex-col gap-2.5">
+        {/* Compact Single-Row Executive Header */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1
+              title="Continuous intelligence extraction from competitor engineering blogs, cyber threat disclosures, and vendor research."
+              className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100"
+            >
               Web Intel
             </h1>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400 max-w-2xl">
-              Continuous intelligence extraction from competitor engineering blogs, cyber threat disclosures, and vendor research.
-            </p>
+            <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 dark:bg-zinc-800 sm:block" />
+            <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+              {initialLoading ? "Loading…" : `${articles.length} Articles · ${sources.length} Sources`}
+            </span>
           </div>
 
           {/* Quick Actions */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Scheduled Daily Scraping Badge */}
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-300 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
-              <span className="flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 font-medium text-[11px]">
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-300 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+              <span className="hidden xl:flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 font-medium text-[11px]">
                 <Clock size={12} className="text-slate-400 dark:text-zinc-500" />
-                <span>Daily Sync: <strong>09:00 AM IST</strong></span>
+                <span>Daily: <strong>09:00 IST</strong></span>
               </span>
               <button
                 type="button"
@@ -338,7 +333,7 @@ export default function BlogIntelligencePage() {
                 className="inline-flex items-center gap-1 rounded-md bg-slate-100 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <RotateCw size={11} className={isSyncingAll ? "animate-spin text-[#4F46E5] dark:text-indigo-300" : ""} />
-                {isSyncingAll ? "Syncing..." : "Sync All Now"}
+                {isSyncingAll ? "Syncing..." : "Sync All"}
               </button>
             </div>
 
@@ -349,15 +344,15 @@ export default function BlogIntelligencePage() {
                 setDialogTab("sources");
                 setSourceDialogOpen(true);
               }}
-              className="h-8 text-xs gap-1.5"
+              className="h-8 text-xs gap-1.5 bg-white dark:bg-[#111114] px-2.5"
             >
               <Rss size={13} className="text-slate-400 dark:text-zinc-500" />
-              {initialLoading ? "Sources Registry" : `Sources Registry (${sources.length})`}
+              {initialLoading ? "Sources" : `Sources (${sources.length})`}
             </Button>
 
             <Link
               href="/teams"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-950 dark:bg-white px-3.5 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-950 dark:bg-white px-3 text-xs font-medium text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
             >
               <PenSquare size={13} />
               Draft
@@ -366,7 +361,7 @@ export default function BlogIntelligencePage() {
         </header>
 
         {loadError && (
-          <div className="flex items-center justify-between gap-3 rounded-md border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-2 text-xs text-rose-800 dark:text-rose-300">
+          <div className="flex shrink-0 items-center justify-between gap-3 rounded-md border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-1.5 text-xs text-rose-800 dark:text-rose-300">
             <span className="flex items-center gap-2">
               <AlertCircle size={14} className="shrink-0" />
               <span>{loadError}</span>
@@ -383,7 +378,7 @@ export default function BlogIntelligencePage() {
 
         {syncNotice && (
           <div
-            className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs ${
+            className={`flex shrink-0 items-center justify-between rounded-md border px-3 py-1.5 text-xs ${
               syncNotice.type === "error"
                 ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
                 : syncNotice.type === "success"
@@ -405,14 +400,14 @@ export default function BlogIntelligencePage() {
         {/* Loading State (shown only while initial feeds are actively fetching) */}
         {initialLoading ? (
           <div
-            className="flex min-h-[380px] items-center justify-center rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] p-8 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+            className="flex min-h-[420px] flex-1 items-center justify-center rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] p-8 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
             aria-busy="true"
             aria-label="Loading web intelligence"
           >
             <MeshDefendLoader label="Loading web intelligence..." />
           </div>
         ) : sources.length === 0 && articles.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-12 text-center shadow-2xs">
+          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] p-12 text-center shadow-2xs">
             <div className="mx-auto flex size-10 items-center justify-center rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
               <Rss size={18} />
             </div>

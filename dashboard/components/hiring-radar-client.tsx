@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MeshDefendLoader } from "@/components/meshdefend-loader";
 import {
   CompactOutreachClaimButton,
   OutreachLockBadge,
@@ -621,44 +622,113 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   const activeSourcesCount = useMemo(() => sources.filter((s) => s.is_active).length, [sources]);
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-4">
-        {/* MINIMAL EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
-        <header className="flex flex-col gap-3 border-b border-slate-200/75 dark:border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">Hiring Radar</h1>
-            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              Cyber resilience &amp; executive security hiring signals across job boards, social posts, and company ATS.
-            </p>
+    <div className="flex flex-col bg-[#F9FAFB] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden">
+      <div className="mx-auto flex w-full max-w-[1620px] min-h-0 flex-1 flex-col gap-2.5">
+        {/* COMPACT SINGLE-ROW EXECUTIVE HEADER (Mirrors Teams & Ask AI — main card covers 80%+) */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1
+              title="Cyber resilience & executive security hiring signals across job boards, social posts, and company ATS."
+              className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100"
+            >
+              Hiring Radar
+            </h1>
+
+            <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 dark:bg-zinc-800 sm:block" />
+
+            <nav aria-label="Hiring Radar Views" className="flex flex-wrap items-center gap-1 text-xs">
+              {[
+                { id: "feed" as const, label: "Live Signals" },
+                { id: "saved" as const, label: `Saved (${kpis.savedCount})` },
+                { id: "companies" as const, label: `Companies (${kpis.activeCompanies})` },
+                {
+                  id: "sources" as const,
+                  label: sources.length > 0 ? `Sources (${activeSourcesCount}/${sources.length})` : "Sources",
+                },
+              ].map((t) => {
+                const active = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(t.id);
+                      setOffset(0);
+                    }}
+                    className={`inline-flex h-7.5 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-indigo-200/90 bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        : "border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <span
+              title="New hiring signals auto-sync daily"
+              className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-0.5 text-[11px] text-slate-500 dark:text-zinc-400"
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  schedule?.freeAutoEnabled !== false ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
+                }`}
+              />
+              <span>Auto-Sync {schedule?.freeDailyAt || "06:30 IST"}</span>
+            </span>
+
+            {companyKeyFilter && (
+              <button
+                type="button"
+                onClick={() => setCompanyKeyFilter("")}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-2.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200"
+              >
+                Company filtered <X size={11} />
+              </button>
+            )}
           </div>
 
           {canEdit && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(!baselineRun || baselineRun.status === "FAILED") && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runOneTimeYearBaseline()}
+                  disabled={syncingApify || Boolean(activeRun)}
+                  className="h-8 gap-1 border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/12 px-2.5 text-xs font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25"
+                >
+                  <Sparkles size={12} />
+                  1Y Sync
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setWatchModalOpen(true)}
-                className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+                className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
               >
-                <Plus size={14} /> Watch Company ATS
+                <Plus size={13} /> Watch ATS
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => void runFreeSync()}
                 disabled={syncingFree}
-                className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+                className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
               >
-                {syncingFree ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                {syncingFree ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}
                 Sync Free
               </Button>
               <Button
                 size="sm"
                 onClick={() => setApifyModalOpen(true)}
                 disabled={syncingApify || Boolean(activeRun)}
-                className="gap-1.5 bg-slate-950 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+                className="h-8 gap-1.5 bg-slate-950 dark:bg-white px-3 text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
               >
-                {activeRun ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                {activeRun ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} />}
                 {activeRun ? `Scanning (${activeRun.status})…` : "Scan Job Boards"}
               </Button>
             </div>
@@ -666,166 +736,15 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         </header>
 
         {isPreview && (
-          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2 text-xs text-slate-600 dark:text-zinc-400">
+          <div className="shrink-0 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-1.5 text-xs text-slate-600 dark:text-zinc-400">
             Preview mode — sign in to save signals or run scans.
           </div>
         )}
 
-        {/* COMPACT SCHEDULE & 1-YEAR BASELINE STRIP */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${schedule?.freeAutoEnabled !== false ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`} />
-              <span>Daily Auto-Sync: <strong>{schedule?.freeDailyAt || "06:30 IST"}</strong> (new hiring saved daily)</span>
-            </span>
-            <span className="text-slate-300 dark:text-zinc-600">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${baselineRun?.status === "SUCCEEDED" ? "bg-emerald-500" : "bg-amber-400"}`} />
-              <span>
-                1Y History + Active Baseline:{" "}
-                <strong>{baselineRun?.status === "SUCCEEDED" ? "Done" : baselineRun?.status || "Not run yet"}</strong>
-              </span>
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {runs.slice(0, 3).some((r) => `${r.error || ""} ${r.warning || ""}`.includes("403")) && (
-              <span className="text-[11px] text-amber-800 dark:text-amber-300">
-                Apify paid boards paused ($5/mo limit) — Free ATS &amp; Search active
-              </span>
-            )}
-            {canEdit && (!baselineRun || baselineRun.status === "FAILED") && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void runOneTimeYearBaseline()}
-                disabled={syncingApify || Boolean(activeRun)}
-                className="h-7 gap-1 border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/12 px-2.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25"
-              >
-                <Sparkles size={11} />
-                Run 1-Time 1Y + Active Sync
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* 4 CLEAN KPI SUMMARY CARDS (Consistent with Cyber Incidents & RFP Radar) */}
-        <section aria-label="Hiring Summary Counters" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("feed");
-              setSeniority(seniority === "c_suite" ? "all" : "c_suite");
-              setOffset(0);
-            }}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
-              activeTab === "feed" && seniority === "c_suite"
-                ? "border-indigo-600 ring-1 ring-indigo-500/30"
-                : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Executive &amp; VP roles</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-indigo-900 dark:text-indigo-200">{kpis.cSuiteAndVp.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">C-Suite / VP / Head</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("feed");
-              setSeniority("all");
-              setOffset(0);
-            }}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-slate-400 dark:hover:border-zinc-600 ${
-              activeTab === "feed" && seniority === "all" ? "border-slate-900 ring-1 ring-slate-900/20" : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Active openings</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-slate-900 dark:text-zinc-100">{kpis.totalActive.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">{kpis.new24h} new (24h)</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("companies")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-emerald-400 ${
-              activeTab === "companies" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Hiring companies</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-emerald-800 dark:text-emerald-300">{kpis.activeCompanies.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">{kpis.hiringPosts} social posts</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("saved");
-              setOffset(0);
-            }}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-amber-400 ${
-              activeTab === "saved" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Saved &amp; watched</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-amber-800 dark:text-amber-300">{kpis.savedCount.toLocaleString()}</span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">{kpis.watchedCompanies} watched ATS</span>
-            </div>
-          </button>
-        </section>
-
-        {/* SUB-TABS (Underline Nav matching Cyber Incidents & RFP Radar) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800">
-          <nav aria-label="Hiring Radar Views" className="flex flex-wrap gap-1 text-xs">
-            {[
-              { id: "feed" as const, label: "Live Signals" },
-              { id: "saved" as const, label: `Saved (${kpis.savedCount})` },
-              { id: "companies" as const, label: `Companies (${kpis.activeCompanies})` },
-              {
-                id: "sources" as const,
-                label: sources.length > 0 ? `Sources (${activeSourcesCount}/${sources.length})` : "Sources",
-              },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(t.id);
-                  setOffset(0);
-                }}
-                className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
-                  activeTab === t.id
-                    ? "border-slate-900 text-slate-900 dark:text-zinc-100"
-                    : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-
-          {companyKeyFilter && (
-            <button
-              type="button"
-              onClick={() => setCompanyKeyFilter("")}
-              className="mb-1 inline-flex items-center gap-1 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-2.5 py-1 text-[11px] font-medium text-indigo-800 dark:text-indigo-200"
-            >
-              Company filter active <X size={11} />
-            </button>
-          )}
-        </div>
-
         {notice && (
           <div
             role="status"
-            className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-xs ${
+            className={`flex shrink-0 items-center justify-between rounded-lg border px-3 py-1.5 text-xs ${
               notice.kind === "error"
                 ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
                 : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
@@ -838,56 +757,190 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
           </div>
         )}
 
-        {/* CONTENT BY TAB */}
+        {/* COMPACT 1-LINE KPI STRIP (Maximizes Main Table Space) */}
+        <section aria-label="Hiring Summary Counters" className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("feed");
+              setSeniority(seniority === "c_suite" ? "all" : "c_suite");
+              setOffset(0);
+            }}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-indigo-400 ${
+              activeTab === "feed" && seniority === "c_suite"
+                ? "border-indigo-600 ring-1 ring-indigo-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Executive &amp; VP</span>
+            <span className="flex items-baseline gap-1.5 shrink-0">
+              <span className="text-sm font-semibold tabular-nums text-indigo-900 dark:text-indigo-200">
+                {kpis.cSuiteAndVp.toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">C-Suite/VP</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("feed");
+              setSeniority("all");
+              setOffset(0);
+            }}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-slate-400 dark:hover:border-zinc-600 ${
+              activeTab === "feed" && seniority === "all"
+                ? "border-slate-900 ring-1 ring-slate-900/20 dark:border-zinc-600"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Active openings</span>
+            <span className="flex items-baseline gap-1.5 shrink-0">
+              <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-zinc-100">
+                {kpis.totalActive.toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">{kpis.new24h} new</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("companies")}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-emerald-400 ${
+              activeTab === "companies"
+                ? "border-emerald-600 ring-1 ring-emerald-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Hiring companies</span>
+            <span className="flex items-baseline gap-1.5 shrink-0">
+              <span className="text-sm font-semibold tabular-nums text-emerald-800 dark:text-emerald-300">
+                {kpis.activeCompanies.toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">{kpis.hiringPosts} posts</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("saved");
+              setOffset(0);
+            }}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-amber-400 ${
+              activeTab === "saved"
+                ? "border-amber-600 ring-1 ring-amber-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Saved &amp; watched</span>
+            <span className="flex items-baseline gap-1.5 shrink-0">
+              <span className="text-sm font-semibold tabular-nums text-amber-800 dark:text-amber-300">
+                {kpis.savedCount.toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">{kpis.watchedCompanies} ATS</span>
+            </span>
+          </button>
+        </section>
+
+        {/* MAIN CARD CONTAINER (80%+ Viewport Coverage with Internal Scroll) */}
         {activeTab === "feed" || activeTab === "saved" ? (
-          <div className="space-y-3">
-            {/* CLEAN CONTAINED FILTER BAR (Zero overflow) */}
-            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="mr-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">View:</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSignalKind("all");
-                    setWindowDays("365");
-                    setOffset(0);
-                  }}
-                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
-                    signalKind === "all" && windowDays === "365"
-                      ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
-                      : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
-                  }`}
-                >
-                  Active + Past 1Y History
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSignalKind("active_openings");
-                    setWindowDays("14");
-                    setOffset(0);
-                  }}
-                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
-                    signalKind === "active_openings"
-                      ? "border-emerald-700 bg-emerald-700 text-white"
-                      : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
-                  }`}
-                >
-                  Current Active Openings Only
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[220px] flex-1">
-                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
+          <section
+            aria-label="Hiring signals table"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
+            {/* Unified Compact Filter Bar inside Top of Main Card */}
+            <div className="shrink-0 space-y-2 border-b border-slate-100 dark:border-zinc-800/80 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignalKind("all");
+                      setWindowDays("365");
+                      setOffset(0);
+                    }}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                      signalKind === "all" && windowDays === "365"
+                        ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                    }`}
+                  >
+                    Active + 1Y History
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignalKind("active_openings");
+                      setWindowDays("14");
+                      setOffset(0);
+                    }}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                      signalKind === "active_openings"
+                        ? "border-emerald-700 bg-emerald-700 text-white"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                    }`}
+                  >
+                    Active Openings Only
+                  </button>
+                </div>
+
+                <div className="relative min-w-[200px] flex-1">
+                  <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                   <input
                     type="text"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
-                    placeholder="Search company, role, tech stack, or hiring manager..."
-                    className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-3 text-xs focus:border-slate-400 dark:focus:border-zinc-600 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
+                    placeholder="Search company, role, tech stack..."
+                    className="h-8 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-2.5 text-xs focus:border-indigo-500 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
                   />
                 </div>
 
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-500 dark:text-zinc-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                  >
+                    <RotateCcw size={11} /> Clear
+                  </button>
+                )}
+
+                {total > 0 && (
+                  <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                    <span>
+                      <strong className="font-semibold text-slate-900 dark:text-zinc-100">
+                        {(offset + 1).toLocaleString()}–{Math.min(total, offset + signals.length).toLocaleString()}
+                      </strong>{" "}
+                      / {total.toLocaleString()}
+                    </span>
+                    {total > limit && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={offset === 0}
+                          onClick={() => setOffset(Math.max(0, offset - limit))}
+                          aria-label="Previous page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
+                        >
+                          <ChevronLeft size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={offset + limit >= total}
+                          onClick={() => setOffset(offset + limit)}
+                          aria-label="Next page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
+                        >
+                          <ChevronRight size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   aria-label="Filter by role family"
                   value={roleFamily}
@@ -895,7 +948,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setRoleFamily(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="all">All Role Families</option>
                   {Object.entries(ROLE_FAMILY_LABELS).map(([k, lbl]) => (
@@ -912,7 +965,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setSeniority(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="all">All Seniority</option>
                   {Object.entries(SENIORITY_LABELS).map(([k, lbl]) => (
@@ -929,7 +982,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setPlatform(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   {PLATFORM_OPTIONS.map(([id, label]) => (
                     <option key={id} value={id}>
@@ -945,7 +998,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setSignalKind(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="active_openings">Active Hiring Only</option>
                   <option value="all">All (incl. Exec News)</option>
@@ -963,7 +1016,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setCountry(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="ALL">All Countries</option>
                   <option value="US">United States</option>
@@ -983,7 +1036,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setWorkMode(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="all">Any Work Mode</option>
                   <option value="remote">Remote</option>
@@ -998,7 +1051,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                     setWindowDays(e.target.value);
                     setOffset(0);
                   }}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="1">Last 24h</option>
                   <option value="7">Last 7d</option>
@@ -1013,35 +1066,23 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   aria-label="Sort order"
                   value={sort}
                   onChange={(e) => setSort(e.target.value)}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="newest">Sort: Newest</option>
                   <option value="seniority">Sort: Seniority</option>
                   <option value="multi_platform">Sort: Multi-Platform</option>
                   <option value="company">Sort: Company A–Z</option>
                 </select>
-
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-                  >
-                    <RotateCcw size={12} /> Clear
-                  </button>
-                )}
               </div>
             </div>
 
-            {/* FULL-WIDTH EXECUTIVE SIGNALS TABLE */}
+            {/* SCROLLABLE SIGNALS TABLE FILLING REMAINING CARD HEIGHT */}
             {loading && signals.length === 0 ? (
-              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="h-14 animate-pulse rounded-lg bg-slate-100 dark:bg-zinc-800" />
-                ))}
+              <div className="flex flex-1 items-center justify-center p-8">
+                <MeshDefendLoader label="Loading hiring signals..." />
               </div>
             ) : signals.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-10 text-center text-xs">
+              <div className="flex flex-1 flex-col items-center justify-center p-10 text-center text-xs">
                 <BriefcaseBusiness size={28} className="mx-auto text-slate-300 dark:text-zinc-600" />
                 <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-zinc-200">No hiring signals match these filters</p>
                 <p className="mx-auto mt-1 max-w-md text-slate-500 dark:text-zinc-400">
@@ -1054,42 +1095,9 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 )}
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
-                  <div>
-                    Showing{" "}
-                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
-                      {(offset + 1).toLocaleString()}–{Math.min(total, offset + signals.length).toLocaleString()}
-                    </span>{" "}
-                    of <span className="font-semibold text-slate-900 dark:text-zinc-100">{total.toLocaleString()}</span>
-                  </div>
-                  {total > limit && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={offset === 0}
-                        onClick={() => setOffset(Math.max(0, offset - limit))}
-                        aria-label="Previous page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
-                      >
-                        <ChevronLeft size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={offset + limit >= total}
-                        onClick={() => setOffset(offset + limit)}
-                        aria-label="Next page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
-                      >
-                        <ChevronRight size={13} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                  <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+              <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
+                <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
                         <th className="w-[225px] xl:w-[250px] px-3 py-2.5">Company</th>
@@ -1285,153 +1293,162 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                       })}
                     </tbody>
                   </table>
-                </div>
               </div>
             )}
-          </div>
+          </section>
         ) : activeTab === "companies" ? (
-          /* HIRING COMPANIES TAB */
-          <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
+          /* HIRING COMPANIES TAB (80%+ Viewport Main Card) */
+          <section
+            aria-label="Hiring companies directory"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
             {companies.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-500 dark:text-zinc-400">
+              <div className="flex flex-1 items-center justify-center py-12 text-center text-xs text-slate-500 dark:text-zinc-400">
                 No hiring companies indexed yet. Run a sync or add a company ATS URL to watch.
               </div>
             ) : (
+              <div className="min-h-0 flex-1 overflow-auto feed-scrollbar">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                    <tr>
+                      <th className="px-4 py-2.5">Company</th>
+                      <th className="px-3 py-2.5">Top Seniority</th>
+                      <th className="px-3 py-2.5">Recent Roles</th>
+                      <th className="px-3 py-2.5">ATS Provider</th>
+                      <th className="px-3 py-2.5">Last Signal</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
+                    {companies.map((c) => (
+                      <tr key={c.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
+                        <td className="px-4 py-3 align-top">
+                          <div className="font-semibold text-slate-900 dark:text-zinc-100">{c.display_name}</div>
+                          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                            {[c.hq_country, c.industry, c.employee_range].filter(Boolean).join(" · ") || "Watched Account"}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 align-top">
+                          {c.highest_seniority ? (
+                            <span
+                              className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                SENIORITY_BADGE_CLASS[c.highest_seniority] || ""
+                              }`}
+                            >
+                              {SENIORITY_LABELS[c.highest_seniority] || c.highest_seniority}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="px-3 py-3 align-top text-slate-700 dark:text-zinc-300">
+                          <div className="space-y-0.5">
+                            {c.recent_roles.slice(0, 2).map((r) => (
+                              <div key={r.id} className="truncate max-w-sm">
+                                {r.title}
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 align-top text-slate-600 dark:text-zinc-400">
+                          {c.ats_provider ? `${c.ats_provider} (${c.ats_slug})` : "—"}
+                        </td>
+                        <td className="px-3 py-3 align-top whitespace-nowrap text-slate-500 dark:text-zinc-400">
+                          {formatDate(c.last_signal_at)}
+                        </td>
+                        <td className="px-4 py-3 align-top text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <CompactOutreachClaimButton
+                              company={c.display_name}
+                              sourceEntityType="hiring_signal"
+                              sourceEntityId={c.id}
+                              locksMap={locksMap}
+                            />
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setCompanyKeyFilter(c.company_key);
+                                setActiveTab("feed");
+                              }}
+                              className="h-7 text-[11px]"
+                            >
+                              View Roles ({c.active_signal_count})
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ) : (
+          /* SOURCES TAB (80%+ Viewport Main Card) */
+          <section
+            aria-label="Hiring radar sources"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
+            <div className="min-h-0 flex-1 overflow-auto feed-scrollbar">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                <thead className="sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                   <tr>
-                    <th className="px-4 py-2.5">Company</th>
-                    <th className="px-3 py-2.5">Top Seniority</th>
-                    <th className="px-3 py-2.5">Recent Roles</th>
-                    <th className="px-3 py-2.5">ATS Provider</th>
-                    <th className="px-3 py-2.5">Last Signal</th>
-                    <th className="px-4 py-2.5 text-right">Action</th>
+                    <th className="px-4 py-2.5">Source</th>
+                    <th className="px-3 py-2.5">Platform</th>
+                    <th className="px-3 py-2.5">Region</th>
+                    <th className="px-3 py-2.5">Cost</th>
+                    <th className="px-3 py-2.5">Health</th>
+                    <th className="px-4 py-2.5 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-                  {companies.map((c) => (
-                    <tr key={c.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
-                      <td className="px-4 py-3 align-top">
-                        <div className="font-semibold text-slate-900 dark:text-zinc-100">{c.display_name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
-                          {[c.hq_country, c.industry, c.employee_range].filter(Boolean).join(" · ") || "Watched Account"}
-                        </div>
+                  {sources.map((src) => (
+                    <tr key={src.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
+                      <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-zinc-100">{src.name}</td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{src.platform_label}</td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{src.country_focus}</td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            src.is_free_source ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-indigo-50 dark:bg-indigo-500/12 text-indigo-700 dark:text-indigo-300"
+                          }`}
+                        >
+                          {src.is_free_source ? "Free" : src.actor_id || "API"}
+                        </span>
                       </td>
-                      <td className="px-3 py-3 align-top">
-                        {c.highest_seniority ? (
-                          <span
-                            className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                              SENIORITY_BADGE_CLASS[c.highest_seniority] || ""
-                            }`}
-                          >
-                            {SENIORITY_LABELS[c.highest_seniority] || c.highest_seniority}
-                          </span>
+                      <td className="px-3 py-2.5">
+                        {src.last_error ? (
+                          <div className="max-w-xs truncate text-[11px] text-amber-700 dark:text-amber-300" title={src.last_error}>
+                            Warning: {src.last_error}
+                          </div>
                         ) : (
-                          "—"
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                            {src.last_ok_at ? `Healthy (${formatDate(src.last_ok_at)})` : "Healthy"}
+                          </span>
                         )}
                       </td>
-                      <td className="px-3 py-3 align-top text-slate-700 dark:text-zinc-300">
-                        <div className="space-y-0.5">
-                          {c.recent_roles.slice(0, 2).map((r) => (
-                            <div key={r.id} className="truncate max-w-sm">
-                              {r.title}
-                            </div>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 align-top text-slate-600 dark:text-zinc-400">
-                        {c.ats_provider ? `${c.ats_provider} (${c.ats_slug})` : "—"}
-                      </td>
-                      <td className="px-3 py-3 align-top whitespace-nowrap text-slate-500 dark:text-zinc-400">
-                        {formatDate(c.last_signal_at)}
-                      </td>
-                      <td className="px-4 py-3 align-top text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <CompactOutreachClaimButton
-                            company={c.display_name}
-                            sourceEntityType="hiring_signal"
-                            sourceEntityId={c.id}
-                            locksMap={locksMap}
-                          />
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setCompanyKeyFilter(c.company_key);
-                              setActiveTab("feed");
-                            }}
-                            className="h-7 text-[11px]"
+                      <td className="px-4 py-2.5 text-right">
+                        {canDelete ? (
+                          <button
+                            type="button"
+                            onClick={() => void toggleSourceActive(src)}
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                              src.is_active ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400"
+                            }`}
                           >
-                            View Roles ({c.active_signal_count})
-                          </Button>
-                        </div>
+                            {src.is_active ? "Active" : "Paused"}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-500 dark:text-zinc-400">{src.is_active ? "Active" : "Paused"}</span>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            )}
-          </div>
-        ) : (
-          /* SOURCES TAB */
-          <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                <tr>
-                  <th className="px-4 py-2.5">Source</th>
-                  <th className="px-3 py-2.5">Platform</th>
-                  <th className="px-3 py-2.5">Region</th>
-                  <th className="px-3 py-2.5">Cost</th>
-                  <th className="px-3 py-2.5">Health</th>
-                  <th className="px-4 py-2.5 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-                {sources.map((src) => (
-                  <tr key={src.id} className="bg-white dark:bg-[#111114] hover:bg-slate-50 dark:hover:bg-zinc-900">
-                    <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-zinc-100">{src.name}</td>
-                    <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{src.platform_label}</td>
-                    <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{src.country_focus}</td>
-                    <td className="px-3 py-2.5">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          src.is_free_source ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-indigo-50 dark:bg-indigo-500/12 text-indigo-700 dark:text-indigo-300"
-                        }`}
-                      >
-                        {src.is_free_source ? "Free" : src.actor_id || "API"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {src.last_error ? (
-                        <div className="max-w-xs truncate text-[11px] text-amber-700 dark:text-amber-300" title={src.last_error}>
-                          Warning: {src.last_error}
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                          {src.last_ok_at ? `Healthy (${formatDate(src.last_ok_at)})` : "Healthy"}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      {canDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => void toggleSourceActive(src)}
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                            src.is_active ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400"
-                          }`}
-                        >
-                          {src.is_active ? "Active" : "Paused"}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-slate-500 dark:text-zinc-400">{src.is_active ? "Active" : "Paused"}</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            </div>
+          </section>
         )}
       </div>
 

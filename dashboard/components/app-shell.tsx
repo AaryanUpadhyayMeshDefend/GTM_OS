@@ -18,7 +18,6 @@ import {
   Settings2,
   ShieldAlert,
   Sparkles,
-  User,
   Users,
   X,
 } from "lucide-react";
@@ -121,8 +120,8 @@ const navSections: Array<{ id: string; label?: string; items: NavItem[] }> = [
           p.startsWith("/company"),
       },
       {
-        id: "teams",
-        label: "Teams",
+        id: "teams-personal",
+        label: "Teams & Personal",
         icon: Users,
         href: "/teams",
         match: (p) =>
@@ -130,14 +129,8 @@ const navSections: Array<{ id: string; label?: string; items: NavItem[] }> = [
           p.startsWith("/collections") ||
           p.startsWith("/team/analytics") ||
           p.startsWith("/activity") ||
-          p === "/team",
-      },
-      {
-        id: "personal",
-        label: "Personal",
-        icon: User,
-        href: "/personal",
-        match: (p) => p.startsWith("/personal"),
+          p === "/team" ||
+          p.startsWith("/personal"),
       },
     ],
   },

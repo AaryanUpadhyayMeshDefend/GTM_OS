@@ -2397,8 +2397,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-4">
+    <div className="flex flex-col bg-[#F9FAFB] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden">
+      <div className="mx-auto flex w-full max-w-[1620px] min-h-0 flex-1 flex-col gap-2.5">
         <input
           ref={xlsxInputRef}
           type="file"
@@ -2414,24 +2414,58 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           onChange={(e) => void handleProposalFileUpload(e)}
         />
 
-        {/* EXECUTIVE HEADER (Mirrors Cyber Incidents) */}
-        <header className="flex flex-col gap-3 border-b border-slate-200/75 dark:border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">RFP Radar</h1>
-            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              Verified government &amp; enterprise IT opportunities across US, India &amp; Indonesia.
-            </p>
+        {/* COMPACT SINGLE-ROW EXECUTIVE HEADER (Main Card covers 80%+) */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1
+              title="Verified government & enterprise IT opportunities across US, India & Indonesia."
+              className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100"
+            >
+              RFP Radar
+            </h1>
+
+            <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 dark:bg-zinc-800 sm:block" />
+
+            <nav aria-label="RFP Radar Views" className="flex flex-wrap items-center gap-1 text-xs">
+              {[
+                { id: "opportunities" as const, label: "Opportunities" },
+                { id: "saved" as const, label: "Saved" },
+                {
+                  id: "sources" as const,
+                  label: sources.length > 0 ? `Sources (${activeSourcesCount}/${sources.length})` : "Sources",
+                },
+              ].map((t) => {
+                const active = subTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setSubTab(t.id);
+                      setOffset(0);
+                    }}
+                    className={`inline-flex h-7.5 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-indigo-200/90 bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        : "border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               variant="outline"
               size="sm"
               onClick={handleRefreshFeed}
               disabled={refreshingFeed}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
             >
-              {refreshingFeed ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              {refreshingFeed ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
               Refresh
             </Button>
             <Button
@@ -2439,53 +2473,53 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               size="sm"
               disabled={!canEdit || importingXlsx}
               onClick={() => xlsxInputRef.current?.click()}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
             >
-              <FileUp size={14} />
-              {importingXlsx ? "Importing..." : "Import Excel"}
+              <FileUp size={13} />
+              {importingXlsx ? "Importing..." : "Import"}
             </Button>
             <Button
               variant="outline"
               size="sm"
               onClick={handleExportXlsx}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
             >
-              <Download size={14} />
-              Export Excel
+              <Download size={13} />
+              Export
             </Button>
             <Button
               variant="outline"
               size="sm"
               disabled={!canEdit}
               onClick={() => setTrackModalOpen(true)}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
             >
-              <Plus size={14} /> Track URL
+              <Plus size={13} /> Track URL
             </Button>
             <Button
               variant="outline"
               size="sm"
               disabled={!canEdit || startingReread || Boolean(rereadJob?.running)}
               onClick={() => void handleReReadAllProposals()}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
               title="Re-read all open RFP proposals, attachments, and clause fit scores"
             >
               {startingReread || rereadJob?.running ? (
-                <Loader2 size={14} className="animate-spin" />
+                <Loader2 size={13} className="animate-spin" />
               ) : (
-                <Sparkles size={14} />
+                <Sparkles size={13} />
               )}
               {rereadJob?.running
                 ? `Re-reading ${rereadJob.processed}/${rereadJob.total}`
-                : "Re-read Proposals"}
+                : "Re-read"}
             </Button>
             <Button
               size="sm"
               disabled={!canEdit || syncing}
               onClick={() => void handleSync()}
-              className="gap-1.5 bg-slate-900 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+              className="h-8 gap-1.5 bg-slate-900 dark:bg-white px-3 text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
             >
-              {syncing ? <Loader2 size={14} className="animate-spin" /> : <Clock size={14} />}
+              {syncing ? <Loader2 size={13} className="animate-spin" /> : <Clock size={13} />}
               {syncing
                 ? "Syncing..."
                 : filters.country === "ALL"
@@ -2496,15 +2530,15 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         </header>
 
         {isPreview && (
-          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2 text-xs text-slate-600 dark:text-zinc-400">
+          <div className="shrink-0 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-1.5 text-xs text-slate-600 dark:text-zinc-400">
             Preview mode — sign in to sync portals, bookmark, or edit opportunities.
           </div>
         )}
 
         {rereadJob?.running && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-3.5 py-2 text-xs text-indigo-900 dark:text-indigo-200">
+          <div className="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-3 py-1.5 text-xs text-indigo-900 dark:text-indigo-200">
             <div className="flex min-w-0 items-center gap-2">
-              <Loader2 size={14} className="shrink-0 animate-spin text-indigo-600 dark:text-indigo-300" />
+              <Loader2 size={13} className="shrink-0 animate-spin text-indigo-600 dark:text-indigo-300" />
               <span className="truncate">
                 Re-reading open RFP proposals ({rereadJob.processed}/{rereadJob.total})
                 {rereadJob.currentTitle ? ` · ${rereadJob.currentTitle}` : ""}
@@ -2516,119 +2550,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           </div>
         )}
 
-        {/* CLICKABLE WORKSPACE COUNTERS (Mirrors Cyber Incidents KPI row) */}
-        <section aria-label="RFP Summary Counters" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <button
-            type="button"
-            onClick={() => applyQueueShortcut("good_fits")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-emerald-400 ${
-              subTab === "opportunities" && filters.goodFitsOnly
-                ? "border-emerald-600 ring-1 ring-emerald-500/30"
-                : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Strong fit &amp; partner</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-emerald-800 dark:text-emerald-300">
-                {(kpis.partnerAndHighFit ?? 0).toLocaleString()}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Score 70+ / Co-sell</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => applyQueueShortcut("all_open")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-amber-400 ${
-              subTab === "opportunities" &&
-              queueView === "all_open" &&
-              !filters.goodFitsOnly &&
-              filters.deadline === "ALL"
-                ? "border-slate-900 dark:border-zinc-500 ring-1 ring-slate-900/20 dark:ring-zinc-500/30"
-                : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Open RFPs</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-amber-800 dark:text-amber-300">
-                {(kpis.activeOpen ?? 0).toLocaleString()}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Active notices</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={applyClosingSoonShortcut}
-            aria-pressed={subTab === "opportunities" && filters.deadline === "7D"}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
-              subTab === "opportunities" && filters.deadline === "7D"
-                ? "border-indigo-600 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:ring-indigo-400/30"
-                : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Closing within 7 days</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-slate-900 dark:text-zinc-100">
-                {(kpis.closingSoon7d ?? 0).toLocaleString()}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                {kpis.lateDiscoveryClosingSoon ?? 0} urgent / late
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab("sources")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
-              subTab === "sources" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200 dark:border-zinc-800"
-            }`}
-          >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Official portals</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-indigo-900 dark:text-indigo-200">
-                {(kpis.primaryVerified ?? 0).toLocaleString()}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Primary verified</span>
-            </div>
-          </button>
-        </section>
-
-        {/* TOP SUB-TABS */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800">
-          <nav aria-label="RFP Radar Views" className="flex flex-wrap gap-1 text-xs">
-            {[
-              { id: "opportunities" as const, label: "Opportunities" },
-              { id: "saved" as const, label: "Saved" },
-              {
-                id: "sources" as const,
-                label: sources.length > 0 ? `Sources (${activeSourcesCount}/${sources.length})` : "Sources",
-              },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setSubTab(t.id);
-                  setOffset(0);
-                }}
-                className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
-                  subTab === t.id
-                    ? "border-slate-900 text-slate-900 dark:text-zinc-100"
-                    : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
-
         {notice && (
           <div
             role="status"
-            className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-xs ${
+            className={`flex shrink-0 items-center justify-between rounded-lg border px-3 py-1.5 text-xs ${
               notice.kind === "error"
                 ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
                 : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
@@ -2641,47 +2566,181 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           </div>
         )}
 
-        {subTab !== "sources" ? (
-          <div className="space-y-3">
-            {/* QUEUE VIEW SHORTCUTS */}
-            {subTab === "opportunities" && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                {[
-                  { id: "all_open" as const, label: "All Open" },
-                  { id: "good_fits" as const, label: "Good Fits" },
-                  { id: "direct_bid" as const, label: "Direct Bid" },
-                  { id: "msp_partner" as const, label: "MSP Partner" },
-                  { id: "all" as const, label: "Include Closed" },
-                ].map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => applyQueueShortcut(q.id)}
-                    className={`rounded-full px-3 py-1.5 font-medium transition-colors ${
-                      queueView === q.id
-                        ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
-                        : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800"
-                    }`}
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-            )}
+        {/* COMPACT 1-LINE KPI STRIP */}
+        <section aria-label="RFP Summary Counters" className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => applyQueueShortcut("good_fits")}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-emerald-400 ${
+              subTab === "opportunities" && filters.goodFitsOnly
+                ? "border-emerald-600 ring-1 ring-emerald-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Strong fit &amp; partner</span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-emerald-800 dark:text-emerald-300">
+                {(kpis.partnerAndHighFit ?? 0).toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">70+</span>
+            </span>
+          </button>
 
-            {/* FILTER STRIP (Matches Cyber Incidents Clean Filter Bar) */}
-            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[230px] flex-1">
+          <button
+            type="button"
+            onClick={() => applyQueueShortcut("all_open")}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-amber-400 ${
+              subTab === "opportunities" &&
+              queueView === "all_open" &&
+              !filters.goodFitsOnly &&
+              filters.deadline === "ALL"
+                ? "border-slate-900 dark:border-zinc-500 ring-1 ring-slate-900/20 dark:ring-zinc-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Open RFPs</span>
+            <span className="text-sm font-semibold tabular-nums text-amber-800 dark:text-amber-300">
+              {(kpis.activeOpen ?? 0).toLocaleString()}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={applyClosingSoonShortcut}
+            aria-pressed={subTab === "opportunities" && filters.deadline === "7D"}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-indigo-400 ${
+              subTab === "opportunities" && filters.deadline === "7D"
+                ? "border-indigo-600 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:ring-indigo-400/30"
+                : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Closing ≤ 7d</span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-zinc-100">
+                {(kpis.closingSoon7d ?? 0).toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">
+                {kpis.lateDiscoveryClosingSoon ?? 0} urgent
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab("sources")}
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-indigo-400 ${
+              subTab === "sources" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200/85 dark:border-zinc-800"
+            }`}
+          >
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Official portals</span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-indigo-900 dark:text-indigo-200">
+                {(kpis.primaryVerified ?? 0).toLocaleString()}
+              </span>
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">verified</span>
+            </span>
+          </button>
+        </section>
+
+        {/* UNIFIED MAIN CARD CONTAINER (80%+ Viewport Coverage with Internal Scroll) */}
+        {subTab !== "sources" ? (
+          <section
+            aria-label="RFP opportunities table"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
+            {/* Unified Compact Filter + Queue Strip inside Main Card */}
+            <div className="shrink-0 space-y-2 border-b border-slate-100 dark:border-zinc-800/80 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {subTab === "opportunities" && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[
+                      { id: "all_open" as const, label: "All Open" },
+                      { id: "good_fits" as const, label: "Good Fits" },
+                      { id: "direct_bid" as const, label: "Direct Bid" },
+                      { id: "msp_partner" as const, label: "MSP Partner" },
+                      { id: "all" as const, label: "Include Closed" },
+                    ].map((q) => (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => applyQueueShortcut(q.id)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                          queueView === q.id
+                            ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                            : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        {q.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {opportunities.length > 0 && (
+                  <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                    <span>
+                      <strong className="font-semibold text-slate-900 dark:text-zinc-100">
+                        {pageStart.toLocaleString()}–{pageEnd.toLocaleString()}
+                      </strong>{" "}
+                      / {totalCount.toLocaleString()}
+                    </span>
+                    {totalPages > 1 && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setOffset(Math.max(0, offset - PAGE_LIMIT))}
+                          disabled={currentPage <= 1}
+                          aria-label="Previous page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
+                        >
+                          <ChevronLeft size={12} />
+                        </button>
+                        {buildPageNumbers(currentPage, totalPages).map((item, i) =>
+                          item === "ellipsis" ? (
+                            <span key={`el-${i}`} className="px-0.5 text-slate-400 dark:text-zinc-500">
+                              …
+                            </span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => setOffset((item - 1) * PAGE_LIMIT)}
+                              className={`grid h-6.5 min-w-6.5 place-items-center rounded-md px-1 text-[11px] font-medium ${
+                                item === currentPage
+                                  ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
+                                  : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+                              }`}
+                            >
+                              {item}
+                            </button>
+                          ),
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setOffset(offset + PAGE_LIMIT)}
+                          disabled={currentPage >= totalPages}
+                          aria-label="Next page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
+                        >
+                          <ChevronRight size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="relative min-w-[200px] flex-1">
                   <Search
-                    size={14}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
+                    size={13}
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                   />
                   <input
                     value={filters.q}
                     onChange={(e) => updateFilter("q", e.target.value)}
                     placeholder="Search buyer org, opportunity title, notice ID, or tech..."
-                    className="h-9 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-3 text-xs focus:border-slate-400 dark:focus:border-zinc-600 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
+                    className="h-7.5 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-2.5 text-xs focus:border-indigo-500 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
                   />
                 </div>
 
@@ -2689,7 +2748,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   aria-label="Filter by Country"
                   value={filters.country}
                   onChange={(e) => updateFilter("country", e.target.value as FiltersState["country"])}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="ALL">All Countries</option>
                   <option value="US">United States</option>
@@ -2701,7 +2760,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   aria-label="Filter by Procurement Route"
                   value={filters.route}
                   onChange={(e) => updateFilter("route", e.target.value as FiltersState["route"])}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="ALL">All Routes</option>
                   <option value="DIRECT_BID">Direct Bid</option>
@@ -2714,7 +2773,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   aria-label="Filter by Deadline"
                   value={filters.deadline}
                   onChange={(e) => updateFilter("deadline", e.target.value as DeadlineFilter)}
-                  className="h-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="ALL">All Deadlines</option>
                   <option value="3D">Urgent (≤ 3 days)</option>
@@ -2728,7 +2787,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 <button
                   type="button"
                   onClick={() => updateFilter("openOnly", !filters.openOnly)}
-                  className={`h-9 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                  className={`h-7.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors ${
                     filters.openOnly
                       ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
                       : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
@@ -2740,7 +2799,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 <button
                   type="button"
                   onClick={() => updateFilter("goodFitsOnly", !filters.goodFitsOnly)}
-                  className={`h-9 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                  className={`h-7.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors ${
                     filters.goodFitsOnly
                       ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
                       : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
@@ -2753,23 +2812,23 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="inline-flex h-9 items-center gap-1 px-2 text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+                    className="inline-flex h-7.5 items-center gap-1 px-2 text-[11px] text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   >
-                    <RotateCcw size={12} /> Clear all
+                    <RotateCcw size={11} /> Clear
                   </button>
                 )}
               </div>
             </div>
 
-            {/* FULL-WIDTH WORK QUEUE TABLE (Mirrors Cyber Incidents Table Layout) */}
+            {/* FULL-WIDTH SCROLLABLE WORK QUEUE TABLE FILLING MAIN CARD */}
             {loading && opportunities.length === 0 ? (
-              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
+              <div className="space-y-2 p-4">
                 {Array.from({ length: 6 }).map((_, idx) => (
                   <div key={idx} className="h-14 animate-pulse rounded-lg bg-slate-100 dark:bg-zinc-800" />
                 ))}
               </div>
             ) : opportunities.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-10 text-center text-xs">
+              <div className="flex flex-1 flex-col items-center justify-center p-10 text-center text-xs">
                 <Globe size={28} className="mx-auto text-slate-300 dark:text-zinc-600" />
                 <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-zinc-200">No opportunities match these filters</p>
                 <p className="mx-auto mt-1 max-w-md text-slate-500 dark:text-zinc-400">
@@ -2782,64 +2841,9 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                 )}
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
-                {/* Pagination Header Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
-                  <div>
-                    Showing{" "}
-                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
-                      {pageStart.toLocaleString()}–{pageEnd.toLocaleString()}
-                    </span>{" "}
-                    of <span className="font-semibold text-slate-900 dark:text-zinc-100">{totalCount.toLocaleString()}</span>
-                  </div>
-                  {totalPages > 1 && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setOffset(Math.max(0, offset - PAGE_LIMIT))}
-                        disabled={currentPage <= 1}
-                        aria-label="Previous page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
-                      >
-                        <ChevronLeft size={13} />
-                      </button>
-                      {buildPageNumbers(currentPage, totalPages).map((item, i) =>
-                        item === "ellipsis" ? (
-                          <span key={`el-${i}`} className="px-1 text-slate-400 dark:text-zinc-500">
-                            …
-                          </span>
-                        ) : (
-                          <button
-                            key={item}
-                            type="button"
-                            onClick={() => setOffset((item - 1) * PAGE_LIMIT)}
-                            className={`grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-medium ${
-                              item === currentPage
-                                ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
-                                : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
-                            }`}
-                          >
-                            {item}
-                          </button>
-                        ),
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setOffset(offset + PAGE_LIMIT)}
-                        disabled={currentPage >= totalPages}
-                        aria-label="Next page"
-                        className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
-                      >
-                        <ChevronRight size={13} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Bounded Horizontal Scroll Table with Wide Opportunity & Scope Column */}
-                <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                  <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+              <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
+                <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
                         <th className="w-[230px] xl:w-[255px] px-3 py-2.5">Buyer &amp; Portal</th>
@@ -3007,27 +3011,27 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                       })}
                     </tbody>
                   </table>
-                </div>
               </div>
             )}
-          </div>
+          </section>
         ) : (
-          /* SOURCES TAB (Mirrors Cyber Incidents Sources & Sync Health Tab) */
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400">
-              <span>
-                {activeSourcesCount} of {sources.length} procurement sources active across US, India, and Indonesia
-              </span>
+          /* SOURCES TAB (80%+ Viewport Main Card) */
+          <section
+            aria-label="RFP procurement sources"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
+            <div className="shrink-0 border-b border-slate-100 dark:border-zinc-800/80 px-3.5 py-2 text-xs text-slate-600 dark:text-zinc-400">
+              {activeSourcesCount} of {sources.length} procurement sources active across US, India, and Indonesia
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-sm">
-              {sourcesLoading ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500 dark:text-zinc-400">
-                  <Loader2 size={14} className="animate-spin" /> Loading procurement sources...
-                </div>
-              ) : (
+            {sourcesLoading ? (
+              <div className="flex flex-1 items-center justify-center gap-2 py-12 text-xs text-slate-500 dark:text-zinc-400">
+                <Loader2 size={14} className="animate-spin" /> Loading procurement sources...
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-auto feed-scrollbar">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+                  <thead className="sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                     <tr>
                       <th className="px-4 py-2.5">Source</th>
                       <th className="px-3 py-2.5">Country</th>
@@ -3084,9 +3088,9 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     ))}
                   </tbody>
                 </table>
-              )}
-            </div>
-          </div>
+              </div>
+            )}
+          </section>
         )}
       </div>
 

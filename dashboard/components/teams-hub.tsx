@@ -1,5 +1,6 @@
 "use client";
 
+import { PERSONAL_HUB_SECTION } from "@/components/personal-hub";
 import { HubSparkle, WorkspaceHubGrid, type HubCardItem } from "@/components/workspace-hub-grid";
 
 const ANALYTICS_BARS = [
@@ -199,10 +200,17 @@ export function TeamsHub({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <WorkspaceHubGrid
-      title="Teams"
-      subtitle="Organize shared intelligence collections, track GTM performance, and manage team access."
-      ariaLabel="Team workspaces"
-      items={items}
+      sections={[
+        {
+          id: "teams",
+          title: "Teams",
+          subtitle:
+            "Organize shared intelligence collections, track GTM performance, and manage team access.",
+          ariaLabel: "Team workspaces",
+          items,
+        },
+        PERSONAL_HUB_SECTION,
+      ]}
     />
   );
 }

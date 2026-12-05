@@ -361,12 +361,15 @@ export function BlogArticlesTable({
   const selectedRefParams = Array.from(selectedIds).join(",");
 
   return (
-    <div className="space-y-3 relative pb-16">
-      {/* Table Toolbar */}
-      <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] p-2.5 shadow-2xs space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <section
+      aria-label="Web intelligence articles"
+      className="relative flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+    >
+      {/* Unified Compact Toolbar inside Main Card */}
+      <div className="shrink-0 space-y-2 border-b border-slate-100 dark:border-zinc-800/80 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Search */}
-          <div className="relative flex-1 min-w-[240px] max-w-md">
+          <div className="relative min-w-[200px] flex-1">
             <Search
               size={13}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
@@ -379,7 +382,7 @@ export function BlogArticlesTable({
                 setPageIndex(0);
               }}
               placeholder="Search titles, authors, keywords..."
-              className="h-8.5 w-full rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] pl-9 pr-12 text-xs text-slate-900 dark:text-zinc-100 outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-slate-400 dark:focus:border-zinc-600 focus:ring-1 focus:ring-slate-400"
+              className="h-8 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-10 text-xs text-slate-900 dark:text-zinc-100 outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-[#111114]"
             />
             <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] px-1.5 py-0.5 text-[9px] font-mono text-slate-400 dark:text-zinc-500">
               ⌘K
@@ -387,9 +390,8 @@ export function BlogArticlesTable({
           </div>
 
           {/* Sorting Dropdown */}
-          <div className="flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-300 shadow-2xs">
+          <div className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs text-slate-700 dark:text-zinc-300">
             <ArrowUpDown size={12} className="text-slate-400 dark:text-zinc-500 shrink-0" />
-            <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">Sort:</span>
             <select
               value={`${sortField}-${sortOrder}`}
               onChange={(e) => {
@@ -411,15 +413,62 @@ export function BlogArticlesTable({
               <option value="reading_time-desc">Read Time (Longest)</option>
             </select>
           </div>
+
+          {/* Inline Pagination Summary */}
+          <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+            <span>
+              <strong className="font-semibold text-slate-800 dark:text-zinc-200">{pagedData.length}</strong> /{" "}
+              {filteredData.length}
+            </span>
+            <select
+              aria-label="Rows per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPageIndex(0);
+              }}
+              className="h-7 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-1.5 text-[11px] text-slate-700 dark:text-zinc-300 outline-none"
+            >
+              <option value={15}>15/pg</option>
+              <option value={25}>25/pg</option>
+              <option value={50}>50/pg</option>
+              <option value={100}>100/pg</option>
+            </select>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={safePageIndex <= 0}
+                onClick={() => setPageIndex(Math.max(0, safePageIndex - 1))}
+                className="h-6.5 w-6.5 p-0 border-slate-200 dark:border-zinc-800"
+                aria-label="Previous page"
+              >
+                <ChevronLeft size={12} />
+              </Button>
+              <span className="min-w-[34px] text-center font-mono text-[10.5px]">
+                {safePageIndex + 1}/{totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={safePageIndex >= totalPages - 1}
+                onClick={() => setPageIndex(Math.min(totalPages - 1, safePageIndex + 1))}
+                className="h-6.5 w-6.5 p-0 border-slate-200 dark:border-zinc-800"
+                aria-label="Next page"
+              >
+                <ChevronRight size={12} />
+              </Button>
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Date Range Filter */}
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5">
+          <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5">
             {[
               { id: "all", label: "Last 3 Months" },
-              { id: "past-month", label: "Past Month (30d)" },
-              { id: "past-week", label: "Past Week (7d)" },
+              { id: "past-month", label: "30d" },
+              { id: "past-week", label: "7d" },
               { id: "today", label: "Today / 24h" },
             ].map((pill) => (
               <button
@@ -429,7 +478,7 @@ export function BlogArticlesTable({
                   setDateFilter(pill.id as any);
                   setPageIndex(0);
                 }}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
                   dateFilter === pill.id
                     ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
                     : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
@@ -441,7 +490,7 @@ export function BlogArticlesTable({
           </div>
 
           {/* Filter Segmented Control */}
-          <div className="flex items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5">
+          <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5">
             {[
               { id: "all", label: `All Feeds (${articles.length})` },
               { id: "competitor", label: "Competitors" },
@@ -455,7 +504,7 @@ export function BlogArticlesTable({
                   setCategoryFilter(pill.id);
                   setPageIndex(0);
                 }}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
                   categoryFilter === pill.id
                     ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)] font-semibold"
                     : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
@@ -468,116 +517,54 @@ export function BlogArticlesTable({
         </div>
       </div>
 
-      {/* High-Density Data Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              {table.getHeaderGroups().map((headerGroup) => (
+      {/* High-Density Scrollable Data Table */}
+      <div className="min-h-0 flex-1 overflow-auto feed-scrollbar">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead className="sticky top-0 z-10">
+            {table.getHeaderGroups().map((headerGroup) => (
+              <tr
+                key={headerGroup.id}
+                className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider"
+              >
+                {headerGroup.headers.map((header) => (
+                  <th
+                    key={header.id}
+                    className="px-3.5 py-2.5 first:pl-4 last:pr-4 select-none"
+                  >
+                    <table.FlexRender header={header} />
+                  </th>
+                ))}
+              </tr>
+            ))}
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
+            {table.getRowModel().rows.length === 0 ? (
+              <tr>
+                <td colSpan={columns.length} className="px-4 py-8 text-center text-xs text-slate-400 dark:text-zinc-500">
+                  No articles found matching your query.
+                </td>
+              </tr>
+            ) : (
+              table.getRowModel().rows.map((row) => (
                 <tr
-                  key={headerGroup.id}
-                  className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider"
+                  key={row.id}
+                  className={`hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors ${
+                    selectedIds.has(row.original.id) ? "bg-[#EEF2FF]/60 dark:bg-indigo-500/15" : ""
+                  }`}
                 >
-                  {headerGroup.headers.map((header) => (
-                    <th
-                      key={header.id}
-                      className="px-3.5 py-3 first:pl-4 last:pr-4 select-none"
+                  {row.getAllCells().map((cell) => (
+                    <td
+                      key={cell.id}
+                      className="px-3.5 py-2.5 first:pl-4 last:pr-4 align-middle"
                     >
-                      <table.FlexRender header={header} />
-                    </th>
+                      <table.FlexRender cell={cell} />
+                    </td>
                   ))}
                 </tr>
-              ))}
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-              {table.getRowModel().rows.length === 0 ? (
-                <tr>
-                  <td colSpan={columns.length} className="px-4 py-8 text-center text-xs text-slate-400 dark:text-zinc-500">
-                    No articles found matching your query.
-                  </td>
-                </tr>
-              ) : (
-                table.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={`hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors ${
-                      selectedIds.has(row.original.id) ? "bg-[#EEF2FF]/60 dark:bg-indigo-500/15" : ""
-                    }`}
-                  >
-                    {row.getAllCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        className="px-3.5 py-3 first:pl-4 last:pr-4 align-middle"
-                      >
-                        <table.FlexRender cell={cell} />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination Bar */}
-        <div className="flex items-center justify-between border-t border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-500 dark:text-zinc-400">
-          <div>
-            Showing{" "}
-            <span className="font-medium text-slate-700 dark:text-zinc-300">
-              {pagedData.length}
-            </span>{" "}
-            of{" "}
-            <span className="font-medium text-slate-700 dark:text-zinc-300">
-              {filteredData.length}
-            </span>{" "}
-            articles
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
-              <span>Per page:</span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPageIndex(0);
-                }}
-                className="rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-zinc-300 outline-none"
-              >
-                <option value={15}>15</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={safePageIndex <= 0}
-                onClick={() => setPageIndex(Math.max(0, safePageIndex - 1))}
-                className="h-7 w-7 p-0 border-slate-200 dark:border-zinc-800"
-                aria-label="Previous page"
-              >
-                <ChevronLeft size={13} />
-              </Button>
-              <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
-                {safePageIndex + 1} / {totalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={safePageIndex >= totalPages - 1}
-                onClick={() => setPageIndex(Math.min(totalPages - 1, safePageIndex + 1))}
-                className="h-7 w-7 p-0 border-slate-200 dark:border-zinc-800"
-                aria-label="Next page"
-              >
-                <ChevronRight size={13} />
-              </Button>
-            </div>
-          </div>
-        </div>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Floating Multi-Select Bottom Action Dock */}
@@ -609,6 +596,6 @@ export function BlogArticlesTable({
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

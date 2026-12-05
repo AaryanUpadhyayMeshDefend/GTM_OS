@@ -13,7 +13,7 @@ import {
 import { TeamCollabPanel } from "@/components/team-collab-panel";
 import { getMatchedKeywords, type MatchMode } from "@/lib/social-search";
 import {
-  ArrowLeft, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Heart, Linkedin,
+  Bookmark, ChevronDown, ChevronLeft, ChevronRight, Heart, Linkedin,
   LoaderCircle, MessageCircle, PenLine, Save, Search, SearchX, Settings2, Tag,
   Trash2, UsersRound,
 } from "lucide-react";
@@ -67,7 +67,7 @@ const designTokens = {
   "--social-radius-pill": "999px",
   "--social-shadow-hover": "0 6px 20px rgb(15 23 42 / 0.06)",
 } as CSSProperties;
-const controlClass = "h-9 rounded-[var(--social-radius-control)] border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs text-slate-700 dark:text-zinc-300 outline-none transition-colors duration-150 hover:border-slate-300 dark:hover:border-zinc-700 focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50";
+const controlClass = "h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-[11.5px] text-slate-700 dark:text-zinc-300 outline-none transition-colors duration-150 hover:border-slate-300 dark:hover:border-zinc-700 focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50";
 const focusClass = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 motion-reduce:transition-none";
 const avatarTones = ["bg-emerald-100 dark:bg-emerald-500/18 text-emerald-800 dark:text-emerald-300", "bg-blue-100 dark:bg-sky-500/18 text-blue-800 dark:text-sky-300", "bg-amber-100 dark:bg-amber-500/18 text-amber-900 dark:text-amber-200", "bg-red-100 dark:bg-rose-500/18 text-red-800 dark:text-rose-300"];
 const legacySavedPostsStorageKey = "meshdefend-social-intelligence-saved";
@@ -470,94 +470,172 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
     }
   }
 
-  return <section style={designTokens} className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-5 text-slate-900 dark:text-zinc-100 sm:px-6">
-    <div className="mx-auto max-w-[1440px]">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/80 dark:border-zinc-800 pb-4">
-        <div>
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-zinc-500 font-medium">
-            <span>Intelligence</span>
-            <span>/</span>
-            <span className="text-slate-600 dark:text-zinc-400">LinkedIn Signals</span>
-          </div>
-          <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">Social Signals</h1>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">{showSaved ? "Your saved LinkedIn posts and notes." : "Browse collected public LinkedIn posts and monitor engagement signals."}</p>
+  return <section style={designTokens} className="flex flex-col bg-[#F9FAFB] dark:bg-[#09090B] px-3 py-2.5 text-slate-900 dark:text-zinc-100 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden">
+    <div className="mx-auto flex w-full max-w-[1620px] min-h-0 flex-1 flex-col gap-2.5">
+      {/* COMPACT SINGLE-ROW EXECUTIVE HEADER (Main Card covers 80%+) */}
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1
+            title={showSaved ? "Your saved LinkedIn posts and notes." : "Browse collected public LinkedIn posts and monitor engagement signals."}
+            className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100"
+          >
+            Social Signals
+          </h1>
+
+          <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 dark:bg-zinc-800 sm:block" />
+
+          <nav aria-label="Social Signals Views" className="flex flex-wrap items-center gap-1 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setShowSaved(false);
+                setPageNumber(1);
+              }}
+              className={`inline-flex h-7.5 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                !showSaved
+                  ? "border-indigo-200/90 bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  : "border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+              }`}
+            >
+              Feed
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowSaved(true);
+                setPageNumber(1);
+              }}
+              className={`inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                showSaved
+                  ? "border-indigo-200/90 bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  : "border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+              }`}
+            >
+              <Bookmark size={12} />
+              <span>Saved ({savedPosts.length})</span>
+            </button>
+          </nav>
+
+          {!showSaved && (
+            <span
+              title={latestScan?.completed_at ? "Last collection " + formatDate(latestScan.completed_at) : undefined}
+              className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 py-0.5 text-[11px] text-slate-500 dark:text-zinc-400"
+            >
+              <span className={`size-1.5 rounded-full ${scanStatus?.scheduleEnabled ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`} />
+              <span>{fetchedCount} loaded · {resultCount} matching</span>
+            </span>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/social-intelligence/create-post" className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-slate-950 dark:bg-white px-3 text-xs font-medium text-white dark:text-zinc-950 transition-colors hover:bg-slate-800 dark:hover:bg-zinc-200 shadow-[0_1px_2px_rgba(15,23,42,0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-2 motion-reduce:transition-none"><PenLine size={13} aria-hidden="true" />Create Post</Link>
-          <Link href="/social-intelligence/tools" className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 hover:text-slate-900 dark:hover:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">Content Workspace</Link>
-          <Link href="/social-intelligence/people-tracker" className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs font-medium text-slate-700 dark:text-zinc-300 transition-colors hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 hover:text-slate-900 dark:hover:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.02)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-2 motion-reduce:transition-none"><UsersRound size={13} aria-hidden="true" className="text-slate-400 dark:text-zinc-500" />People Tracker</Link>
-          <Button variant="outline" onClick={() => { setShowSaved((current) => !current); setPageNumber(1); }} className={"h-8.5 rounded-md border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 text-xs shadow-2xs " + focusClass}>
-            {showSaved ? <ArrowLeft size={13} strokeWidth={1.6} /> : <Bookmark size={13} strokeWidth={1.6} className="text-slate-500 dark:text-zinc-400" />}{showSaved ? "Back to feed" : "Saved posts"}<span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-slate-700 dark:text-zinc-300 font-mono">{savedPosts.length}</span>
-          </Button>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Link href="/social-intelligence/people-tracker" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 transition-colors hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 hover:text-slate-900 dark:hover:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.02)]"><UsersRound size={12.5} aria-hidden="true" className="text-slate-400 dark:text-zinc-500" />People Tracker</Link>
+          <Link href="/social-intelligence/tools" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-900 hover:text-slate-900 dark:hover:text-zinc-100 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">Content Workspace</Link>
           <div className="relative flex" onKeyDown={(event) => { if (event.key === "Escape") setSettingsOpen(false); }} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSettingsOpen(false); }}>
-            <Button variant="outline" size="default" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)} className={"h-8.5 rounded-r-none rounded-l-md border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs shadow-2xs " + focusClass}><Settings2 size={14} strokeWidth={1.5} className="text-slate-500 dark:text-zinc-400" />Settings</Button>
-            <Button variant="outline" size="icon" aria-label="More settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)} className={"h-8.5 w-8 rounded-l-none rounded-r-md border-l-0 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xs " + focusClass}><ChevronDown size={13} strokeWidth={1.5} /></Button>
-            {settingsOpen && <div role="group" aria-label="Social Intelligence settings" className="absolute right-0 top-10 z-30 w-56 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-1 shadow-lg">
+            <Button variant="outline" size="sm" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)} className={"h-8 rounded-r-none rounded-l-md border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs shadow-2xs " + focusClass}><Settings2 size={13} strokeWidth={1.5} className="text-slate-500 dark:text-zinc-400" />Settings</Button>
+            <Button variant="outline" size="icon" aria-label="More settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)} className={"h-8 w-7 rounded-l-none rounded-r-md border-l-0 border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xs " + focusClass}><ChevronDown size={12} strokeWidth={1.5} /></Button>
+            {settingsOpen && <div role="group" aria-label="Social Intelligence settings" className="absolute right-0 top-9 z-30 w-56 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-1 shadow-lg">
               <button type="button" disabled={!watchlists.length} onClick={editCollectionKeywords} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"><Settings2 size={14} aria-hidden="true" />Manage collection keywords</button>
             </div>}
           </div>
+          <Link href="/social-intelligence/create-post" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-950 dark:bg-white px-3 text-xs font-medium text-white dark:text-zinc-950 transition-colors hover:bg-slate-800 dark:hover:bg-zinc-200 shadow-[0_1px_2px_rgba(15,23,42,0.06)]"><PenLine size={12.5} aria-hidden="true" />Create Post</Link>
         </div>
       </header>
 
-      {!showSaved && <form onSubmit={(event) => { event.preventDefault(); void runSearch(); }} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
-        <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <label className="relative min-w-0"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /><input value={keyword} onChange={(event) => setKeyword(event.target.value)} maxLength={300} className={controlClass + " w-full pl-9 placeholder:text-slate-500 dark:placeholder:text-zinc-500"} placeholder="e.g. data, cyber, resilience" aria-label="LinkedIn keywords, separated by commas" /></label>
-          <Button type="submit" disabled={loading} className={"h-9 w-full whitespace-nowrap rounded-[var(--social-radius-control)] bg-[var(--social-brand)] px-3 text-xs text-white hover:bg-[var(--social-brand-hover)] sm:w-auto " + focusClass}>{loading ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" /> : <Search size={14} />}{loading ? "Searching…" : "Search database"}</Button>
-        </div>
-        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          <label className="relative min-w-0"><span className="sr-only">Saved topic list</span><select value={groupKey} onChange={(event) => setGroupKey(event.target.value)} className={controlClass + " w-full appearance-none pr-8"} aria-label="Filter by saved topic list"><option value="all">All topics</option>{watchlists.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select><ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /></label>
-          <label className="relative min-w-0"><span className="sr-only">How keywords should match</span><select value={matchMode} onChange={(event) => setMatchMode(event.target.value as MatchMode)} className={controlClass + " w-full appearance-none pr-8"} aria-label="How keywords should match"><option value="any">Any phrase</option><option value="all">All phrases</option><option value="phrase">Exact phrase</option></select><ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /></label>
-          <label className="relative min-w-0"><span className="sr-only">Sort LinkedIn results</span><select value={sortType} onChange={(event) => { setSortType(event.target.value as SortType); setPageNumber(1); }} className={controlClass + " w-full appearance-none pr-8"} aria-label="Sort LinkedIn results"><option value="date_posted">Newest first</option><option value="likes">Most likes / reactions</option><option value="comments">Most comments</option></select><ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /></label>
-          <label className={"flex h-9 min-w-0 items-center gap-1.5 rounded-[var(--social-radius-control)] border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-sm text-slate-700 dark:text-zinc-300 transition-colors hover:border-slate-300 dark:hover:border-zinc-700 focus-within:ring-2 focus-within:ring-emerald-700 focus-within:ring-offset-1 " + (!availableDateRange.latest ? "cursor-not-allowed opacity-50" : "")}><span className="shrink-0 text-xs text-slate-500 dark:text-zinc-400">From</span><input type="date" value={fromDate} min={availableDateRange.earliest || undefined} max={toDate || availableDateRange.latest || undefined} disabled={!availableDateRange.latest} onChange={(event) => setFromDate(event.target.value)} className="h-full w-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-700 dark:text-zinc-300 outline-none focus:ring-0" aria-label="Start date" /></label>
-          <label className={"flex h-9 min-w-0 items-center gap-1.5 rounded-[var(--social-radius-control)] border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-sm text-slate-700 dark:text-zinc-300 transition-colors hover:border-slate-300 dark:hover:border-zinc-700 focus-within:ring-2 focus-within:ring-emerald-700 focus-within:ring-offset-1 " + (!availableDateRange.latest ? "cursor-not-allowed opacity-50" : "")}><span className="shrink-0 text-xs text-slate-500 dark:text-zinc-400">To</span><input type="date" value={toDate} min={fromDate || availableDateRange.earliest || undefined} max={availableDateRange.latest || undefined} disabled={!availableDateRange.latest} onChange={(event) => setToDate(event.target.value)} className="h-full w-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-700 dark:text-zinc-300 outline-none focus:ring-0" aria-label="End date" /></label>
-          <div className="flex min-w-0 items-center gap-2"><label className="min-w-0 flex-1"><span className="sr-only">Maximum posts to collect, from 1 to 500</span><input type="number" inputMode="numeric" min={1} max={500} step={1} required value={limit} onChange={(event) => { const value = event.currentTarget.valueAsNumber; if (Number.isInteger(value) && value >= 1 && value <= 500) setLimit(value); }} className={controlClass + " w-full text-center"} aria-label="Maximum posts to collect" /></label><span className="shrink-0 text-xs text-slate-600 dark:text-zinc-400">posts</span></div>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" aria-expanded={excludeOpen} aria-controls="social-exclude-filter" onClick={() => setExcludeOpen((open) => !open)} className={"inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 " + focusClass}>
-            Exclude words{excludeKeyword.trim() && <span className="rounded-full bg-slate-200 dark:bg-zinc-700 px-1.5 py-0.5 text-[10px] text-slate-900 dark:text-zinc-100">active</span>}<ChevronDown size={13} className={excludeOpen ? "rotate-180" : ""} aria-hidden="true" />
-          </button>
-          {excludeOpen && <label id="social-exclude-filter" className="min-w-[240px] flex-1"><span className="sr-only">Exclude posts containing these comma-separated phrases</span><input value={excludeKeyword} onChange={(event) => setExcludeKeyword(event.target.value)} maxLength={300} className={controlClass + " w-full placeholder:text-slate-500 dark:placeholder:text-zinc-500"} placeholder="Exclude posts containing e.g. hiring, congratulations" aria-label="Exclude keywords or phrases, separated by commas" /></label>}
-        </div>
-      </form>}
+      {error && <div role="alert" className="shrink-0 rounded-md border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-1.5 text-xs text-rose-800 dark:text-rose-300">{error}</div>}
 
-      {error && <div role="alert" className="mt-3 rounded-md border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-2 text-sm text-rose-800 dark:text-rose-300">{error}</div>}
+      {/* UNIFIED MAIN WORKSPACE CARD (80%+ Viewport Coverage with Internal Scroll) */}
+      <div className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0">
+        {/* Compact Filter + Pagination Controls inside Top of Main Card */}
+        <div className="shrink-0 space-y-2 border-b border-slate-100 dark:border-zinc-800/80 px-3 py-2">
+          {!showSaved ? (
+            <form onSubmit={(event) => { event.preventDefault(); void runSearch(); }} className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="relative min-w-[200px] flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
+                  <input value={keyword} onChange={(event) => setKeyword(event.target.value)} maxLength={300} className="h-8 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-2.5 text-xs text-slate-800 dark:text-zinc-200 outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-[#111114]" placeholder="Search keywords (e.g. data, cyber, resilience)..." aria-label="LinkedIn keywords, separated by commas" />
+                </label>
+                <Button type="submit" disabled={loading} className={"h-8 whitespace-nowrap rounded-lg bg-[var(--social-brand)] px-3 text-xs text-white hover:bg-[var(--social-brand-hover)] " + focusClass}>
+                  {loading ? <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" /> : <Search size={13} />}
+                  {loading ? "Searching…" : "Search"}
+                </Button>
+                <button type="button" aria-expanded={excludeOpen} aria-controls="social-exclude-filter" onClick={() => setExcludeOpen((open) => !open)} className={"inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900 " + focusClass}>
+                  Exclude{excludeKeyword.trim() && <span className="rounded-full bg-slate-200 dark:bg-zinc-700 px-1.5 py-0.2 text-[10px] text-slate-900 dark:text-zinc-100">on</span>}
+                  <ChevronDown size={11} className={excludeOpen ? "rotate-180" : ""} aria-hidden="true" />
+                </button>
+                {filtersActive && <button type="button" onClick={clearFilters} className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:underline px-1">Clear</button>}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2"><span aria-live="polite" className="text-sm font-medium text-slate-800 dark:text-zinc-200">{loading ? "Loading posts" : `${displayPosts.length} ${showSaved ? "saved posts" : "posts shown"}`}</span>{showSaved ? (
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-0.5 text-[11px] font-semibold">
-            <button
-              type="button"
-              onClick={() => void switchSavedScope("team")}
-              className={`cursor-pointer rounded-md px-2.5 py-0.5 transition ${
-                savedScope === "team" ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-              }`}
-            >
-              Team Saved
-            </button>
-            <button
-              type="button"
-              onClick={() => void switchSavedScope("my")}
-              className={`cursor-pointer rounded-md px-2.5 py-0.5 transition ${
-                savedScope === "my" ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-              }`}
-            >
-              My Saved
-            </button>
+                <div className="ml-auto flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                  <span aria-live="polite" className="hidden sm:inline font-medium text-slate-700 dark:text-zinc-300">
+                    {loading ? "Loading…" : `${displayPosts.length} shown`}
+                  </span>
+                  <Button variant="outline" size="icon" disabled={loading || currentResultPage <= 1} onClick={() => setPageNumber((current) => Math.max(1, current - 1))} aria-label="Previous result page" className="size-6.5 border-slate-200 dark:border-zinc-800"><ChevronLeft size={12} /></Button>
+                  <span className="whitespace-nowrap font-mono text-[10.5px]">{currentResultPage}/{resultPageCount}</span>
+                  <Button variant="outline" size="icon" disabled={loading || currentResultPage >= resultPageCount} onClick={() => setPageNumber((current) => Math.min(resultPageCount, current + 1))} aria-label="Next result page" className="size-6.5 border-slate-200 dark:border-zinc-800"><ChevronRight size={12} /></Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-7">
+                <label className="relative min-w-0"><span className="sr-only">Saved topic list</span><select value={groupKey} onChange={(event) => setGroupKey(event.target.value)} className={controlClass + " w-full appearance-none pr-7"} aria-label="Filter by saved topic list"><option value="all">All topics</option>{watchlists.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select><ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /></label>
+                <label className="relative min-w-0"><span className="sr-only">How keywords should match</span><select value={matchMode} onChange={(event) => setMatchMode(event.target.value as MatchMode)} className={controlClass + " w-full appearance-none pr-7"} aria-label="How keywords should match"><option value="any">Any phrase</option><option value="all">All phrases</option><option value="phrase">Exact phrase</option></select><ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /></label>
+                <label className="relative min-w-0"><span className="sr-only">Sort LinkedIn results</span><select value={sortType} onChange={(event) => { setSortType(event.target.value as SortType); setPageNumber(1); }} className={controlClass + " w-full appearance-none pr-7"} aria-label="Sort LinkedIn results"><option value="date_posted">Newest first</option><option value="likes">Most likes</option><option value="comments">Most comments</option></select><ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3 -translate-y-1/2 text-slate-500 dark:text-zinc-400" aria-hidden="true" /></label>
+                <label className={"flex h-7.5 min-w-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-700 dark:text-zinc-300 " + (!availableDateRange.latest ? "cursor-not-allowed opacity-50" : "")}><span className="shrink-0 text-[10.5px] text-slate-400 dark:text-zinc-500">From</span><input type="date" value={fromDate} min={availableDateRange.earliest || undefined} max={toDate || availableDateRange.latest || undefined} disabled={!availableDateRange.latest} onChange={(event) => setFromDate(event.target.value)} className="h-full w-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] outline-none" aria-label="Start date" /></label>
+                <label className={"flex h-7.5 min-w-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-700 dark:text-zinc-300 " + (!availableDateRange.latest ? "cursor-not-allowed opacity-50" : "")}><span className="shrink-0 text-[10.5px] text-slate-400 dark:text-zinc-500">To</span><input type="date" value={toDate} min={fromDate || availableDateRange.earliest || undefined} max={availableDateRange.latest || undefined} disabled={!availableDateRange.latest} onChange={(event) => setToDate(event.target.value)} className="h-full w-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] outline-none" aria-label="End date" /></label>
+                <label className="relative min-w-0"><span className="sr-only">Minimum likes or reactions</span><input type="number" min={0} step={1} value={minLikes} onChange={(event) => { setMinLikes(event.target.value); setPageNumber(1); }} placeholder="Min likes" className={controlClass + " w-full placeholder:text-slate-400 dark:placeholder:text-zinc-500"} aria-label="Minimum likes or reactions" /></label>
+                <div className="flex min-w-0 items-center gap-1.5"><label className="min-w-0 flex-1"><span className="sr-only">Maximum posts to collect, from 1 to 500</span><input type="number" inputMode="numeric" min={1} max={500} step={1} required value={limit} onChange={(event) => { const value = event.currentTarget.valueAsNumber; if (Number.isInteger(value) && value >= 1 && value <= 500) setLimit(value); }} className={controlClass + " w-full text-center"} aria-label="Maximum posts to collect" /></label><span className="shrink-0 text-[11px] text-slate-500 dark:text-zinc-400">posts</span></div>
+              </div>
+
+              {excludeOpen && (
+                <label id="social-exclude-filter" className="block">
+                  <span className="sr-only">Exclude posts containing these comma-separated phrases</span>
+                  <input value={excludeKeyword} onChange={(event) => setExcludeKeyword(event.target.value)} maxLength={300} className={controlClass + " w-full placeholder:text-slate-400 dark:placeholder:text-zinc-500"} placeholder="Exclude posts containing e.g. hiring, congratulations" aria-label="Exclude keywords or phrases, separated by commas" />
+                </label>
+              )}
+            </form>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span aria-live="polite" className="font-semibold text-slate-800 dark:text-zinc-200">
+                  {loading ? "Loading…" : `${displayPosts.length} saved posts`}
+                </span>
+                <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => void switchSavedScope("team")}
+                    className={`cursor-pointer rounded-md px-2.5 py-0.5 transition ${
+                      savedScope === "team" ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    Team Saved
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void switchSavedScope("my")}
+                    className={`cursor-pointer rounded-md px-2.5 py-0.5 transition ${
+                      savedScope === "my" ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-950" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    My Saved
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                <Button variant="outline" size="icon" disabled={loading || currentResultPage <= 1} onClick={() => setPageNumber((current) => Math.max(1, current - 1))} aria-label="Previous result page" className="size-6.5 border-slate-200 dark:border-zinc-800"><ChevronLeft size={12} /></Button>
+                <span className="whitespace-nowrap font-mono text-[10.5px]">{currentResultPage}/{resultPageCount}</span>
+                <Button variant="outline" size="icon" disabled={loading || currentResultPage >= resultPageCount} onClick={() => setPageNumber((current) => Math.min(resultPageCount, current + 1))} aria-label="Next result page" className="size-6.5 border-slate-200 dark:border-zinc-800"><ChevronRight size={12} /></Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* SCROLLABLE FEED GRID FILLING REMAINING CARD HEIGHT */}
+        <div className="min-h-0 flex-1 overflow-auto feed-scrollbar bg-[#FAFAFB]/70 dark:bg-[#0D0D11] p-3">
+          <div aria-busy={loading} className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {loading ? Array.from({ length: 4 }, (_, index) => <PostSkeleton key={index} />) : pagePosts.length ? pagePosts.map((post) => <SocialPostCard key={post.id} post={post} note={showSaved ? savedPosts.find((item) => item.post.id === post.id)?.note : undefined} searchKeyword={searchedKeyword || post.keyword || (searchedGroupKey !== "all" ? watchlists.find((item) => item.key === searchedGroupKey)?.terms.join(", ") ?? "" : "")} searchMode={searchedMatchMode} saved={savedIds.has(post.id)} expanded={expanded.includes(post.id)} deleting={deletingPostId === post.id} locksMap={locksMap} onToggleSaved={() => { if (savedIds.has(post.id)) void removeSaved(post.id); else { setPostToSave(post); setSaveNote(""); setSaveError(""); } }} onToggleExpanded={() => toggleExpanded(post.id)} onDelete={!showSaved ? () => void deleteFeedPost(post.id) : undefined} />) : <div className="col-span-full flex min-h-[260px] flex-col items-center justify-center rounded-[var(--social-radius-card)] border border-dashed border-slate-300 dark:border-zinc-700 bg-white dark:bg-[#111114] p-6 text-center">
+              <span className="mb-3 grid size-10 place-items-center rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400"><SearchX size={18} aria-hidden="true" /></span><h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">{showSaved ? "No saved posts yet" : posts.length ? "No posts match these filters" : searchedKeyword ? `No posts found for “${searchedKeyword}”` : "No collected posts match this view"}</h2><p className="mt-1 text-xs text-slate-600 dark:text-zinc-400">{showSaved ? "Save a post with the bookmark icon to keep a copy here and add a note." : posts.length ? "Clear the result filters or try another search." : resultCount > 0 ? `The database has ${resultCount} matches, but none were loaded for this selection. Increase the database result limit.` : searchedKeyword || searchedGroupKey !== "all" ? "Try a different phrase or topic group. Search only reads posts collected by the daily scan." : "Posts will appear here after the scheduled collector stores them in PostgreSQL."}</p>{!showSaved && posts.length > 0 && filtersActive && <Button variant="outline" size="sm" onClick={clearFilters} className={"mt-4 h-9 " + focusClass}>Clear filters</Button>}
+            </div>}
           </div>
-        ) : <><span className="rounded-[var(--social-radius-pill)] border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-900 dark:text-emerald-200">Database</span><span className="text-xs text-slate-600 dark:text-zinc-400">{fetchedCount} loaded · {resultCount} matching</span><span className="hidden text-xs text-slate-600 dark:text-zinc-400 sm:inline">{latestScan?.completed_at ? "Last collection " + formatDate(latestScan.completed_at) : ""}</span><span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${scanStatus?.scheduleEnabled ? "border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 text-blue-800 dark:text-sky-300" : "border-slate-300 dark:border-zinc-700 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300"}`}>{scanStatus?.scheduleEnabled ? "Daily scan on" : "Daily scan paused"}</span></>}</div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!showSaved && <>
-            <label className="relative"><span className="sr-only">Minimum likes or reactions</span><input type="number" min={0} step={1} value={minLikes} onChange={(event) => { setMinLikes(event.target.value); setPageNumber(1); }} placeholder="Min likes / reactions" className={controlClass + " w-[138px] placeholder:text-slate-500 dark:placeholder:text-zinc-500"} aria-label="Minimum likes or reactions" /></label>
-            {filtersActive && <button type="button" onClick={clearFilters} className={"text-xs font-medium text-emerald-800 dark:text-emerald-300 underline-offset-4 hover:underline " + focusClass}>Clear filters</button>}
-          </>}
-          <div className="flex items-center gap-1 text-xs text-slate-600 dark:text-zinc-400"><Button variant="outline" size="icon" disabled={loading || currentResultPage <= 1} onClick={() => setPageNumber((current) => Math.max(1, current - 1))} aria-label="Previous result page" className={"size-8 " + focusClass}><ChevronLeft size={14} /></Button><span className="whitespace-nowrap px-1">Page {currentResultPage} / {resultPageCount}</span><Button variant="outline" size="icon" disabled={loading || currentResultPage >= resultPageCount} onClick={() => setPageNumber((current) => Math.min(resultPageCount, current + 1))} aria-label="Next result page" className={"size-8 " + focusClass}><ChevronRight size={14} /></Button></div>
         </div>
-      </div>
-
-      <div aria-busy={loading} className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
-        {loading ? Array.from({ length: 4 }, (_, index) => <PostSkeleton key={index} />) : pagePosts.length ? pagePosts.map((post) => <SocialPostCard key={post.id} post={post} note={showSaved ? savedPosts.find((item) => item.post.id === post.id)?.note : undefined} searchKeyword={searchedKeyword || post.keyword || (searchedGroupKey !== "all" ? watchlists.find((item) => item.key === searchedGroupKey)?.terms.join(", ") ?? "" : "")} searchMode={searchedMatchMode} saved={savedIds.has(post.id)} expanded={expanded.includes(post.id)} deleting={deletingPostId === post.id} locksMap={locksMap} onToggleSaved={() => { if (savedIds.has(post.id)) void removeSaved(post.id); else { setPostToSave(post); setSaveNote(""); setSaveError(""); } }} onToggleExpanded={() => toggleExpanded(post.id)} onDelete={!showSaved ? () => void deleteFeedPost(post.id) : undefined} />) : <div className="col-span-full flex min-h-[260px] flex-col items-center justify-center rounded-[var(--social-radius-card)] border border-dashed border-slate-300 dark:border-zinc-700 bg-white dark:bg-[#111114] p-6 text-center">
-          <span className="mb-3 grid size-10 place-items-center rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400"><SearchX size={18} aria-hidden="true" /></span><h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">{showSaved ? "No saved posts yet" : posts.length ? "No posts match these filters" : searchedKeyword ? `No posts found for “${searchedKeyword}”` : "No collected posts match this view"}</h2><p className="mt-1 text-xs text-slate-600 dark:text-zinc-400">{showSaved ? "Save a post with the bookmark icon to keep a copy here and add a note." : posts.length ? "Clear the result filters or try another search." : resultCount > 0 ? `The database has ${resultCount} matches, but none were loaded for this selection. Increase the database result limit.` : searchedKeyword || searchedGroupKey !== "all" ? "Try a different phrase or topic group. Search only reads posts collected by the daily scan." : "Posts will appear here after the scheduled collector stores them in PostgreSQL."}</p>{!showSaved && posts.length > 0 && filtersActive && <Button variant="outline" size="sm" onClick={clearFilters} className={"mt-4 h-9 " + focusClass}>Clear filters</Button>}
-        </div>}
       </div>
     </div>
     <DialogPrimitive.Root open={Boolean(postToSave)} onOpenChange={(open) => { if (!open) { setPostToSave(null); setSaveError(""); } }}>

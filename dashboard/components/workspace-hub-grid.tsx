@@ -11,13 +11,27 @@ export type HubCardItem = {
   logo: ReactNode;
 };
 
-type WorkspaceHubGridProps = {
+export type WorkspaceHubSection = {
+  id?: string;
   title: string;
   subtitle: string;
   ariaLabel: string;
   items: HubCardItem[];
   onCardClick?: (card: HubCardItem) => void;
 };
+
+type WorkspaceHubGridProps =
+  | {
+      sections: WorkspaceHubSection[];
+      title?: never;
+      subtitle?: never;
+      ariaLabel?: never;
+      items?: never;
+      onCardClick?: never;
+    }
+  | (WorkspaceHubSection & {
+      sections?: never;
+    });
 
 export function HubSparkle({
   cx,
@@ -65,44 +79,56 @@ function HubCardInner({ card }: { card: HubCardItem }) {
   );
 }
 
-export function WorkspaceHubGrid({
-  title,
-  subtitle,
-  ariaLabel,
-  items,
-  onCardClick,
-}: WorkspaceHubGridProps) {
+export function WorkspaceHubGrid(props: WorkspaceHubGridProps) {
+  const sections: WorkspaceHubSection[] = props.sections ?? [
+    {
+      id: props.id,
+      title: props.title,
+      subtitle: props.subtitle,
+      ariaLabel: props.ariaLabel,
+      items: props.items,
+      onCardClick: props.onCardClick,
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-[#F9FAFB] px-4 py-4 dark:bg-[#09090B] sm:px-6 sm:py-5 lg:px-8">
-      <div className="mx-auto max-w-[1080px] space-y-4">
-        <header className="space-y-0.5 border-b border-slate-200/80 pb-3 dark:border-zinc-800/85">
-          <h1 className="text-[20px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
-            {title}
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-zinc-400">{subtitle}</p>
-        </header>
+      <div className="mx-auto max-w-[1080px] space-y-8">
+        {sections.map((section, index) => {
+          const HeadingTag = index === 0 ? "h1" : "h2";
+          return (
+            <div key={section.id ?? section.title} id={section.id} className="space-y-4">
+              <header className="space-y-0.5 border-b border-slate-200/80 pb-3 dark:border-zinc-800/85">
+                <HeadingTag className="text-[20px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+                  {section.title}
+                </HeadingTag>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">{section.subtitle}</p>
+              </header>
 
-        <section
-          aria-label={ariaLabel}
-          className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
-        >
-          {items.map((card) =>
-            onCardClick && !card.href.startsWith("/") ? (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => onCardClick(card)}
-                className={`${CARD_CLASS} cursor-pointer`}
+              <section
+                aria-label={section.ariaLabel}
+                className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
               >
-                <HubCardInner card={card} />
-              </button>
-            ) : (
-              <Link key={card.id} href={card.href} className={CARD_CLASS}>
-                <HubCardInner card={card} />
-              </Link>
-            ),
-          )}
-        </section>
+                {section.items.map((card) =>
+                  section.onCardClick && !card.href.startsWith("/") ? (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => section.onCardClick?.(card)}
+                      className={`${CARD_CLASS} cursor-pointer`}
+                    >
+                      <HubCardInner card={card} />
+                    </button>
+                  ) : (
+                    <Link key={card.id} href={card.href} className={CARD_CLASS}>
+                      <HubCardInner card={card} />
+                    </Link>
+                  ),
+                )}
+              </section>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

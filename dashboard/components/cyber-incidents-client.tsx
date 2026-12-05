@@ -772,31 +772,67 @@ export function CyberIncidentsClient() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-4">
-        {/* EXECUTIVE HEADER (Preserves Cyber Incidents name, Export, Refresh & Config) */}
-        <header className="flex flex-col gap-3 border-b border-slate-200/75 dark:border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100">Incidents</h1>
-            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              Evidence-backed cyber disruption &amp; resilience GTM work queue.
-            </p>
+    <div className="flex flex-col bg-[#F9FAFB] dark:bg-[#09090B] px-3 py-2.5 sm:px-5 sm:py-3 lg:h-screen lg:overflow-hidden">
+      <div className="mx-auto flex w-full max-w-[1620px] min-h-0 flex-1 flex-col gap-2.5">
+        {/* COMPACT SINGLE-ROW EXECUTIVE HEADER (Main Card covers 80%+) */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1
+              title="Evidence-backed cyber disruption & resilience GTM work queue."
+              className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100"
+            >
+              Incidents
+            </h1>
+
+            <span aria-hidden="true" className="hidden h-4 w-px bg-slate-200 dark:bg-zinc-800 sm:block" />
+
+            <nav className="flex flex-wrap items-center gap-1 text-xs" aria-label="Cyber Incidents Sections">
+              {[
+                { id: "incidents", label: "Incidents" },
+                { id: "saved", label: `Saved (${telemetry.savedCount})` },
+                { id: "vulns", label: "Vulns & Advisories", title: "Vulnerabilities & Advisories" },
+                { id: "reports", label: "Threat Reports" },
+                { id: "sources", label: `Sources (${telemetry.sourcesHealthy}/${telemetry.sourcesActive})` },
+              ].map((t) => {
+                const active = subTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={t.title}
+                    onClick={() => {
+                      setSubTab(t.id as ActiveSubTab);
+                      setCurrentPage(1);
+                      setCheckedIds(new Set());
+                    }}
+                    className={`inline-flex h-7.5 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-indigo-200/90 bg-[#EEF2FF] text-[#4F46E5] dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        : "border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               role="switch"
               aria-checked={autoRefreshBrief}
               onClick={toggleAutoRefreshBrief}
               title="Automatically analyze sources and refresh brief whenever an incident is opened"
-              className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors ${
                 autoRefreshBrief
                   ? "border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/80 dark:bg-indigo-500/15 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/25"
                   : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-900"
               }`}
             >
-              <span>Auto Refresh Brief</span>
+              <span className="hidden xl:inline">Auto Brief</span>
+              <span className="xl:hidden">Auto</span>
               <span
                 className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                   autoRefreshBrief ? "bg-indigo-600" : "bg-slate-300 dark:bg-zinc-700"
@@ -813,19 +849,19 @@ export function CyberIncidentsClient() {
               variant="outline"
               size="sm"
               onClick={() => setConfigModalOpen(true)}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
             >
-              <Settings2 size={14} /> Registry &amp; Config
+              <Settings2 size={13} /> Config
             </Button>
             <Button
               variant="outline"
               size="sm"
               onClick={handleRefreshFeed}
               disabled={refreshingFeed}
-              className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+              className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
             >
-              {refreshingFeed ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-              Refresh Feed
+              {refreshingFeed ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+              Refresh
             </Button>
 
             {/* Export CSV Type & Scope Selector */}
@@ -835,9 +871,9 @@ export function CyberIncidentsClient() {
                 size="sm"
                 onClick={() => setExportMenuOpen((v) => !v)}
                 disabled={exporting}
-                className="gap-1.5 bg-white dark:bg-[#111114] text-xs"
+                className="h-8 gap-1.5 bg-white dark:bg-[#111114] px-2.5 text-xs"
               >
-                {exporting ? <LoaderCircle size={14} className="animate-spin" /> : <Download size={14} />}
+                {exporting ? <LoaderCircle size={13} className="animate-spin" /> : <Download size={13} />}
                 Export CSV
                 <ChevronDown size={12} />
               </Button>
@@ -892,80 +928,87 @@ export function CyberIncidentsClient() {
               size="sm"
               onClick={handleSyncLast24h}
               disabled={syncing24h}
-              className="gap-1.5 bg-slate-950 dark:bg-white text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
+              className="h-8 gap-1.5 bg-slate-950 dark:bg-white px-3 text-xs text-white dark:text-zinc-950 hover:bg-slate-800 dark:hover:bg-zinc-200"
             >
-              {syncing24h ? <LoaderCircle size={14} className="animate-spin" /> : <Clock size={14} />}
-              Last 24h Sync
+              {syncing24h ? <LoaderCircle size={13} className="animate-spin" /> : <Clock size={13} />}
+              24h Sync
             </Button>
           </div>
         </header>
 
-        {/* CLICKABLE CANONICAL WORKSPACE COUNTERS */}
+        {/* COMPACT 1-LINE WORK QUEUE COUNTERS */}
         <section
           aria-label="Work Queue Summary Counters"
-          className="grid grid-cols-2 gap-2.5 lg:grid-cols-4"
+          className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4"
         >
           <button
             type="button"
             onClick={() => switchQueueView("outreach_ready")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-emerald-400 ${
-              subTab === "incidents" && queueView === "outreach_ready" ? "border-emerald-600 ring-1 ring-emerald-500/30" : "border-slate-200 dark:border-zinc-800"
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-emerald-400 ${
+              subTab === "incidents" && queueView === "outreach_ready"
+                ? "border-emerald-600 ring-1 ring-emerald-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Outreach ready (distinct accounts)</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-emerald-800 dark:text-emerald-300">
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Outreach ready</span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-emerald-800 dark:text-emerald-300">
                 {(telemetry.outreachReadyDistinctAccounts ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                {telemetry.outreachReadyIncidents ?? 0} incidents
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">
+                {telemetry.outreachReadyIncidents ?? 0} inc
               </span>
-            </div>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => switchQueueView("research")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-amber-400 ${
-              subTab === "incidents" && queueView === "research" ? "border-amber-600 ring-1 ring-amber-500/30" : "border-slate-200 dark:border-zinc-800"
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-amber-400 ${
+              subTab === "incidents" && queueView === "research"
+                ? "border-amber-600 ring-1 ring-amber-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Research needed</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-amber-800 dark:text-amber-300">
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Research needed</span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-amber-800 dark:text-amber-300">
                 {(telemetry.researchNeededCount ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">Verify entity/route/impact</span>
-            </div>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => switchQueueView("monitor_deferred")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-sky-400 ${
-              subTab === "incidents" && queueView === "monitor_deferred" ? "border-sky-600 ring-1 ring-sky-500/30" : "border-slate-200 dark:border-zinc-800"
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-sky-400 ${
+              subTab === "incidents" && queueView === "monitor_deferred"
+                ? "border-sky-600 ring-1 ring-sky-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Monitoring &amp; deferred</div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-slate-900 dark:text-zinc-100">
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">Monitor &amp; defer</span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-zinc-100">
                 {((telemetry.monitoringCount ?? 0) + (telemetry.deferredCount ?? 0)).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                {telemetry.monitoringCount ?? 0} monitor · {telemetry.deferredCount ?? 0} defer
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">
+                {telemetry.monitoringCount ?? 0}m · {telemetry.deferredCount ?? 0}d
               </span>
-            </div>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => switchQueueView("recent_updates")}
-            className={`rounded-xl border bg-white dark:bg-[#111114] p-3 text-left transition-all hover:border-indigo-400 ${
-              subTab === "incidents" && queueView === "recent_updates" ? "border-indigo-600 ring-1 ring-indigo-500/30" : "border-slate-200 dark:border-zinc-800"
+            className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-indigo-400 ${
+              subTab === "incidents" && queueView === "recent_updates"
+                ? "border-indigo-600 ring-1 ring-indigo-500/30"
+                : "border-slate-200/85 dark:border-zinc-800"
             }`}
           >
-            <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-              Material updates (
+            <span className="truncate text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+              Updates (
               {timeMode === "all" || timeMode === "24h"
                 ? "24h"
                 : timeMode === "7d"
@@ -980,52 +1023,22 @@ export function CyberIncidentsClient() {
                           ? "180+d"
                           : "range"}
               )
-            </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-semibold text-indigo-900 dark:text-indigo-200">
+            </span>
+            <span className="flex shrink-0 items-baseline gap-1.5">
+              <span className="text-sm font-semibold tabular-nums text-indigo-900 dark:text-indigo-200">
                 {(telemetry.materialUpdates24h ?? 0).toLocaleString()}
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                {telemetry.unreadMaterialUpdatesTotal ?? 0} unread for me
+              <span className="hidden xl:inline text-[10px] text-slate-400 dark:text-zinc-500">
+                {telemetry.unreadMaterialUpdatesTotal ?? 0} unread
               </span>
-            </div>
+            </span>
           </button>
         </section>
-
-        {/* SECONDARY CONTEXT LINE + TABS */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800 pb-0">
-          <nav className="flex flex-wrap gap-1 text-xs" aria-label="Cyber Incidents Sections">
-            {[
-              { id: "incidents", label: "Incidents" },
-              { id: "saved", label: `Saved (${telemetry.savedCount})` },
-              { id: "vulns", label: "Vulnerabilities & Advisories" },
-              { id: "reports", label: "Threat Reports" },
-              { id: "sources", label: `Sources (${telemetry.sourcesHealthy}/${telemetry.sourcesActive})` },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setSubTab(t.id as ActiveSubTab);
-                  setCurrentPage(1);
-                  setCheckedIds(new Set());
-                }}
-                className={`border-b-2 px-3.5 py-2.5 font-medium transition-colors ${
-                  subTab === t.id
-                    ? "border-slate-900 text-slate-900 dark:text-zinc-100"
-                    : "border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
 
         {notice?.kind === "error" && (
           <div
             role="status"
-            className="flex items-center justify-between rounded-lg border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-300"
+            className="flex shrink-0 items-center justify-between rounded-lg border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-1.5 text-xs text-rose-800 dark:text-rose-300"
           >
             <span>{notice.text}</span>
             <button type="button" onClick={() => setNotice(null)} className="ml-3 font-semibold">
@@ -1034,73 +1047,129 @@ export function CyberIncidentsClient() {
           </div>
         )}
 
+        {/* MAIN WORKSPACE CARD (80%+ Viewport Coverage with Internal Scroll) */}
         {subTab !== "sources" ? (
-          <div className="space-y-3">
-            {/* QUEUE VIEW SHORTCUTS (within Incidents tab) */}
-            {subTab === "incidents" && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                {[
-                  { id: "qualified", label: "Qualified" },
-                  { id: "outreach_ready", label: "Outreach ready" },
-                  { id: "research", label: "Research" },
-                  { id: "monitor_deferred", label: "Monitor & deferred" },
-                  { id: "recent_updates", label: "Recent updates" },
-                  { id: "all", label: "All" },
-                  { id: "archived", label: "Archived" },
-                ].map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => switchQueueView(v.id as QueueView)}
-                    className={`rounded-full border px-3 py-1 font-medium transition-colors ${
-                      queueView === v.id
-                        ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
-                        : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
-                    }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-            )}
+          <section
+            aria-label="Cyber incidents work queue"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
+            {/* Unified Compact Filter + Queue Strip inside Main Card */}
+            <div className="shrink-0 space-y-2 border-b border-slate-100 dark:border-zinc-800/80 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {subTab === "incidents" && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[
+                      { id: "qualified", label: "Qualified" },
+                      { id: "outreach_ready", label: "Outreach ready" },
+                      { id: "research", label: "Research" },
+                      { id: "monitor_deferred", label: "Monitor & deferred" },
+                      { id: "recent_updates", label: "Recent updates" },
+                      { id: "all", label: "All" },
+                      { id: "archived", label: "Archived" },
+                    ].map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => switchQueueView(v.id as QueueView)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                          queueView === v.id
+                            ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                            : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        {v.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-            {subTab === "saved" && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-medium text-slate-600 dark:text-zinc-400">Bookmark scope:</span>
-                {(["team", "my"] as const).map((sc) => (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() => {
-                      setSavedScope(sc);
-                      setCurrentPage(1);
-                    }}
-                    className={`rounded-full border px-3 py-1 font-medium ${
-                      savedScope === sc
-                        ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
-                        : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300"
-                    }`}
-                  >
-                    {sc === "team" ? "Team Shared + Mine" : "My Bookmarks Only"}
-                  </button>
-                ))}
-              </div>
-            )}
+                {subTab === "saved" && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">Scope:</span>
+                    {(["team", "my"] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => {
+                          setSavedScope(sc);
+                          setCurrentPage(1);
+                        }}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                          savedScope === sc
+                            ? "border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-zinc-950"
+                            : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-slate-700 dark:text-zinc-300"
+                        }`}
+                      >
+                        {sc === "team" ? "Team Shared + Mine" : "My Bookmarks Only"}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-            {/* FILTER BAR */}
-            <div className="space-y-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[220px] flex-1">
-                  <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400 dark:text-zinc-500" />
+                {incidents.length > 0 && (
+                  <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                    <span>
+                      <strong className="font-semibold text-slate-900 dark:text-zinc-100">
+                        {pageStart.toLocaleString()}–{pageEnd.toLocaleString()}
+                      </strong>{" "}
+                      / {totalCount.toLocaleString()}
+                    </span>
+                    {totalPages > 1 && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => goToPage(safePage - 1)}
+                          disabled={safePage <= 1}
+                          aria-label="Previous page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
+                        >
+                          <ChevronLeft size={12} />
+                        </button>
+                        {buildPageNumbers(safePage, totalPages).map((item, i) =>
+                          item === "ellipsis" ? (
+                            <span key={`el-${i}`} className="px-0.5 text-slate-400 dark:text-zinc-500">…</span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => goToPage(item)}
+                              className={`grid h-6.5 min-w-6.5 place-items-center rounded-md px-1 text-[11px] font-medium ${
+                                item === safePage
+                                  ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
+                                  : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+                              }`}
+                            >
+                              {item}
+                            </button>
+                          ),
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => goToPage(safePage + 1)}
+                          disabled={safePage >= totalPages}
+                          aria-label="Next page"
+                          className="grid size-6.5 place-items-center rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
+                        >
+                          <ChevronRight size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="relative min-w-[200px] flex-1">
+                  <Search size={13} className="absolute left-2.5 top-2 text-slate-400 dark:text-zinc-500" />
                   <input
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
                       setCurrentPage(1);
                     }}
-                    placeholder="Search company, domain/alias, affected service, or summary..."
+                    placeholder="Search company, alias, affected service, or summary..."
                     aria-label="Search cyber incidents"
-                    className="h-8 w-full rounded-lg border border-slate-200 dark:border-zinc-800 pl-8 pr-3 text-xs focus:border-slate-900 focus:outline-none"
+                    className="h-7.5 w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#17171B] pl-8 pr-2.5 text-xs focus:border-indigo-500 focus:bg-white dark:focus:bg-[#111114] focus:outline-none"
                   />
                 </div>
 
@@ -1111,7 +1180,7 @@ export function CyberIncidentsClient() {
                     setTimeMode(e.target.value as any);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-800 dark:text-zinc-200"
                 >
                   <option value="all">Date: All Time</option>
                   <option value="24h">Last 24 Hours</option>
@@ -1130,7 +1199,7 @@ export function CyberIncidentsClient() {
                     setCountry(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-800 dark:text-zinc-200"
                 >
                   {COUNTRY_OPTIONS.map((c) => (
                     <option key={c.value} value={c.value}>{c.label}</option>
@@ -1144,7 +1213,7 @@ export function CyberIncidentsClient() {
                     setRelevanceFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-800 dark:text-zinc-200"
                 >
                   <option value="ALL">All Relevance</option>
                   <option value="HIGH">High Current Fit</option>
@@ -1160,7 +1229,7 @@ export function CyberIncidentsClient() {
                     setRecoveryFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-800 dark:text-zinc-200"
                 >
                   <option value="ALL">All Recovery States</option>
                   <option value="ACTIVE_DISRUPTION">Active Disruption</option>
@@ -1178,7 +1247,7 @@ export function CyberIncidentsClient() {
                     setSortOrder(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs text-slate-800 dark:text-zinc-200"
+                  className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px] text-slate-800 dark:text-zinc-200"
                 >
                   <option value="priority">Sort: Priority Queue</option>
                   <option value="material_update">Sort: Latest Material Update</option>
@@ -1192,12 +1261,12 @@ export function CyberIncidentsClient() {
                   size="sm"
                   variant="outline"
                   onClick={() => setShowMoreFilters((v) => !v)}
-                  className="h-8 gap-1.5 text-xs"
+                  className="h-7.5 gap-1 px-2 text-[11.5px]"
                 >
-                  <SlidersHorizontal size={13} />
-                  More filters
+                  <SlidersHorizontal size={12} />
+                  More
                   {activeFilterCount > 0 && (
-                    <span className="rounded-full bg-slate-900 dark:bg-white px-1.5 py-0.5 text-[10px] font-semibold text-white dark:text-zinc-950">
+                    <span className="rounded-full bg-slate-900 dark:bg-white px-1.5 py-0.2 text-[10px] font-semibold text-white dark:text-zinc-950">
                       {activeFilterCount}
                     </span>
                   )}
@@ -1207,9 +1276,9 @@ export function CyberIncidentsClient() {
                   <button
                     type="button"
                     onClick={clearAllFilters}
-                    className="text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:underline"
+                    className="text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:underline"
                   >
-                    Clear all
+                    Clear
                   </button>
                 )}
               </div>
@@ -1225,7 +1294,7 @@ export function CyberIncidentsClient() {
                       setFromDate(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs"
                   />
                   <span className="text-slate-400 dark:text-zinc-500">to</span>
                   <input
@@ -1236,7 +1305,7 @@ export function CyberIncidentsClient() {
                       setToDate(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs"
                   />
                   <select
                     aria-label="Custom date field selector"
@@ -1245,7 +1314,7 @@ export function CyberIncidentsClient() {
                       setDateField(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="material_update">By Material Update</option>
                     <option value="disclosure">By First Disclosure</option>
@@ -1256,7 +1325,7 @@ export function CyberIncidentsClient() {
               )}
 
               {showMoreFilters && (
-                <div className="grid gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-2.5 sm:grid-cols-4 lg:grid-cols-5">
+                <div className="grid gap-2 border-t border-slate-100 dark:border-zinc-800/70 pt-2 sm:grid-cols-4">
                   <select
                     aria-label="Priority filter"
                     value={priorityFilter}
@@ -1264,7 +1333,7 @@ export function CyberIncidentsClient() {
                       setPriorityFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="ALL">All Priorities</option>
                     <option value="P1">P1</option>
@@ -1281,7 +1350,7 @@ export function CyberIncidentsClient() {
                       setActionFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="ALL">All Next Actions</option>
                     <option value="OUTREACH_READY">Outreach ready</option>
@@ -1299,7 +1368,7 @@ export function CyberIncidentsClient() {
                       setOwnerFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="ALL">Any Owner</option>
                     <option value="UNCLAIMED">Unclaimed Only</option>
@@ -1314,7 +1383,7 @@ export function CyberIncidentsClient() {
                       setDateField(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                    className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                   >
                     <option value="material_update">Date: Material Update</option>
                     <option value="disclosure">Date: First Disclosure</option>
@@ -1323,84 +1392,84 @@ export function CyberIncidentsClient() {
                   </select>
                 </div>
               )}
+
+              {/* BULK OPERATIONS BAR (Permitted actions only) */}
+              {checkedIds.size > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-900 dark:border-zinc-700 bg-slate-900 dark:bg-zinc-800 px-3 py-1.5 text-xs text-white">
+                  <span className="font-medium">{checkedIds.size} selected</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkAction("save")}
+                      className="h-7 text-[11px]"
+                    >
+                      Save to Team
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkAction("assign")}
+                      className="h-7 text-[11px]"
+                    >
+                      Assign to Me
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkAction("recompute")}
+                      className="h-7 text-[11px]"
+                    >
+                      Recompute Gates
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkAction(queueView === "archived" ? "unarchive" : "archive")}
+                      className="h-7 text-[11px]"
+                    >
+                      {queueView === "archived" ? "Restore" : "Archive"}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckedIds(new Set())}
+                      className="ml-1 text-slate-300 dark:text-zinc-400 hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* BULK OPERATIONS BAR (Permitted actions only: never bulk approve/send) */}
-            {checkedIds.size > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-900 dark:border-zinc-700 bg-slate-900 dark:bg-zinc-800 px-4 py-2 text-xs text-white">
-                <span className="font-medium">{checkedIds.size} selected</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={bulkBusy}
-                    onClick={() => void handleBulkAction("save")}
-                    className="h-7 text-[11px]"
-                  >
-                    Save to Team
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={bulkBusy}
-                    onClick={() => void handleBulkAction("assign")}
-                    className="h-7 text-[11px]"
-                  >
-                    Assign to Me
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={bulkBusy}
-                    onClick={() => void handleBulkAction("recompute")}
-                    className="h-7 text-[11px]"
-                  >
-                    Recompute Gates
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={bulkBusy}
-                    onClick={() => void handleBulkAction(queueView === "archived" ? "unarchive" : "archive")}
-                    className="h-7 text-[11px]"
-                  >
-                    {queueView === "archived" ? "Restore" : "Archive"}
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={() => setCheckedIds(new Set())}
-                    className="ml-2 text-slate-300 dark:text-zinc-600 hover:text-white"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* WORK QUEUE TABLE (Bounded responsive container; opens Slide-Over Drawer so 7 columns never crush at 1366x768) */}
+            {/* WORK QUEUE TABLE FILLING REMAINING CARD HEIGHT */}
             {loading && incidents.length === 0 ? (
-              <div className="space-y-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
+              <div className="space-y-2 p-4">
                 {Array.from({ length: 6 }).map((_, idx) => (
                   <div key={idx} className="h-12 animate-pulse rounded-lg bg-slate-100 dark:bg-zinc-800" />
                 ))}
               </div>
             ) : loadError ? (
-              <div className="rounded-xl border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 p-6 text-center text-xs text-rose-900 dark:text-rose-200">
-                <AlertCircle size={22} className="mx-auto mb-2 text-rose-600 dark:text-rose-400" />
+              <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-rose-900 dark:text-rose-200">
+                <AlertCircle size={22} className="mb-2 text-rose-600 dark:text-rose-400" />
                 <div className="font-semibold">{loadError}</div>
                 <Button size="sm" variant="outline" onClick={() => void loadData()} className="mt-3 bg-white dark:bg-[#111114]">
                   Retry
                 </Button>
               </div>
             ) : incidents.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-10 text-center text-xs">
+              <div className="flex flex-1 flex-col items-center justify-center p-10 text-center text-xs">
                 <ShieldAlert size={28} className="mx-auto text-slate-300 dark:text-zinc-600" />
                 <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-zinc-200">
                   No incidents in this view ({subTab === "incidents" ? queueView.replace(/_/g, " ") : subTab})
                 </p>
                 <p className="mx-auto mt-1 max-w-md text-slate-500 dark:text-zinc-400">
                   {queueView === "qualified" && (telemetry.unclassifiedCount ?? 0) > 0
-                    ? "Historical incidents are awaiting qualification backfill, or try switching to 'All' or opening Registry & Config to classify a batch."
+                    ? "Historical incidents are awaiting qualification backfill, or try switching to 'All' or opening Config to classify a batch."
                     : "Try clearing filters or switching to 'All' to inspect unclassified, monitoring, or low-fit records."}
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -1420,57 +1489,9 @@ export function CyberIncidentsClient() {
                 </div>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-xs">
-                {/* Pagination Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/70 bg-white dark:bg-[#111114] px-4 py-2.5 text-xs text-slate-600 dark:text-zinc-400">
-                  <div>
-                    Showing <strong className="text-slate-900 dark:text-zinc-100">{pageStart.toLocaleString()}–{pageEnd.toLocaleString()}</strong> of{" "}
-                    <strong className="text-slate-900 dark:text-zinc-100">{totalCount.toLocaleString()}</strong>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => goToPage(safePage - 1)}
-                      disabled={safePage <= 1}
-                      aria-label="Previous page"
-                      className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
-                    >
-                      <ChevronLeft size={13} />
-                    </button>
-                    {buildPageNumbers(safePage, totalPages).map((item, i) =>
-                      item === "ellipsis" ? (
-                        <span key={`el-${i}`} className="px-1 text-slate-400 dark:text-zinc-500">…</span>
-                      ) : (
-                        <button
-                          key={item}
-                          type="button"
-                          onClick={() => goToPage(item)}
-                          className={`grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-medium ${
-                            item === safePage
-                              ? "bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#4F46E5] dark:text-indigo-300 font-semibold"
-                              : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
-                          }`}
-                        >
-                          {item}
-                        </button>
-                      ),
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => goToPage(safePage + 1)}
-                      disabled={safePage >= totalPages}
-                      aria-label="Next page"
-                      className="grid size-7 place-items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] disabled:opacity-40"
-                    >
-                      <ChevronRight size={13} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Bounded Horizontal Scroll Table */}
-                <div className={`overflow-x-auto transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                  <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
-                    <thead className="border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+              <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
+                <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[54px] px-2.5 py-2.5 text-center">
                           <input
@@ -1697,38 +1718,40 @@ export function CyberIncidentsClient() {
                       })}
                     </tbody>
                   </table>
-                </div>
               </div>
             )}
-          </div>
+          </section>
         ) : (
-          /* SOURCES & SYNC HEALTH TAB (Preserves registry + adds checkpoint attempt/success/counts) */
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          /* SOURCES & SYNC HEALTH TAB (80%+ Viewport Main Card) */
+          <section
+            aria-label="Cyber incidents sources and sync health"
+            className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:min-h-0"
+          >
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800/80 px-3.5 py-2">
               <div className="text-xs text-slate-600 dark:text-zinc-400">
                 {telemetry.sourcesHealthy} of {telemetry.sourcesActive} active feeds healthy · Checkpoints never advance on failed scrapes
               </div>
-              <Button size="sm" variant="outline" onClick={() => setShowAddSource((v) => !v)} className="gap-1.5 bg-white dark:bg-[#111114] text-xs">
-                <Plus size={14} /> Add Custom Feed
+              <Button size="sm" variant="outline" onClick={() => setShowAddSource((v) => !v)} className="h-7.5 gap-1.5 bg-white dark:bg-[#111114] text-xs">
+                <Plus size={13} /> Add Custom Feed
               </Button>
             </div>
 
             {showAddSource && (
               <form
                 onSubmit={handleAddSource}
-                className="grid gap-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4 sm:grid-cols-6"
+                className="grid shrink-0 gap-2.5 border-b border-slate-100 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#17171B] px-3.5 py-3 sm:grid-cols-6"
               >
                 <input
                   required
                   value={newSrcName}
                   onChange={(e) => setNewSrcName(e.target.value)}
                   placeholder="Feed name"
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs sm:col-span-2"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs sm:col-span-2"
                 />
                 <select
                   value={newSrcType}
                   onChange={(e) => setNewSrcType(e.target.value)}
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2 text-xs"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
                 >
                   <option value="rss">RSS / Atom</option>
                   <option value="rss_query">News Query</option>
@@ -1740,14 +1763,14 @@ export function CyberIncidentsClient() {
                   value={newSrcUrl}
                   onChange={(e) => setNewSrcUrl(e.target.value)}
                   placeholder="https://example.com/feed.xml"
-                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 px-2.5 text-xs sm:col-span-2"
+                  className="h-8 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs sm:col-span-2"
                 />
                 <div className="flex items-center gap-2">
                   <input
                     value={newSrcCountry}
                     onChange={(e) => setNewSrcCountry(e.target.value)}
                     placeholder="US/IN"
-                    className="h-8 w-16 rounded-lg border border-slate-200 dark:border-zinc-800 px-2 text-xs uppercase"
+                    className="h-8 w-16 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs uppercase"
                   />
                   <Button type="submit" size="sm" disabled={addingSource} className="bg-slate-900 dark:bg-white text-xs text-white dark:text-zinc-950">
                     {addingSource ? "..." : "Save"}
@@ -1756,99 +1779,99 @@ export function CyberIncidentsClient() {
               </form>
             )}
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114]">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[11px] text-slate-500 dark:text-zinc-400">
-                    <tr>
-                      <th className="px-4 py-2.5">Source</th>
-                      <th className="px-3 py-2.5">Region</th>
-                      <th className="px-3 py-2.5">Last Attempt / Success</th>
-                      <th className="px-3 py-2.5">Fetched / Unique</th>
-                      <th className="px-3 py-2.5">Health</th>
-                      <th className="px-4 py-2.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-                    {sources.map((s) => (
-                      <tr key={s.id} className={!s.is_active ? "opacity-55" : ""}>
-                        <td className="px-4 py-2.5">
-                          <div className="font-medium text-slate-900 dark:text-zinc-100">{s.name}</div>
-                          <div className="max-w-md truncate text-[11px] text-slate-400 dark:text-zinc-500">{s.url}</div>
-                          {s.last_error && (
-                            <div className="mt-0.5 max-w-md truncate text-[11px] text-rose-700 dark:text-rose-300">{s.last_error}</div>
-                          )}
-                          {testResult?.id === s.id && (
-                            <div className={`mt-1 text-[11px] ${testResult.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600 dark:text-rose-400"}`}>
-                              {testResult.text}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{s.country_focus}</td>
-                        <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
-                          <div>Attempt: {s.last_attempted_at ? formatRelativeTime(s.last_attempted_at) : "—"}</div>
-                          <div>OK: {s.last_succeeded_at || s.last_ok_at ? formatRelativeTime(s.last_succeeded_at || s.last_ok_at) : "—"}</div>
-                        </td>
-                        <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
-                          {s.last_item_count ?? "—"} / {s.last_unique_count ?? "—"}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {!s.is_active ? (
-                            <span className="text-slate-400 dark:text-zinc-500">Disabled</span>
-                          ) : s.fail_count >= 1 ? (
-                            <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
-                              <AlertCircle size={12} /> Failures: {s.fail_count}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                              <CheckCircle2 size={12} /> Active
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void handleTestSource(s)}
-                              disabled={testingSourceId === s.id}
-                              className="h-7 gap-1 px-2 text-[11px]"
-                            >
-                              <FlaskConical size={11} />
-                              {testingSourceId === s.id ? "..." : "Test"}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void handleToggleSource(s)}
-                              className="h-7 px-2 text-[11px]"
-                            >
-                              {s.is_active ? "Disable" : "Enable"}
-                            </Button>
-                            {s.is_custom && (
-                              <button
-                                onClick={() => void handleDeleteSource(s)}
-                                aria-label={`Delete ${s.name}`}
-                                className="rounded p-1 text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
+            <div className="min-h-0 flex-1 overflow-auto feed-scrollbar">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  <tr>
+                    <th className="px-4 py-2.5">Source</th>
+                    <th className="px-3 py-2.5">Region</th>
+                    <th className="px-3 py-2.5">Last Attempt / Success</th>
+                    <th className="px-3 py-2.5">Fetched / Unique</th>
+                    <th className="px-3 py-2.5">Health</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
+                  {sources.map((s) => (
+                    <tr key={s.id} className={!s.is_active ? "opacity-55" : ""}>
+                      <td className="px-4 py-2.5">
+                        <div className="font-medium text-slate-900 dark:text-zinc-100">{s.name}</div>
+                        <div className="max-w-md truncate text-[11px] text-slate-400 dark:text-zinc-500">{s.url}</div>
+                        {s.last_error && (
+                          <div className="mt-0.5 max-w-md truncate text-[11px] text-rose-700 dark:text-rose-300">{s.last_error}</div>
+                        )}
+                        {testResult?.id === s.id && (
+                          <div className={`mt-1 text-[11px] ${testResult.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600 dark:text-rose-400"}`}>
+                            {testResult.text}
                           </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-zinc-400">{s.country_focus}</td>
+                      <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
+                        <div>Attempt: {s.last_attempted_at ? formatRelativeTime(s.last_attempted_at) : "—"}</div>
+                        <div>OK: {s.last_succeeded_at || s.last_ok_at ? formatRelativeTime(s.last_succeeded_at || s.last_ok_at) : "—"}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
+                        {s.last_item_count ?? "—"} / {s.last_unique_count ?? "—"}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {!s.is_active ? (
+                          <span className="text-slate-400 dark:text-zinc-500">Disabled</span>
+                        ) : s.fail_count >= 1 ? (
+                          <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
+                            <AlertCircle size={12} /> Failures: {s.fail_count}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 size={12} /> Active
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleTestSource(s)}
+                            disabled={testingSourceId === s.id}
+                            className="h-7 gap-1 px-2 text-[11px]"
+                          >
+                            <FlaskConical size={11} />
+                            {testingSourceId === s.id ? "..." : "Test"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleToggleSource(s)}
+                            className="h-7 px-2 text-[11px]"
+                          >
+                            {s.is_active ? "Disable" : "Enable"}
+                          </Button>
+                          {s.is_custom && (
+                            <button
+                              onClick={() => void handleDeleteSource(s)}
+                              aria-label={`Delete ${s.name}`}
+                              className="rounded p-1 text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
             {runs.length > 0 && (
-              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-4">
-                <div className="mb-2 text-xs font-semibold text-slate-800 dark:text-zinc-200">Recent Sync Log</div>
-                <div className="space-y-1.5 text-xs text-slate-600 dark:text-zinc-400">
+              <details className="shrink-0 border-t border-slate-100 dark:border-zinc-800/80 bg-[#FAFAFB] dark:bg-[#17171B] px-3.5 py-2 text-xs">
+                <summary className="cursor-pointer font-semibold text-slate-700 dark:text-zinc-300">
+                  Recent Sync Log ({runs.slice(0, 8).length})
+                </summary>
+                <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto text-xs text-slate-600 dark:text-zinc-400">
                   {runs.slice(0, 8).map((r) => (
-                    <div key={r.id} className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800/70 pb-1 last:border-0">
+                    <div key={r.id} className="flex items-center justify-between border-b border-slate-200/60 dark:border-zinc-800/70 pb-1 last:border-0">
                       <span>
                         <strong className="uppercase text-slate-800 dark:text-zinc-200">{r.run_type}</strong> · {formatRelativeTime(r.started_at)} ({r.status})
                       </span>
@@ -1860,9 +1883,9 @@ export function CyberIncidentsClient() {
                     </div>
                   ))}
                 </div>
-              </div>
+              </details>
             )}
-          </div>
+          </section>
         )}
       </div>
 

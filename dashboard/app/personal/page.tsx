@@ -1,9 +1,9 @@
-import { PersonalHub } from "@/components/personal-hub";
-import { requireUser } from "@/lib/authz";
+import { TeamsHub } from "@/components/teams-hub";
+import { hasRole, requireUser } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
 export default async function PersonalPage() {
-  await requireUser();
-  return <PersonalHub />;
+  const user = await requireUser();
+  return <TeamsHub isAdmin={hasRole(user, "admin")} />;
 }
