@@ -49,6 +49,7 @@ import {
 import {
   analyzeAndPersistRfp,
   generateRouteBriefMarkdown,
+  rescoreRfpOpportunitiesBatch,
   runComplianceAudit,
   type RfpLlmExtractorFn,
 } from "../services/rfp-graph.js";
@@ -427,6 +428,9 @@ const RFP_SELECT_COLUMNS = `
   o.verification_tier,
   o.verification_flag_notes,
   o.requirements_verified,
+  o.buyer_need_summary,
+  o.fit_summary_plain,
+  o.matched_capabilities,
   o.requirement_clauses_json,
   o.raw_language,
   o.stated_tech_incumbent,
@@ -1277,6 +1281,43 @@ export async function handleRfpRoutes(input: {
   // 6b. GET /api/rfps/re-read-status — Live progress for background bulk proposal re-read
   if (method === "GET" && path === "/api/rfps/re-read-status") {
     sendJson(response, 200, { ok: true, job: { ...rereadAllJobState } });
+    return true;
+  }
+
+  // 6b2. POST /api/rfps/rescore — Re-score existing opportunities with latest exclusions and Stage-1 clarity summaries
+  if (method === "POST" && path === "/api/rfps/rescore") {
+    assertCanWrite(actor);
+    const db = requirePool(pool);
+    const body = await readOptionalJson(request, 16_000);
+    const parsed = z
+      .object({
+        country: RfpCountrySchema.or(z.literal("ALL")).optional().default("ALL"),
+        limit: z.number().int().min(1).max(2000).optional().default(600),
+        enableLlmClarity: z.boolean().optional().default(true),
+      })
+      .strict()
+      .safeParse(body);
+
+    if (!parsed.success) {
+      throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid rescore payload.");
+    }
+
+    const summary = await rescoreRfpOpportunitiesBatch(db, {
+      country: parsed.data.country,
+      limit: parsed.data.limit,
+      ownerOid: actor.oid,
+      enableLlmClarity: parsed.data.enableLlmClarity,
+    });
+
+    await recordAuditEvent(db, {
+      actorOid: actor.oid,
+      action: "rfp.opportunities_rescored",
+      entityType: "rfp_pipeline",
+      entityId: parsed.data.country,
+      details: summary,
+    });
+
+    sendJson(response, 200, { ok: true, summary });
     return true;
   }
 

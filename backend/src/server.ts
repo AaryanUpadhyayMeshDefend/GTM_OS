@@ -306,6 +306,7 @@ async function initialize() {
     ["032_personal_todos", "../db/032_personal_todos.sql"],
     ["033_personal_todos_time_recurrence", "../db/033_personal_todos_time_recurrence.sql"],
     ["034_personal_notes", "../db/034_personal_notes.sql"],
+    ["035_rfp_fit_clarity", "../db/035_rfp_fit_clarity.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

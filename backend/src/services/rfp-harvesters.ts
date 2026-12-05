@@ -1,5 +1,9 @@
 import type { Pool } from "pg";
 import {
+  detectNonItPhysicalHomonym,
+  stripPhysicalRfpAmbiguities,
+} from "../lib/rfp-contracts.js";
+import {
   extractRfpPdfPages,
   preExtractDeterministicSignals,
   type DeterministicPdfSignals,
@@ -777,13 +781,10 @@ const IT_CYBER_INCLUDE_RE =
   /\b(cyber(?:security)?|ransomware|backup|disaster\s+recovery|data\s+recovery|business\s+continuity|immutab\w+|cleanroom|resilien\w+|zero\s*trust|penetration\s+test(?:ing)?|incident\s+response|soc|siem|edr|xdr|ngfw|firewall|intrusion|vapt|vulnerability|varonis|veeam|rubrik|cohesity|commvault|qradar|splunk|sentinel|crowdstrike|palo\s+alto|exadata|software|information\s+technology|information\s+system|system\s+security|network\s+traffic|network|cloud|server|storage|load\s+testing|it[\s-]+(?:support|services|infrastructure|security|system|network|partner|quality|tech)|pemulihan|keamanan\s+siber|keamanan\s+informasi|server\s+virtualisasi|pusat\s+data|data\s+center|jaringan\s+komputer|komputer|sistem\s+informasi|alat\s+pengolah\s+data|aplikasi|perangkat\s+lunak|ti|tik)\b/i;
 
 const PHYSICAL_NOISE_EXCLUDE_RE =
-  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|sewage|pumping\s+station|gabah|jalan\/gang|korsik|pju\s+kwh|jasa\s+keamanan|tenaga\s+keamanan|keamanan\s+dan\s+parkir|jaringan\s+distribusi\s+air|jaringan\s+listrik|jaringan\s+irigasi|radar\s+cuaca|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso|water\s+supply|debris\s+management|bulk\s+fuel|(?:fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?|storage\s+tanks?|standoff\s+defeat|explosive\s+hazards?|munitions|ordnance|ammunition|facility\s+maintenance|dredging|demolition|roof\s+replacement|bridge\s+repair|fire\s+alarm\s+system|e-scrap|precision\s+air\s+conditioners|architectural\s+consultancy|collection\/recovery\s+in\s+sma|gem\s*\|\s*all\s+bids|all\s+bids\s+on\s+gem)\b/i;
+  /\b(janitorial|custodial|grounds\s+maintenance|grass\s+cutting|mowing|plumbing|hvac|electrical\s+works|interior\s+works|interior\s+furniture|lease\s+rental|private\s+security\s+guards?|armed\/unarmed|firefighting\s+personnel|creche|day-care|x-ray\s+baggage|turnstile|toilet\s+blocks|loading\s+dock|morgue|paving|asphalt|sewer|sewage|pumping\s+station|gabah|jalan\/gang|korsik|pju\s+kwh|jasa\s+keamanan|tenaga\s+keamanan|keamanan\s+dan\s+parkir|jaringan\s+distribusi\s+air|jaringan\s+listrik|jaringan\s+irigasi|radar\s+cuaca|cleaning\s+service|landscape\s+maintenance|apparatus.*pumper|launch\s+tube|relay\s+assembly|cylinder\s+assembly|backplane\s+assembly|backup\s+flight\s+displ\w*|electronic\s+componen\w*|transmitter\s*,\s*pressur\w*|circuit\s+card\s+assemb\w*|gage\s*,\s*diff\s+press|thermometer\s*,\s*self-in\w*|mount\s*,\s*resilient|file\s+compactor|laptops\b|b1\s+mac|weapon\s+systems|valve,\s*hull|hull\/backup|power\s+equipment|server,\s*automatic|construction\s+of\s+cso|water\s+supply|debris\s+management|bulk\s+fuel|(?:fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?|storage\s+tanks?|standoff\s+defeat|explosive\s+hazards?|munitions|ordnance|ammunition|facility\s+maintenance|dredging|demolition|roof\s+replacement|bridge\s+repair|fire\s+alarm\s+system|e-scrap|precision\s+air\s+conditioners|architectural\s+consultancy|collection\/recovery\s+in\s+sma|gem\s*\|\s*all\s+bids|all\s+bids\s+on\s+gem|laminar\s+airflow|calibration\s+verification\s+and\s+certification\s+services\s+for\s+pharmacy|class\s+(?:1|10|100|1000|10000)\s+clean\s*rooms?)\b/i;
 
 function stripAmbiguousPhysicalTerms(text: string): string {
-  return text
-    .replace(/\b(?:auxiliary\s+)?water\s+supply\s*\(?\s*aws\s*\)?/gi, " ")
-    .replace(/\bbackup\s+(?:debris|generator|power|battery|water|valve|pump|intake|structure|facility|diesel|engine|tank|supply)s?\b/gi, " ")
-    .replace(/\b(?:bulk\s+fuel|fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?\b/gi, " ");
+  return stripPhysicalRfpAmbiguities(text);
 }
 
 function formatSamBuyerOrg(item: Record<string, any>, det?: Record<string, any>): string {
@@ -837,16 +838,20 @@ export async function harvestUsSamPublic(
   const queries = opts?.queries ?? [
     "cybersecurity",
     "\"zero trust\"",
+    "\"ransomware\"",
     "\"disaster recovery\"",
+    "\"business continuity\"",
+    "\"immutable backup\"",
     "\"incident response\"",
-    "\"backup\"",
-    "SOC",
+    "\"security operations center\"",
+    "\"Veeam\"",
+    "\"Rubrik\"",
+    "\"Cohesity\"",
+    "\"Commvault\"",
     "firewall",
     "SIEM",
     "vulnerability",
     "\"cloud security\"",
-    "endpoint",
-    "\"penetration testing\"",
     "\"information security\"",
   ];
   const maxItems = Math.min(Math.max(1, opts?.maxItems ?? 250), 400);
@@ -900,7 +905,7 @@ export async function harvestUsSamPublic(
         const title = stripHtml(String(item.title ?? ""), 240);
         const rawDesc = stripHtml(String(item.descriptions?.[0]?.content ?? ""), 1200);
         const combined = `${title} ${rawDesc} ${JSON.stringify(item.naics ?? [])} ${JSON.stringify(item.psc ?? [])}`;
-        if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined)) continue;
+        if (!title || PHYSICAL_NOISE_EXCLUDE_RE.test(combined) || detectNonItPhysicalHomonym(title, rawDesc).isNonIt) continue;
 
         const naicsCodes = Array.isArray(item.naics)
           ? item.naics.map((n: any) => String(n?.code ?? "").trim()).filter(Boolean)
@@ -913,7 +918,8 @@ export async function harvestUsSamPublic(
         const disambiguatedDesc = stripAmbiguousPhysicalTerms(rawDesc);
 
         const isMechanicalOrCivilNaics =
-          naicsCodes.some((c) => /^(?:236|237|238|332|333|336|488|562)/.test(c)) &&
+          (naicsCodes.some((c) => /^(?:236|237|238|325|326|332|333|334|335|336|339|488|5413|562)/.test(c)) ||
+            pscCodes.some((p) => /^C/i.test(p))) &&
           !IT_CYBER_INCLUDE_RE.test(disambiguatedTitle);
         if (isMechanicalOrCivilNaics) continue;
 
@@ -995,7 +1001,7 @@ export async function harvestUsSamPublic(
       }
     }
 
-    if (PHYSICAL_NOISE_EXCLUDE_RE.test(`${title} ${detailDesc}`)) continue;
+    if (PHYSICAL_NOISE_EXCLUDE_RE.test(`${title} ${detailDesc}`) || detectNonItPhysicalHomonym(title, detailDesc).isNonIt) continue;
     const buyerOrg = formatSamBuyerOrg(item, samDetailObj);
     const solNum = String(item.solicitationNumber ?? oppId).trim();
     const deadlineRaw = item.responseDate ? String(item.responseDate) : null;

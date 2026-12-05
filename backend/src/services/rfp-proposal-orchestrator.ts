@@ -961,6 +961,9 @@ export async function analyzeOpportunityProposal(
             deep_analysis_at = NOW(),
             attachment_urls = $12::text[],
             tech_tags = CASE WHEN $13 THEN '{}'::text[] ELSE tech_tags END,
+            buyer_need_summary = CASE WHEN $14 <> '' THEN $14 ELSE buyer_need_summary END,
+            fit_summary_plain = CASE WHEN $15 <> '' THEN $15 ELSE fit_summary_plain END,
+            matched_capabilities = $16::text[],
             version = COALESCE(version, 1) + 1,
             updated_at = NOW()
       WHERE id = $1::uuid
@@ -979,6 +982,9 @@ export async function analyzeOpportunityProposal(
       JSON.stringify(reduced.summary),
       mergedAttachmentUrls,
       clearNonItTags,
+      reduced.buyer_need_summary,
+      reduced.fit_summary_plain,
+      reduced.matched_capabilities,
     ],
   );
 
@@ -993,6 +999,9 @@ export async function analyzeOpportunityProposal(
     ...existing,
     requirement_clauses_json: reduced.clauses,
     requirements_verified: reduced.requirements_verified,
+    buyer_need_summary: reduced.buyer_need_summary,
+    fit_summary_plain: reduced.fit_summary_plain,
+    matched_capabilities: reduced.matched_capabilities,
     meshdefend_fit_analysis: reduced.meshdefend_fit_analysis,
     fit_route: reduced.fit_route,
     fit_score: reduced.fit_score,

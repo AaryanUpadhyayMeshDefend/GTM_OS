@@ -206,6 +206,9 @@ export type RfpOpportunity = {
   verification_tier: VerificationTier;
   verification_flag_notes: string;
   requirements_verified: string;
+  buyer_need_summary?: string;
+  fit_summary_plain?: string;
+  matched_capabilities?: string[];
   requirement_clauses_json: RfpRequirementClause[];
   raw_language: string;
   stated_tech_incumbent: string;

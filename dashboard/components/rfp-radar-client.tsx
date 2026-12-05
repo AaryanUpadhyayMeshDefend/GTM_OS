@@ -240,6 +240,43 @@ function cleanRfpFitText(raw?: string | null): string {
     .trim();
 }
 
+function cleanRfpScopeDisplay(raw?: string | null, title?: string, buyerOrg?: string): string {
+  if (!raw) return "";
+  // Preserve multi-line Deep Read clause bullet lists cleanly
+  if (/^\s*•\s+\[/m.test(raw)) return raw.trim();
+  let out = raw
+    .replace(/\[Page\s+\d+\]\s*/gi, "")
+    .replace(/\*THIS IS A SOURCES SOUGHT ONLY\.[^*]*\*/gi, "")
+    .replace(/\|{2,}/g, " ")
+    .replace(/\|[^|\n]{0,40}\|/g, " ");
+  if (title) {
+    const escapedTitle = title.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escapedTitle) out = out.replace(new RegExp(`^\\s*${escapedTitle}\\s*`, "i"), "");
+  }
+  if (buyerOrg) {
+    const escapedBuyer = buyerOrg.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escapedBuyer) out = out.replace(new RegExp(`(?:Agency|Buyer)\\s*:\\s*${escapedBuyer}\\s*`, "gi"), "");
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+function getNoticeStageLabel(stage?: string): string {
+  if (stage === "RFI") return "Early RFI / Sources Sought";
+  if (stage === "PLAN_RUP") return "Planned Procurement";
+  return "Active Solicitation";
+}
+
+function summarizeFitHook(opp: RfpOpportunity): string {
+  const plain = cleanRfpFitText(opp.fit_summary_plain || opp.meshdefend_fit_analysis);
+  if (plain) {
+    return plain.replace(/^(?:Direct Bid|Partner Co-Sell|Reseller Adjacency|Low Fit|No Fit)\s*(?:\(\d+\/100\))?\s*[:\-—]\s*/i, "");
+  }
+  if (Array.isArray(opp.matched_capabilities) && opp.matched_capabilities.length > 0) {
+    return opp.matched_capabilities.join(" · ");
+  }
+  return routeLabel(opp.fit_route);
+}
+
 function buildPageNumbers(current: number, total: number): Array<number | "ellipsis"> {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
   const pages: Array<number | "ellipsis"> = [1];
@@ -1528,8 +1565,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     </a>
                   )}
                 </div>
-                <p className="mt-1 line-clamp-3 leading-snug text-slate-800 dark:text-zinc-200">
-                  {cleanRfpFitText(opp.meshdefend_fit_analysis) ||
+                <p className="mt-1 whitespace-normal break-words leading-relaxed text-slate-800 dark:text-zinc-200">
+                  {cleanRfpFitText(opp.fit_summary_plain || opp.meshdefend_fit_analysis) ||
                     "Pending fit analysis against MeshDefend capabilities."}
                 </p>
               </div>
@@ -1547,7 +1584,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     {deadlineBadge.label}
                   </span>
                 </div>
-                <p className="mt-1 line-clamp-2 leading-snug">
+                <p className="mt-1 whitespace-normal break-words leading-relaxed">
                   {opp.outreach_rationale ||
                     `Budget/EMD: ${opp.budget_emd_text || "Not disclosed"}. Follow official portal instructions.`}
                 </p>
@@ -1623,6 +1660,54 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               </div>
             ) : inspectorTab === "overview" ? (
               <div className="space-y-4">
+                <section className="grid gap-3 rounded-lg border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10 p-3.5 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-800 dark:text-indigo-300">
+                        What Buyer Needs
+                      </span>
+                      <span className="rounded border border-indigo-200/80 dark:border-indigo-500/30 bg-white/80 dark:bg-[#111114] px-1.5 py-0.5 text-[10px] font-medium text-indigo-800 dark:text-indigo-200">
+                        {getNoticeStageLabel(opp.notice_stage)}
+                      </span>
+                    </div>
+                    <p className="text-[12px] leading-relaxed text-slate-800 dark:text-zinc-200">
+                      {opp.buyer_need_summary ||
+                        cleanRfpScopeDisplay(opp.requirements_verified, opp.opportunity_title, opp.buyer_org) ||
+                        opp.opportunity_title}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5 border-t border-indigo-200/60 dark:border-indigo-500/20 pt-2.5 sm:border-l sm:border-t-0 sm:pl-3.5 sm:pt-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-800 dark:text-indigo-300">
+                        How MeshDefend Fits
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectorTab("fit")}
+                        className="text-[10px] font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
+                      >
+                        Fit details →
+                      </button>
+                    </div>
+                    <p className="text-[12px] leading-relaxed text-slate-800 dark:text-zinc-200">
+                      {cleanRfpFitText(opp.fit_summary_plain || opp.meshdefend_fit_analysis) ||
+                        "Run Deep Read to inspect clause-level MeshDefend fit."}
+                    </p>
+                    {Array.isArray(opp.matched_capabilities) && opp.matched_capabilities.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {opp.matched_capabilities.map((cap) => (
+                          <span
+                            key={cap}
+                            className="rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-white dark:bg-[#111114] px-2 py-0.5 text-[10px] font-medium text-indigo-900 dark:text-indigo-200"
+                          >
+                            {cap}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
                 <section className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
@@ -1666,7 +1751,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                     </div>
                   </div>
                   <p className="whitespace-pre-line leading-relaxed text-slate-800 dark:text-zinc-200">
-                    {opp.requirements_verified ||
+                    {cleanRfpScopeDisplay(opp.requirements_verified, opp.opportunity_title, opp.buyer_org) ||
                       "Full scope details are available on the original procurement notice linked above."}
                   </p>
                 </section>
@@ -2842,17 +2927,17 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               </div>
             ) : (
               <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                <table className="w-full min-w-[960px] table-fixed border-collapse text-left text-xs">
+                <table className="w-full min-w-[950px] table-fixed border-collapse text-left text-xs">
                   <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
-                        <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
-                        <th className="w-[230px] xl:w-[255px] px-3 py-2.5">Buyer &amp; Portal</th>
+                        <th className="w-[44px] px-2 py-2.5 text-center">Save</th>
+                        <th className="w-[195px] xl:w-[225px] px-2.5 py-2.5">Buyer &amp; Portal</th>
                         <th className="w-auto px-3 py-2.5">Opportunity &amp; Scope</th>
-                        <th className="w-[138px] px-2.5 py-2.5">MeshDefend Fit</th>
-                        <th className="w-[108px] px-2.5 py-2.5">Deadline</th>
-                        <th className="w-[136px] px-2.5 py-2.5">Value / Method</th>
-                        <th className="w-[128px] px-2.5 py-2.5">Claim</th>
-                        <th className="w-[50px] px-2.5 py-2.5 pr-4 text-right">Notice</th>
+                        <th className="w-[210px] xl:w-[250px] px-3 py-2.5">MeshDefend Fit</th>
+                        <th className="w-[92px] px-2 py-2.5">Deadline</th>
+                        <th className="w-[114px] px-2 py-2.5">Value / Method</th>
+                        <th className="w-[104px] px-2 py-2.5">Claim</th>
+                        <th className="w-[46px] px-2 py-2.5 pr-4 text-right">Notice</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
@@ -2929,9 +3014,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               <div className="text-[13px] font-medium leading-snug text-slate-900 dark:text-zinc-100">
                                 {opp.opportunity_title}
                               </div>
-                              {opp.requirements_verified && (
-                                <p className="mt-1 line-clamp-2 text-[12px] leading-[1.45] text-slate-600 dark:text-zinc-400">
-                                  {opp.requirements_verified}
+                              {(opp.buyer_need_summary || opp.requirements_verified) && (
+                                <p className="mt-1 text-[12px] leading-[1.45] text-slate-600 dark:text-zinc-400 whitespace-normal break-words">
+                                  {opp.buyer_need_summary ||
+                                    cleanRfpScopeDisplay(opp.requirements_verified, opp.opportunity_title, opp.buyer_org)}
                                 </p>
                               )}
                               {tags.length > 0 && (
@@ -2948,15 +3034,32 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               )}
                             </td>
 
-                            <td className="px-2.5 py-3 align-top">
-                              <span
-                                className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${fit.style}`}
-                              >
-                                {fit.label}
-                              </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
-                                {routeLabel(opp.fit_route)}
+                            <td className="px-3 py-3 align-top">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${fit.style}`}
+                                >
+                                  {fit.label}
+                                </span>
+                                <span className="text-[10.5px] font-medium text-slate-500 dark:text-zinc-400">
+                                  {routeLabel(opp.fit_route)}
+                                </span>
                               </div>
+                              <p className="mt-1.5 text-[11.5px] leading-[1.45] text-slate-600 dark:text-zinc-400 whitespace-normal break-words">
+                                {summarizeFitHook(opp)}
+                              </p>
+                              {Array.isArray(opp.matched_capabilities) && opp.matched_capabilities.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                  {opp.matched_capabilities.slice(0, 2).map((cap) => (
+                                    <span
+                                      key={cap}
+                                      className="rounded border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/12 px-1.5 py-0.5 text-[9.5px] font-medium text-indigo-800 dark:text-indigo-200"
+                                    >
+                                      {cap}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </td>
 
                             <td className="px-2.5 py-3 align-top">

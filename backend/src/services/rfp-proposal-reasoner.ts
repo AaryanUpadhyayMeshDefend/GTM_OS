@@ -11,6 +11,9 @@ import {
   stripReasoningBlocks,
 } from "../lib/llm.js";
 import {
+  cleanRfpDisplaySnippet,
+  detectNonItPhysicalHomonym,
+  stripPhysicalRfpAmbiguities,
   tokenSetRatio,
   type ClauseFitStatus,
   type FitRoute,
@@ -315,7 +318,7 @@ export const NON_IT_FALSE_POSITIVE_RE =
   /\b(?:water\s+supply|debris\s+management|standoff\s+defeat|explosive\s+hazards?|munitions|ammunition|ordnance|janitorial|custodial|landscaping|road\s+paving|asphalt|catering|plumbing|roofing|hvac\s+(?:duct|filter|chiller|maintenance)|office\s+furniture|uniforms|medical\s+consumables|concrete\s+work|excavation|energy\s+control\s+procedures|\bloto\b|lockout[\s/-]+tagout|long-duration\s+energy\s+storage|\bldes\b|battery\s+system|hazardous\s+material\s+storage\s+shed|storage\s+shed|parking\s+gate|piv\s+badge\s+reader|clinical\s+trials?|immune\s+tolerance|vestibular\s+disorders?|hiv\/aids|scholarship\s+for\s+service|cyberai\s+sfs|agilent\s+biotek|assaymap|multimode\s+reader|nano-aerosol|hygroscopicity|alaris|olympus\s+oer|gage,\s*(?:pressure|dp)|calibrator,\s+digital|mech\s+plate|anion\s+guard\s+column|hose\s+assembly|\binductor\b|sonar\s+wiz|synthetic\s+precipitation|crada\s+opportunity|dredging|demolition|bridge\s+repair|bulk\s+fuel|storage\s+tanks?|fleet\s+vehicles)\b/i;
 
 export const SINGLE_APP_OR_SUPPORT_EXCLUDE_RE =
-  /\b(?:e-?mobility\s+portal|portal\s+and\s+(?:mobile\s+)?app|(?:design|development|deployment|sustainment|maintenance|operation|load\s+testing|performance\s+testing|testing\s+services?)\s+(?:and\s+[a-z]+\s+){0,3}(?:of|for)\s+(?:the\s+|a\s+|an\s+)?(?:[a-z0-9().-]+\s+){0,4}?(?:portal|web(?:site)?|mobile\s+app|upi\s+application|applications?)|full-stack\s+application\s+development|application\s+development\s+and\s+sustainment|application\s+development|post-go-live\s+l1|l[12]\s+(?:application\s+)?(?:support|helpdesk)|service\s+desk|help[\s-]?desk|user\s+assistance\s+and\s+training|it\s+support\s+resources|managed\s+services\s+for\s+applications|it\s+manpower|staff\s+augmentation|manpower\s+for\s+software|niche\s+technology\s+resources|empanelment\s+of\s+it\s+companies\s+for\s+providing|enterprise\s+wide\s+it\s+support\s+services|party\s+bus\s+operation|rapid\s+gate\s+services|penetration\s+testing\s+of\s+(?:bank\s+)?applications|software\s+assurance\s+for\s+microsoft|software\s+subscription\s+licen[cs]es?|pension\s+and\s+fiduciary\s+service\s+automation|appeals\s+innovation\s+and\s+integration|intelligent\s+transportation\s+system|truthpoint)\b/i;
+  /\b(?:e-?mobility\s+portal|portal\s+and\s+(?:mobile\s+)?app|(?:design|development|deployment|sustainment|maintenance|operation|load\s+testing|performance\s+testing|testing\s+services?)\s+(?:and\s+[a-z]+\s+){0,3}(?:of|for)\s+(?:the\s+|a\s+|an\s+)?(?:[a-z0-9().-]+\s+){0,4}?(?:portal|web(?:site)?|mobile\s+app|upi\s+application|applications?)|full-stack\s+application\s+development|application\s+development\s+and\s+sustainment|application\s+development|post-go-live\s+l1|l[12]\s+(?:application\s+)?(?:support|helpdesk)|service\s+desk|help[\s-]?desk|user\s+assistance\s+and\s+training|it\s+support\s+resources|managed\s+services\s+for\s+applications|it\s+manpower|staff\s+augmentation|manpower\s+for\s+software|niche\s+technology\s+resources|empanelment\s+of\s+it\s+companies\s+for\s+providing|enterprise\s+wide\s+it\s+support\s+services|party\s+bus\s+operation|rapid\s+gate\s+services|penetration\s+testing\s+of\s+(?:bank\s+)?applications|software\s+assurance\s+for\s+microsoft|software\s+subscription\s+licen[cs]es?|pension\s+and\s+fiduciary\s+service\s+automation|appeals\s+innovation\s+and\s+integration|intelligent\s+transportation\s+system|truthpoint|dental\s+clinical\s+record\s+platform|electronic\s+dental\s+record|enterprise\s+dental\s+record|ehr\s+platform)\b/i;
 
 export const HARDWARE_BOX_OR_AMC_EXCLUDE_RE =
   /\b(?:comprehensive\s+annual\s+maintenance\s+contract\s+of\s+computer\s+systems|hardware\s+amc\s+of\s+ibm|system\s+peripherals,\s+printers|belanja\s+modal\s+komputer|procurement\s+of\s+storage\s+for\s+dc\s+co-?location|renewal\s+of\s+amc\s+of\s+ibm\s+qradar|hardware\s+supply\s+only|license\s+renewal\s+only|supply\s+of\s+laptops|switch\s+procurement|printer\s+toner|file\s+compactor)\b/i;
@@ -345,11 +348,21 @@ export function detectRfpScopeExclusion(
   text: string,
 ): { excluded: boolean; category: "non_it" | "single_app_or_support" | "hardware_or_license" | null; reason: string } {
   const combined = `${title} ${text}`.trim();
-  const hasExplicitEnterpriseResilience = DIRECT_RESILIENCE_OBS_RE.test(combined);
+  const homonymCheck = detectNonItPhysicalHomonym(title, text);
+  if (homonymCheck.isNonIt) {
+    return {
+      excluded: true,
+      category: "non_it",
+      reason: homonymCheck.reason,
+    };
+  }
+
+  const disambiguated = stripPhysicalRfpAmbiguities(combined);
+  const hasExplicitEnterpriseResilience = DIRECT_RESILIENCE_OBS_RE.test(disambiguated);
 
   if (
     NON_IT_FALSE_POSITIVE_RE.test(combined) &&
-    !/\b(?:veeam|rubrik|cohesity|commvault|zerto|resoc|immutable\s+backup|business\s+resilience|disaster\s+recovery)\b/i.test(combined)
+    !/\b(?:veeam|rubrik|cohesity|commvault|zerto|resoc|immutable\s+backup|business\s+resilience|disaster\s+recovery)\b/i.test(disambiguated)
   ) {
     return {
       excluded: true,
@@ -615,9 +628,10 @@ export function deterministicExtractProposalClauses(opts: {
       const normKey = unit.toLowerCase().slice(0, 90);
       if (seenReqs.has(normKey)) continue;
 
-      const hasDirect = DIRECT_RESILIENCE_OBS_RE.test(unit);
-      const hasPartialObs = PARTIAL_IT_OPS_RE.test(unit);
-      const hasAdjacentCompliance = ADJACENT_ENTERPRISE_COMPLIANCE_RE.test(unit);
+      const disambiguatedUnit = stripPhysicalRfpAmbiguities(unit);
+      const hasDirect = DIRECT_RESILIENCE_OBS_RE.test(disambiguatedUnit);
+      const hasPartialObs = PARTIAL_IT_OPS_RE.test(disambiguatedUnit);
+      const hasAdjacentCompliance = ADJACENT_ENTERPRISE_COMPLIANCE_RE.test(disambiguatedUnit);
       const hasTech = hasDirect || hasPartialObs || hasAdjacentCompliance;
       const hasHw = PHYSICAL_HARDWARE_BOX_RE.test(unit);
       const hasElig = ELIGIBILITY_CLAUSE_RE.test(unit);
@@ -1002,13 +1016,17 @@ export function reduceProposalClausesToFit(input: {
   fit_route: FitRoute;
   meshdefend_fit_analysis: string;
   requirements_verified: string;
+  buyer_need_summary: string;
+  fit_summary_plain: string;
+  matched_capabilities: string[];
   outreach_rationale: string;
   eligibility_flags: string[];
   technical_eligibility_risks: string;
   summary: RfpDeepAnalysisSummary;
 } {
   const titleAndRaw = `${input.opportunityTitle} ${input.combinedRawText.slice(0, 6_000)}`;
-  const hayLower = titleAndRaw.toLowerCase();
+  const disambiguatedHay = stripPhysicalRfpAmbiguities(titleAndRaw);
+  const hayLower = disambiguatedHay.toLowerCase();
   const scopeExclusion = detectRfpScopeExclusion(input.opportunityTitle, titleAndRaw);
 
   const normalizedClauses = scopeExclusion.excluded
@@ -1083,10 +1101,15 @@ export function reduceProposalClausesToFit(input: {
   const substantiveTotal = Math.max(1, directClauses.length + partialClauses.length + adjacentClauses.length + outClauses.length);
   let score = 15;
 
+  const hasItCyberContext =
+    /\b(?:cyber|security\s+operations|managed\s+soc|\bsiem\b|\bbackup\b|disaster\s+recovery|resilien|veeam|rubrik|cohesity|commvault|observability|cmdb)\b/i.test(
+      disambiguatedHay,
+    );
   const isNonItDominant =
-    scopeExclusion.excluded ||
+    scopeExclusion.category === "non_it" ||
     NON_IT_FALSE_POSITIVE_RE.test(input.opportunityTitle) ||
-    (directClauses.length === 0 &&
+    (!hasItCyberContext &&
+      directClauses.length === 0 &&
       partialClauses.length === 0 &&
       adjacentClauses.length === 0 &&
       outClauses.length > 0);
@@ -1097,7 +1120,7 @@ export function reduceProposalClausesToFit(input: {
   } else if (isNonItDominant && directClauses.length === 0 && partialClauses.length === 0) {
     score = 10;
   } else if (directClauses.length === 0 && partialClauses.length === 0 && adjacentClauses.length === 0) {
-    score = 15;
+    score = outClauses.length > 0 && hasItCyberContext ? 22 : 15;
   } else {
     const weightedPoints =
       directClauses.length * 16 +
@@ -1108,6 +1131,22 @@ export function reduceProposalClausesToFit(input: {
       substantiveTotal;
 
     score = 18 + Math.min(48, weightedPoints) + Math.round(coverageShare * 28);
+
+    // Sparse early COOP / DR discovery notices with explicit resilience/DR context stay discoverable as adjacency
+    const hasAdjacentResilienceClause = adjacentClauses.some(
+      (c) =>
+        c.category === "resilience_dr" ||
+        c.category === "backup_recovery" ||
+        DIRECT_RESILIENCE_OBS_RE.test(c.requirement || ""),
+    );
+    if (
+      directClauses.length === 0 &&
+      partialClauses.length === 0 &&
+      hasAdjacentResilienceClause &&
+      outClauses.length === 0
+    ) {
+      score = Math.max(score, 38);
+    }
 
     // Bonus for rich verified multi-clause proposal depth
     if (directClauses.length >= 2) score += 6;
@@ -1255,7 +1294,48 @@ export function reduceProposalClausesToFit(input: {
   const requirementsVerified =
     topReqBullets.length > 0
       ? topReqBullets.join("\n")
-      : input.combinedRawText.slice(0, 900).replace(/\s+/g, " ").trim();
+      : cleanRfpDisplaySnippet(input.combinedRawText, input.opportunityTitle, undefined, 900);
+
+  const matchedCapabilities = [
+    ...new Set(
+      [...directClauses, ...partialClauses, ...adjacentClauses]
+        .flatMap((c) => {
+          const explicit = Array.isArray(c.matched_capabilities) ? c.matched_capabilities.filter(Boolean) : [];
+          if (explicit.length > 0) return explicit;
+          if (c.category === "resilience_dr" || c.category === "backup_recovery") {
+            return ["Recovery Readiness Assessment", "Critical Service Mapping (Crown Jewels / MVC)"];
+          }
+          if (c.category === "observability_soc") {
+            return ["Unified Observability", "Application Dependency Mapping"];
+          }
+          return [];
+        })
+        .filter(Boolean),
+    ),
+  ].slice(0, 6);
+
+  const buyerNeedSummary =
+    normalizedClauses.length > 0
+      ? [...directClauses, ...partialClauses, ...adjacentClauses, ...outClauses]
+          .slice(0, 2)
+          .map((c) => c.requirement.replace(/\s+/g, " ").trim())
+          .join(" ")
+      : cleanRfpDisplaySnippet(input.combinedRawText, input.opportunityTitle, undefined, 420);
+
+  const primaryDirectFitSentence = directClauses[0]?.how_meshdefend_fits?.replace(/\s+/g, " ").trim() || "";
+  const primaryPartialFitSentence = partialClauses[0]?.how_meshdefend_fits?.replace(/\s+/g, " ").trim() || "";
+  const primaryAdjacentFitSentence = adjacentClauses[0]?.how_meshdefend_fits?.replace(/\s+/g, " ").trim() || "";
+
+  const fitSummaryPlain =
+    fitRoute === "ARCHIVED_NO_FIT"
+      ? scopeExclusion.excluded
+        ? `No Fit: ${scopeExclusion.reason}`
+        : `Not a fit (${score}/100): Solicitation scope sits outside MeshDefend enterprise cyber resilience, dependency mapping, and multi-vendor ResOC observability.`
+      : fitRoute === "MSP_PARTNER_COSELL"
+        ? `Partner Co-Sell (${score}/100): ${matchedCapabilities.length > 0 ? `Maps to ${matchedCapabilities.slice(0, 3).join(", ")}. ` : ""}${primaryDirectFitSentence || primaryPartialFitSentence || "Position alongside a prime SI/MSP partner carrying local or managed-service delivery."}`
+        : fitRoute === "RESELLER_ADJACENCY"
+          ? `Reseller Adjacency (${score}/100): ${matchedCapabilities.length > 0 ? `Overlay opportunity via ${matchedCapabilities.slice(0, 2).join(" & ")}. ` : ""}${primaryPartialFitSentence || primaryAdjacentFitSentence || "Position as a complementary ResOC visibility/readiness overlay through a partner."}`
+          : `Direct Bid Fit (${score}/100): ${matchedCapabilities.length > 0 ? `Strong match for ${matchedCapabilities.slice(0, 3).join(", ")}. ` : ""}${primaryDirectFitSentence || "Enterprise resilience and recovery readiness requirements match MeshDefend."}`;
 
   return {
     clauses: normalizedClauses,
@@ -1263,6 +1343,9 @@ export function reduceProposalClausesToFit(input: {
     fit_route: fitRoute,
     meshdefend_fit_analysis: fitAnalysis.trim(),
     requirements_verified: requirementsVerified,
+    buyer_need_summary: buyerNeedSummary,
+    fit_summary_plain: fitSummaryPlain.trim(),
+    matched_capabilities: matchedCapabilities,
     outreach_rationale: outreachRationale,
     eligibility_flags: [...flags],
     technical_eligibility_risks:

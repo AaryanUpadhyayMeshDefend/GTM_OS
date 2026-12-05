@@ -13,15 +13,19 @@ import {
 import {
   buildDeterministicNoticeKey,
   canonicalizeRfpUrl,
+  cleanRfpDisplaySnippet,
   computeCanonicalUrlHash,
   computeIsLateDiscovery,
   ContactEntrySchema,
   defaultTimezoneForCountry,
+  detectNonItPhysicalHomonym,
   hashUrl,
+  isCommodityBackupOrSecurityRenewal,
   normalizeRfpCountry,
   parseDeadlineWithTimezone,
   RequirementClauseSchema,
   RfpOpportunityInputSchema,
+  stripPhysicalRfpAmbiguities,
   SubmissionChannelSchema,
   tokenSetRatio,
   type CitationSpan,
@@ -55,6 +59,7 @@ import {
   MESHDEFEND_RFP_KNOWLEDGE_CORE,
   NON_IT_FALSE_POSITIVE_RE,
   PARTIAL_IT_OPS_RE,
+  reduceProposalClausesToFit,
 } from "./rfp-proposal-reasoner.js";
 import { parseProcurementBudget, parseProcurementDateToUtc } from "./rfp-harvesters.js";
 import { SHARED_WORKSPACE_OID, resolveSharedBrandOwner } from "./knowledge-brain.js";
@@ -118,6 +123,7 @@ export type RfpAnalyzeInput = {
   deepAnalysisSummary?: RfpDeepAnalysisSummary;
   deepAnalysisAt?: Date | string | null;
   mockLlm?: boolean | RfpLlmExtractorFn;
+  llmFitFn?: Stage1FitClarityFn;
   skipLlm?: boolean;
   persist?: boolean;
   now?: Date;
@@ -150,6 +156,9 @@ export type RfpFitAnalysisResult = {
   eligibility_flags: string[];
   technical_eligibility_risks: string;
   meshdefend_fit_analysis: string;
+  buyer_need_summary?: string;
+  fit_summary_plain?: string;
+  matched_capabilities?: string[];
   outreach_rationale: string;
   knowledge_sources_used: string[];
 };
@@ -184,39 +193,48 @@ export type RfpPipelineResult = {
   complianceFlags: string[];
 };
 
+const optStr = (maxLen: number) =>
+  z.preprocess(
+    (val) => (val === null || val === undefined ? "" : String(val)),
+    z.string().trim().max(maxLen),
+  );
+
 const LlmRfpExtractionSchema = z.object({
-  buyer_org: z.string().trim().max(240).optional().default(""),
-  opportunity_title: z.string().trim().max(320).optional().default(""),
-  original_title: z.string().trim().max(320).optional().default(""),
-  stable_notice_id: z.string().trim().max(120).optional().default(""),
-  issue_date_text: z.string().trim().max(120).optional().default(""),
-  bid_deadline_display: z.string().trim().max(160).optional().default(""),
-  bid_deadline_tz: z.string().trim().max(80).optional().default(""),
-  budget_emd_text: z.string().trim().max(240).optional().default(""),
-  budget_verified: z.boolean().optional().default(false),
-  raw_language: z.string().trim().max(8).optional().default("en"),
-  translated_text: z.string().trim().max(12_000).optional().default(""),
-  requirements_verified: z.string().trim().max(2400).optional().default(""),
-  stated_tech_incumbent: z.string().trim().max(600).optional().default(""),
-  tech_tags: z.array(z.string().trim().max(60)).max(24).optional().default([]),
-  incumbent_name: z.string().trim().max(160).optional().default(""),
-  estate_summary: z.string().trim().max(500).optional().default(""),
-  buyer_team: z.string().trim().max(240).optional().default(""),
-  procurement_route: z.string().trim().max(300).optional().default(""),
+  buyer_org: optStr(240).optional().default(""),
+  opportunity_title: optStr(320).optional().default(""),
+  original_title: optStr(320).optional().default(""),
+  stable_notice_id: optStr(120).optional().default(""),
+  issue_date_text: optStr(120).optional().default(""),
+  bid_deadline_display: optStr(160).optional().default(""),
+  bid_deadline_tz: optStr(80).optional().default(""),
+  budget_emd_text: optStr(240).optional().default(""),
+  budget_verified: z.preprocess((v) => Boolean(v), z.boolean()).optional().default(false),
+  raw_language: optStr(8).optional().default("en"),
+  translated_text: optStr(12_000).optional().default(""),
+  requirements_verified: optStr(2400).optional().default(""),
+  buyer_need_summary: optStr(600).optional().default(""),
+  is_it_or_cyber_procurement: z.boolean().nullable().optional(),
+  stated_tech_incumbent: optStr(600).optional().default(""),
+  tech_tags: z.array(optStr(60)).max(24).optional().default([]),
+  incumbent_name: optStr(160).optional().default(""),
+  estate_summary: optStr(500).optional().default(""),
+  buyer_team: optStr(240).optional().default(""),
+  procurement_route: optStr(300).optional().default(""),
   submission_method: z
     .enum(["electronic_portal", "email", "sealed_physical", "hybrid", "partner_registered", "unknown"])
+    .nullable()
     .optional()
-    .default("unknown"),
-  portal_name: z.string().trim().max(160).optional().default(""),
+    .transform((v) => v ?? "unknown"),
+  portal_name: optStr(160).optional().default(""),
   candidate_contacts: z
     .array(
       z.object({
-        name: z.string().trim().max(160).optional().default(""),
-        role: z.string().trim().max(160).optional().default(""),
-        email: z.string().trim().max(200).optional(),
-        phone: z.string().trim().max(60).optional(),
-        kind: z.string().trim().max(60).optional().default("verified_rfp_contact"),
-        notes: z.string().trim().max(300).optional().default(""),
+        name: optStr(160).optional().default(""),
+        role: optStr(160).optional().default(""),
+        email: z.string().trim().max(200).nullable().optional().transform((v) => v || undefined),
+        phone: z.string().trim().max(60).nullable().optional().transform((v) => v || undefined),
+        kind: optStr(60).optional().default("verified_rfp_contact"),
+        notes: optStr(300).optional().default(""),
       }),
     )
     .max(20)
@@ -225,7 +243,7 @@ const LlmRfpExtractionSchema = z.object({
   citations: z
     .array(
       z.object({
-        page_or_section: z.string().trim().max(120).optional().default(""),
+        page_or_section: optStr(120).optional().default(""),
         quote: z.string().trim().min(1).max(400),
       }),
     )
@@ -398,10 +416,7 @@ function extractEstateSummary(text: string): string {
 }
 
 function stripPhysicalAmbiguitiesForTagMatch(text: string): string {
-  return text
-    .replace(/\b(?:auxiliary\s+)?water\s+supply\s*\(?\s*aws\s*\)?/gi, " ")
-    .replace(/\bbackup\s+(?:debris|generator|power|battery|water|valve|pump|intake|structure|facility|diesel|engine|tank|supply)s?\b/gi, " ")
-    .replace(/\b(?:bulk\s+fuel|fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?\b/gi, " ");
+  return stripPhysicalRfpAmbiguities(text);
 }
 
 function extractTechTagsFromText(text: string, extraTags: string[] = []): string[] {
@@ -1104,6 +1119,128 @@ async function loadMeshDefendRfpContext(
  * `fit_score`, `fit_route`, `tech_tags`, `incumbent_name`, `estate_summary`, `eligibility_flags`,
  * `technical_eligibility_risks`, and route-matched `outreach_rationale`.
  */
+const Stage1FitClaritySchema = z.object({
+  is_enterprise_it_or_cyber: z.boolean().default(true),
+  buyer_need_summary: z.string().trim().max(500).default(""),
+  fit_summary_plain: z.string().trim().max(500).default(""),
+  matched_capabilities: z.array(z.string().trim().max(120)).max(6).default([]),
+});
+
+export type Stage1FitClarityFn = (args: {
+  prompt: string;
+  systemPrompt: string;
+}) => Promise<Record<string, unknown>>;
+
+const CANONICAL_CAPABILITY_LABELS = [
+  "Unified Observability",
+  "Application Dependency Mapping",
+  "Critical Service Mapping (Crown Jewels / MVC)",
+  "Agentic Troubleshooting",
+  "Agentic Remediation",
+  "Recovery Readiness Assessment",
+] as const;
+
+function deriveMatchedCapabilities(flags: {
+  hasCoreResilience: boolean;
+  hasSecOps: boolean;
+  hasBackupVendor: boolean;
+  hasCompliance: boolean;
+  isExcluded: boolean;
+  isCommodityLicense: boolean;
+}): string[] {
+  if (flags.isExcluded) return [];
+  const caps: string[] = [];
+  if (flags.hasCoreResilience || flags.hasBackupVendor || flags.isCommodityLicense) {
+    caps.push("Unified Observability", "Recovery Readiness Assessment");
+  }
+  if (flags.hasSecOps) {
+    if (!caps.includes("Unified Observability")) caps.push("Unified Observability");
+    caps.push("Application Dependency Mapping", "Agentic Troubleshooting");
+  }
+  if (flags.hasCompliance) {
+    caps.push("Critical Service Mapping (Crown Jewels / MVC)");
+    if (!caps.includes("Application Dependency Mapping")) {
+      caps.push("Application Dependency Mapping");
+    }
+  }
+  return caps.slice(0, 5);
+}
+
+async function invokeStage1FitClarity(input: {
+  opportunityTitle: string;
+  requirementsVerified: string;
+  rawSnippet: string;
+  techTags: string[];
+  fitRoute: FitRoute;
+  score: number;
+  llmFitFn?: Stage1FitClarityFn;
+}): Promise<z.infer<typeof Stage1FitClaritySchema> | null> {
+  const systemPrompt = [
+    "You evaluate government & enterprise procurement notices for MeshDefend (https://www.meshdefend.ai/).",
+    MESHDEFEND_RFP_KNOWLEDGE_CORE,
+    `Allowed capability labels ONLY: ${CANONICAL_CAPABILITY_LABELS.join(", ")}.`,
+    "Mark is_enterprise_it_or_cyber=false if the solicitation is about physical facility/lab/pharmacy cleanrooms (e.g. Class 100 cleanroom, airflow calibration), mechanical/avionics parts (e.g. Backup Flight Display, Backplane Assembly, Power Supply), civil construction/wildfire architecture, financial CPA SOC 1/2/3 audits, clinical dental/EHR patient software, or medical consumables.",
+    "Write buyer_need_summary in 1-2 crisp plain-English sentences explaining WHAT the buyer wants to buy (strip page numbers and pipe-table noise).",
+    "Write fit_summary_plain in 1-2 honest plain-English sentences explaining HOW MeshDefend fits (specific capability + whether Direct Bid vs Partner Co-Sell / ResOC Observability overlay) OR honestly why it is Out of Scope.",
+    "NEVER claim automated end-to-end clean-room orchestration as GA; stay grounded in Observability, Dependency Mapping, Critical Service Mapping, Agentic Troubleshooting/Remediation, and Scoped Recovery Readiness.",
+    'Return strictly valid JSON: {"is_enterprise_it_or_cyber": true, "buyer_need_summary": "...", "fit_summary_plain": "...", "matched_capabilities": ["..."]}.',
+  ].join("\n");
+
+  const prompt = [
+    `Title: ${input.opportunityTitle}`,
+    `Heuristic Route: ${input.fitRoute} (${input.score}/100) | Tags: ${input.techTags.join(", ") || "None"}`,
+    `Notice Excerpt:\n${cleanRfpDisplaySnippet(input.requirementsVerified || input.rawSnippet, input.opportunityTitle, undefined, 1500)}`,
+  ].join("\n\n");
+
+  if (input.llmFitFn) {
+    try {
+      const raw = await input.llmFitFn({ prompt, systemPrompt });
+      return Stage1FitClaritySchema.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  const fastModel = modelFor("fast");
+  if (!isRfpLlmConfigured(process.env, fastModel)) return null;
+
+  try {
+    return await runRfpModelWithFallback(
+      {
+        groqModel: fastModel,
+        groqFallbackModels: ["openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
+      },
+      async (cfg) => {
+        const isGemini = cfg.provider === "gemini";
+        const client = new ChatOpenAI({
+          model: cfg.model,
+          temperature: 0,
+          maxTokens: isGemini ? 1024 : 450,
+          apiKey: cfg.apiKey,
+          configuration: { baseURL: cfg.baseURL },
+          modelKwargs: { response_format: { type: "json_object" } },
+          timeout: 20_000,
+          maxRetries: isGemini ? 0 : 1,
+        });
+        const msg = await client.invoke([
+          ["system", systemPrompt],
+          ["human", prompt],
+        ]);
+        const txt =
+          typeof msg.content === "string"
+            ? msg.content
+            : Array.isArray(msg.content)
+              ? msg.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
+              : String(msg.content ?? "");
+        const parsedObj = parseGroqJsonObjectPayload(stripReasoningBlocks(txt));
+        return Stage1FitClaritySchema.parse(parsedObj);
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function runMeshDefendFitAnalyst(
   input: {
     pool?: Pool | null;
@@ -1112,6 +1249,7 @@ export async function runMeshDefendFitAnalyst(
     rawLanguage: string;
     opportunityTitle: string;
     requirementsVerified: string;
+    buyerNeedSummaryHint?: string;
     statedTechIncumbent: string;
     techTags: string[];
     incumbentName: string;
@@ -1123,6 +1261,8 @@ export async function runMeshDefendFitAnalyst(
     rawText: string;
     translatedText?: string;
     workspaceDocs?: Array<{ title: string; category: string; content: string }>;
+    enableLlmClarity?: boolean;
+    llmFitFn?: Stage1FitClarityFn;
   },
 ): Promise<RfpFitAnalysisResult> {
   const combinedHay = [
@@ -1159,21 +1299,28 @@ export async function runMeshDefendFitAnalyst(
   const rpoRtoRe = /\b(rpo|rto)\b/i;
   const enterpriseComplianceRe =
     /\b(authori[sz]ations?\s+and\s+assessments?|fedramp|cmmc|nist\s+800-(?:34|53)|iso[\s/-]*27001.{0,30}(?:business\s+continuity|disaster\s+recovery|resilience))\b/i;
+  const explicitItContextRe =
+    /\b(information\s+technology|it\s+system|enterprise\s+(?:it|network|cloud|system|infrastructure)|software|cyber\s+security|cybersecurity\s+assessment|\bato\b|data\s+center|server|cloud)\b/i;
   const pureResaleRe =
     /\b(hardware\s+supply\s+only|license\s+renewal\s+only|supply\s+of\s+laptops|switch\s+procurement|printer\s+toner|b1\s+mac\s+category\s+laptops|file\s+compactor|software\s+assurance|software\s+subscription\s+licen[cs]e)\b/i;
 
-  const scopeExclusion = detectRfpScopeExclusion(input.opportunityTitle, hayClean);
-  const hasCoreResilience = coreResilienceRe.test(hayLower) || DIRECT_RESILIENCE_OBS_RE.test(hayLower);
+  const homonymCheck = detectNonItPhysicalHomonym(input.opportunityTitle, combinedHay);
+  const scopeExclusion = detectRfpScopeExclusion(input.opportunityTitle, combinedHay);
+  const isCommodityLicense = isCommodityBackupOrSecurityRenewal(input.opportunityTitle, hayClean);
+  const hasCoreResilience =
+    !isCommodityLicense && (coreResilienceRe.test(hayLower) || DIRECT_RESILIENCE_OBS_RE.test(hayLower));
   const hasSecOps = enterpriseSecOpsRe.test(hayLower) || PARTIAL_IT_OPS_RE.test(hayLower);
   const hasBackupVendor = backupVendorsRe.test(hayLower);
   const hasCompliance = enterpriseComplianceRe.test(hayLower);
-  const isPureResale = pureResaleRe.test(hayLower);
-
-  if (
+  const hasExplicitItContext = explicitItContextRe.test(hayLower);
+  const isPureResale = pureResaleRe.test(hayLower) || isCommodityLicense;
+  const isExcluded =
+    homonymCheck.isNonIt ||
     scopeExclusion.excluded ||
     (NON_IT_FALSE_POSITIVE_RE.test(combinedHay) &&
-      !/\b(veeam|rubrik|cohesity|commvault|zerto|resoc|immutable\s+backup|ransomware\s+recovery)\b/i.test(combinedHay))
-  ) {
+      !/\b(veeam|rubrik|cohesity|commvault|zerto|resoc|immutable\s+backup|ransomware\s+recovery)\b/i.test(hayClean));
+
+  if (isExcluded) {
     score = 12;
     techTags = [];
   } else {
@@ -1181,11 +1328,20 @@ export async function runMeshDefendFitAnalyst(
     if (hasBackupVendor) score += 14;
     if (hasSecOps) score += 26;
     if (rpoRtoRe.test(hayLower)) score += 10;
-    if (hasCompliance) score += 22;
+    // Standard DFARS/CMMC supplier clauses only contribute when real IT/cyber context is present
+    if (hasCompliance && (hasCoreResilience || hasSecOps || hasBackupVendor || hasExplicitItContext)) {
+      score += 22;
+    } else if (hasCompliance) {
+      score += 8;
+    }
+    if (isCommodityLicense) {
+      score = Math.max(score, 40);
+      score = Math.min(score, 45);
+    }
     if (techTags.length >= 3 && hasCoreResilience) score += 6;
 
     if (isPureResale && !hasCoreResilience && !hasSecOps) {
-      score = Math.min(score, 22);
+      score = isCommodityLicense ? Math.min(score, 45) : Math.min(score, 22);
     }
   }
 
@@ -1246,8 +1402,10 @@ export async function runMeshDefendFitAnalyst(
 
   // Fit route decision — requires enterprise-wide resilience/data-protection/ResOC scope
   let fitRoute: FitRoute = "ARCHIVED_NO_FIT";
-  if (scopeExclusion.excluded || score < 36) {
+  if (isExcluded || score < 36) {
     fitRoute = "ARCHIVED_NO_FIT";
+  } else if (isCommodityLicense) {
+    fitRoute = "RESELLER_ADJACENCY";
   } else if (
     flags.has("LOCAL_ENTITY_REQUIRED") ||
     flags.has("CLEARANCE_REQUIRED") ||
@@ -1264,8 +1422,21 @@ export async function runMeshDefendFitAnalyst(
     fitRoute = "RESELLER_ADJACENCY";
   }
 
+  let matchedCapabilities = deriveMatchedCapabilities({
+    hasCoreResilience,
+    hasSecOps,
+    hasBackupVendor,
+    hasCompliance,
+    isExcluded,
+    isCommodityLicense,
+  });
+
   const capReasons: string[] = [];
-  if (hasCoreResilience || hasBackupVendor) {
+  if (isCommodityLicense) {
+    capReasons.push(
+      `Core procurement is for commodity backup/security license capacity or warranty renewal — MeshDefend does not supply storage licenses directly, so pitch only as a ResOC Unified Observability & Recovery Readiness overlay via partner.`,
+    );
+  } else if (hasCoreResilience || hasBackupVendor) {
     const stackNote = techTags.length > 0 ? ` (${techTags.slice(0, 3).join(", ")})` : "";
     capReasons.push(
       `Directly matches MeshDefend Unified Observability and Recovery Readiness Assessment for enterprise backup/recovery posture, protection gaps, and resilience continuity${stackNote}.`,
@@ -1276,17 +1447,88 @@ export async function runMeshDefendFitAnalyst(
       `Aligns with MeshDefend Unified Observability, Application Dependency Mapping, and Agentic Troubleshooting to correlate multi-vendor infrastructure, protection, and security signals.`,
     );
   }
-  if (hasCompliance) {
+  if (hasCompliance && !isCommodityLicense) {
     capReasons.push(
       `Supports assessment/compliance teams with Critical Service Mapping (Crown Jewels / MVC) and dependency inventory; formal ATO/audit sign-off stays outside MeshDefend software.`,
     );
+  }
+
+  const exclusionReasonText = homonymCheck.isNonIt
+    ? homonymCheck.reason
+    : scopeExclusion.excluded
+      ? scopeExclusion.reason
+      : "Solicitation scope does not involve enterprise-wide cyber resilience, backup/recovery visibility, BIA/MVC mapping, or multi-vendor ResOC observability.";
+
+  let buyerNeedSummary =
+    (input.buyerNeedSummaryHint ?? "").trim() ||
+    cleanRfpDisplaySnippet(input.requirementsVerified || input.rawText, input.opportunityTitle, undefined, 260);
+  if (!buyerNeedSummary) {
+    buyerNeedSummary = `${input.opportunityTitle}. Full scope details are listed on the official solicitation notice.`;
+  }
+
+  // Optional fast LLM semantic gate + plain-English clarity synthesis (never runs unless enabled & non-excluded)
+  if ((input.enableLlmClarity || input.llmFitFn) && !isExcluded && score >= 36) {
+    const llmClarity = await invokeStage1FitClarity({
+      opportunityTitle: input.opportunityTitle,
+      requirementsVerified: input.requirementsVerified,
+      rawSnippet: input.rawText.slice(0, 1800),
+      techTags,
+      fitRoute,
+      score,
+      llmFitFn: input.llmFitFn,
+    });
+    if (llmClarity) {
+      if (llmClarity.buyer_need_summary) {
+        buyerNeedSummary = llmClarity.buyer_need_summary;
+      }
+      const llmSaysOutOfScope =
+        !llmClarity.is_enterprise_it_or_cyber ||
+        (llmClarity.matched_capabilities.length === 0 &&
+          /\b(?:out\s+of\s+scope|no\s+fit|not\s+a\s+fit|outside\s+(?:meshdefend|the\s+scope)|unrelated\s+to)\b/i.test(
+            llmClarity.fit_summary_plain,
+          ));
+      if (llmSaysOutOfScope) {
+        const nextScore = llmClarity.is_enterprise_it_or_cyber ? 22 : 12;
+        const rejectedReason = llmClarity.fit_summary_plain || llmClarity.buyer_need_summary || exclusionReasonText;
+        return {
+          fit_score: nextScore,
+          fit_route: "ARCHIVED_NO_FIT",
+          tech_tags: llmClarity.is_enterprise_it_or_cyber ? techTags : [],
+          incumbent_name: incumbentName,
+          estate_summary: estateSummary,
+          eligibility_flags: [...flags],
+          technical_eligibility_risks:
+            risks.join(" ") ||
+            (llmClarity.is_enterprise_it_or_cyber
+              ? "IT/security scope outside MeshDefend core resilience operations."
+              : "Non-IT/out-of-scope procurement rejected by semantic review."),
+          meshdefend_fit_analysis: `Low fit (${nextScore}/100): ${rejectedReason}`,
+          buyer_need_summary: buyerNeedSummary,
+          fit_summary_plain: rejectedReason.match(/^(?:no fit|out of scope|low fit)/i)
+            ? rejectedReason
+            : `No Fit: ${rejectedReason}`,
+          matched_capabilities: [],
+          outreach_rationale:
+            "Archive opportunity unless a subsequent solicitation addendum introduces enterprise-wide cyber recovery, backup operations, or business resilience scope.",
+          knowledge_sources_used: kb.usedSources,
+        };
+      }
+      if (llmClarity.matched_capabilities.length > 0) {
+        const canonicalSet = new Set<string>(CANONICAL_CAPABILITY_LABELS);
+        const filteredCaps = llmClarity.matched_capabilities.filter((c) => canonicalSet.has(c));
+        if (filteredCaps.length > 0) matchedCapabilities = filteredCaps;
+      }
+      if (llmClarity.fit_summary_plain) {
+        capReasons.splice(0, capReasons.length, llmClarity.fit_summary_plain);
+      }
+    }
   }
 
   let fitAnalysis = "";
   let outreachRationale = "";
 
   if (fitRoute === "ARCHIVED_NO_FIT") {
-    fitAnalysis = `Low fit (${score}/100): ${scopeExclusion.excluded ? scopeExclusion.reason : "Solicitation scope does not involve enterprise-wide cyber resilience, backup/recovery visibility, BIA/MVC mapping, or multi-vendor ResOC observability."}`;
+    fitAnalysis = `Low fit (${score}/100): ${exclusionReasonText}`;
     outreachRationale =
       "Archive opportunity unless a subsequent solicitation addendum introduces enterprise-wide cyber recovery, backup operations, or business resilience scope.";
   } else if (fitRoute === "MSP_PARTNER_COSELL") {
@@ -1310,6 +1552,11 @@ export async function runMeshDefendFitAnalyst(
         : "Prepare compliant direct technical proposal scoped to supported integrations and submit clarifications exclusively through the official solicitation channel.";
   }
 
+  const fitSummaryPlain =
+    fitRoute === "ARCHIVED_NO_FIT"
+      ? `No Fit (${score}/100): ${exclusionReasonText}`
+      : `${capReasons[0] || fitAnalysis}`;
+
   return {
     fit_score: score,
     fit_route: fitRoute,
@@ -1319,6 +1566,9 @@ export async function runMeshDefendFitAnalyst(
     eligibility_flags: [...flags],
     technical_eligibility_risks: risks.join(" ") || "Standard portal registration and SLA compliance verification required.",
     meshdefend_fit_analysis: fitAnalysis,
+    buyer_need_summary: buyerNeedSummary,
+    fit_summary_plain: fitSummaryPlain.trim(),
+    matched_capabilities: matchedCapabilities,
     outreach_rationale: outreachRationale,
     knowledge_sources_used: kb.usedSources,
   };
@@ -1349,7 +1599,7 @@ async function invokeGroqRfpExtractor(input: {
     input.rawLanguage === "id"
       ? "Because the source is Bahasa Indonesia, translate title & requirements into clear English while preserving original_title verbatim and populating translated_text with a faithful English translation."
       : "Keep extracted quotes verbatim.",
-    "Return ONLY valid JSON matching: {buyer_org, opportunity_title, original_title, stable_notice_id, issue_date_text, bid_deadline_display, bid_deadline_tz, budget_emd_text, budget_verified, raw_language, translated_text, requirements_verified, stated_tech_incumbent, tech_tags, incumbent_name, estate_summary, buyer_team, procurement_route, submission_method, portal_name, candidate_contacts:[{name,role,email,phone,kind,notes}], citations:[{page_or_section,quote}]}.",
+    "Return ONLY valid JSON matching: {buyer_org, opportunity_title, original_title, stable_notice_id, issue_date_text, bid_deadline_display, bid_deadline_tz, budget_emd_text, budget_verified, raw_language, translated_text, requirements_verified, buyer_need_summary, is_it_or_cyber_procurement, stated_tech_incumbent, tech_tags, incumbent_name, estate_summary, buyer_team, procurement_route, submission_method, portal_name, candidate_contacts:[{name,role,email,phone,kind,notes}], citations:[{page_or_section,quote}]}. Make buyer_need_summary 1-2 crisp plain-English sentences explaining what the buyer actually wants to procure (no page numbers or pipe-table junk), and set is_it_or_cyber_procurement=false if physical cleanroom/lab, aviation/military part, CPA SOC 1/2 audit, clinical EHR, or construction.",
     wrappedDocs,
   ].join("\n\n");
 
@@ -1531,6 +1781,10 @@ export const RfpGraphAnnotation = Annotation.Root({
     reducer: (_, next) => next,
     default: () => "",
   }),
+  buyerNeedSummary: Annotation<string>({
+    reducer: (_, next) => next,
+    default: () => "",
+  }),
   requirementClauses: Annotation<RequirementClause[]>({
     reducer: (_, next) => next,
     default: () => [],
@@ -1653,7 +1907,11 @@ export async function runDocAndLangParser(
   const country = inferCountryCode(input, `${input.opportunityTitle ?? ""} ${input.buyerOrg ?? ""} ${rawText}`);
   const rawLanguage = detectRawLanguage(`${input.opportunityTitle ?? ""} ${rawText}`, country);
 
-  const shouldCallLlm = !input.skipLlm && windows.length > 0;
+  const rawTitlePreCheck = String(input.opportunityTitle ?? "").trim();
+  const shouldCallLlm =
+    !input.skipLlm &&
+    windows.length > 0 &&
+    !detectNonItPhysicalHomonym(rawTitlePreCheck, rawText).isNonIt;
   const { parsed: llm, warning } = shouldCallLlm
     ? await invokeGroqRfpExtractor({
         windows,
@@ -1790,10 +2048,26 @@ export async function runDocAndLangParser(
         ? "RFI"
         : "ACTIVE_TENDER");
 
+  const rawFallbackSummary = cleanRfpDisplaySnippet(
+    windows[0]?.text || rawText,
+    opportunityTitle,
+    buyerOrg,
+    600,
+  );
   const requirementsVerified =
     String(input.requirementsSummary ?? "").trim() ||
     llm?.requirements_verified?.trim() ||
+    rawFallbackSummary ||
     (windows[0]?.text.slice(0, 800).replace(/\s+/g, " ").trim() || rawText.slice(0, 800));
+  const buyerNeedSummary =
+    llm?.buyer_need_summary?.trim() ||
+    cleanRfpDisplaySnippet(
+      llm?.requirements_verified?.trim() || windows[0]?.text || rawText,
+      opportunityTitle,
+      buyerOrg,
+      260,
+    ) ||
+    `${opportunityTitle}. Full details listed on official solicitation notice.`;
 
   const techTags = extractTechTagsFromText(
     `${opportunityTitle} ${requirementsVerified} ${input.statedTech ?? ""} ${rawText} ${translatedText}`,
@@ -2024,6 +2298,7 @@ export async function runDocAndLangParser(
     aggregatorUrl,
     canonicalUrlHash,
     requirementsVerified,
+    buyerNeedSummary,
     requirementClauses,
     citations,
     statedTechIncumbent,
@@ -2084,6 +2359,7 @@ export function buildRfpGraph(deps?: {
       rawLanguage: state.rawLanguage,
       opportunityTitle: state.opportunityTitle,
       requirementsVerified: state.requirementsVerified,
+      buyerNeedSummaryHint: state.buyerNeedSummary,
       statedTechIncumbent: state.statedTechIncumbent,
       techTags: state.techTags,
       incumbentName: state.incumbentName,
@@ -2095,9 +2371,12 @@ export function buildRfpGraph(deps?: {
       rawText: state.rawText,
       translatedText: state.translatedText,
       workspaceDocs: state.input.workspaceDocs,
+      enableLlmClarity: !state.input.skipLlm && !state.input.mockLlm,
+      llmFitFn: state.input.llmFitFn,
     });
     return {
       fitAnalysis: fit,
+      buyerNeedSummary: fit.buyer_need_summary || state.buyerNeedSummary,
       techTags: fit.tech_tags,
       incumbentName: fit.incumbent_name,
       estateSummary: fit.estate_summary,
@@ -2175,6 +2454,9 @@ export function buildRfpGraph(deps?: {
       verification_tier: state.verification.verification_tier,
       verification_flag_notes: state.verification.verification_flag_notes,
       requirements_verified: state.requirementsVerified,
+      buyer_need_summary: state.fitAnalysis.buyer_need_summary || state.buyerNeedSummary,
+      fit_summary_plain: state.fitAnalysis.fit_summary_plain || "",
+      matched_capabilities: state.fitAnalysis.matched_capabilities ?? [],
       requirement_clauses_json: state.requirementClauses,
       raw_language: state.rawLanguage,
       stated_tech_incumbent: state.statedTechIncumbent,
@@ -2267,6 +2549,9 @@ export function buildRfpGraph(deps?: {
                   verification_tier = $22,
                   verification_flag_notes = $23,
                   requirements_verified = COALESCE(NULLIF($24, ''), requirements_verified),
+                  buyer_need_summary = COALESCE(NULLIF($44, ''), buyer_need_summary),
+                  fit_summary_plain = COALESCE(NULLIF($45, ''), fit_summary_plain),
+                  matched_capabilities = $46::text[],
                   requirement_clauses_json = CASE WHEN jsonb_array_length($25::jsonb) > 0 THEN $25::jsonb ELSE requirement_clauses_json END,
                   raw_language = $26,
                   stated_tech_incumbent = COALESCE(NULLIF($27, ''), stated_tech_incumbent),
@@ -2334,6 +2619,9 @@ export function buildRfpGraph(deps?: {
             JSON.stringify(validatedInput.submission_channel_json),
             validatedInput.duplicate_candidate_of,
             validatedInput.attachment_urls,
+            validatedInput.buyer_need_summary,
+            validatedInput.fit_summary_plain,
+            validatedInput.matched_capabilities,
           ],
         );
         if (updRes.rows[0]) {
@@ -2476,7 +2764,8 @@ async function upsertOpportunityRow(
        technical_eligibility_risks, eligibility_flags,
        outreach_rationale, procurement_route, submission_channel_json,
        duplicate_candidate_of, attachment_urls, deep_analysis_status,
-       deep_analysis_summary_json, deep_analysis_at
+       deep_analysis_summary_json, deep_analysis_at,
+       buyer_need_summary, fit_summary_plain, matched_capabilities
      )
      VALUES (
        $1::uuid, $2, $3, $4, $5,
@@ -2495,7 +2784,8 @@ async function upsertOpportunityRow(
        $42, $43::text[],
        $44, $45, $46::jsonb,
        $47::uuid, $48::text[], $49,
-       $50::jsonb, $51::timestamptz
+       $50::jsonb, $51::timestamptz,
+       $52, $53, $54::text[]
      )
      ON CONFLICT (normalized_notice_key) DO UPDATE
        SET buyer_org = EXCLUDED.buyer_org,
@@ -2528,6 +2818,23 @@ async function upsertOpportunityRow(
                THEN rfp_opportunities.requirements_verified
              WHEN EXCLUDED.requirements_verified <> '' THEN EXCLUDED.requirements_verified
              ELSE rfp_opportunities.requirements_verified
+           END,
+           buyer_need_summary = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.buyer_need_summary
+             WHEN EXCLUDED.buyer_need_summary <> '' THEN EXCLUDED.buyer_need_summary
+             ELSE rfp_opportunities.buyer_need_summary
+           END,
+           fit_summary_plain = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.fit_summary_plain
+             WHEN EXCLUDED.fit_summary_plain <> '' THEN EXCLUDED.fit_summary_plain
+             ELSE rfp_opportunities.fit_summary_plain
+           END,
+           matched_capabilities = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.matched_capabilities
+             ELSE EXCLUDED.matched_capabilities
            END,
            requirement_clauses_json = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
@@ -2635,6 +2942,9 @@ async function upsertOpportunityRow(
       row.deep_analysis_status ?? "not_started",
       JSON.stringify(row.deep_analysis_summary_json ?? {}),
       row.deep_analysis_at ? new Date(row.deep_analysis_at).toISOString() : null,
+      row.buyer_need_summary ?? "",
+      row.fit_summary_plain ?? "",
+      row.matched_capabilities ?? [],
     ],
   );
   return res.rows[0];
@@ -2852,5 +3162,231 @@ export async function generateRouteBriefMarkdown(
     eligibilityChecklist: checklist,
     citations,
     modelUsed: opts?.mockLlm ? "deterministic-brief" : "deterministic-grounded-brief",
+  };
+}
+
+/**
+ * Re-evaluates existing persisted RFPs using updated physical homonym exclusions,
+ * Stage-2 clause rules (for deep-analyzed rows), and optional Stage-1 LLM plain-English clarity.
+ */
+export async function rescoreRfpOpportunitiesBatch(
+  pool: Pool,
+  opts?: {
+    country?: RfpCountry | "ALL";
+    ownerOid?: string;
+    limit?: number;
+    enableLlmClarity?: boolean;
+    llmFitFn?: Stage1FitClarityFn;
+  },
+): Promise<{
+  scanned: number;
+  updated: number;
+  archivedNoise: number;
+  rescoredPositive: number;
+}> {
+  const limit = Math.min(Math.max(1, opts?.limit ?? 600), 2000);
+  const whereClauses = [`archived_at IS NULL`];
+  const params: unknown[] = [];
+  if (opts?.country && opts.country !== "ALL") {
+    params.push(opts.country);
+    whereClauses.push(`country = $${params.length}`);
+  }
+  params.push(limit);
+
+  const rowsRes = await pool.query<{
+    id: string;
+    buyer_org: string;
+    country: RfpCountry;
+    raw_language: string;
+    opportunity_title: string;
+    requirements_verified: string;
+    stated_tech_incumbent: string;
+    tech_tags: string[];
+    incumbent_name: string;
+    estate_summary: string;
+    verification_tier: VerificationTier;
+    is_late_discovery: boolean;
+    official_source_url: string;
+    aggregator_url: string;
+    requirement_clauses_json: RequirementClause[];
+    deep_analysis_status: RfpDeepAnalysisStatus;
+    deep_analysis_summary_json: RfpDeepAnalysisSummary | null;
+    eligibility_flags: string[];
+    source_excerpt: string | null;
+  }>(
+    `SELECT o.id::text AS id,
+            o.buyer_org,
+            o.country,
+            COALESCE(o.raw_language, 'en') AS raw_language,
+            o.opportunity_title,
+            COALESCE(o.requirements_verified, '') AS requirements_verified,
+            COALESCE(o.stated_tech_incumbent, '') AS stated_tech_incumbent,
+            COALESCE(o.tech_tags, '{}'::text[]) AS tech_tags,
+            COALESCE(o.incumbent_name, '') AS incumbent_name,
+            COALESCE(o.estate_summary, '') AS estate_summary,
+            o.verification_tier,
+            COALESCE(o.is_late_discovery, false) AS is_late_discovery,
+            COALESCE(o.official_source_url, '') AS official_source_url,
+            COALESCE(o.aggregator_url, '') AS aggregator_url,
+            COALESCE(o.requirement_clauses_json, '[]'::jsonb) AS requirement_clauses_json,
+            COALESCE(o.deep_analysis_status, 'not_started') AS deep_analysis_status,
+            o.deep_analysis_summary_json,
+            COALESCE(o.eligibility_flags, '{}'::text[]) AS eligibility_flags,
+            (
+              SELECT s.raw_excerpt
+                FROM rfp_sources s
+               WHERE s.opportunity_id = o.id
+               ORDER BY s.fetched_at DESC
+               LIMIT 1
+            ) AS source_excerpt
+       FROM rfp_opportunities o
+      WHERE ${whereClauses.join(" AND ")}
+      ORDER BY o.fit_score DESC, o.updated_at DESC
+      LIMIT $${params.length}`,
+    params,
+  );
+
+  let updated = 0;
+  let archivedNoise = 0;
+  let rescoredPositive = 0;
+
+  for (const row of rowsRes.rows) {
+    const rawSnippet = row.source_excerpt || row.requirements_verified || "";
+    const hasCompletedDeep =
+      row.deep_analysis_status === "completed" &&
+      Array.isArray(row.requirement_clauses_json) &&
+      row.requirement_clauses_json.length > 0;
+
+    if (hasCompletedDeep) {
+      const reduced = reduceProposalClausesToFit({
+        clauses: row.requirement_clauses_json,
+        country: row.country,
+        rawLanguage: row.raw_language || "en",
+        opportunityTitle: row.opportunity_title,
+        verificationTier: row.verification_tier,
+        isLateDiscovery: row.is_late_discovery,
+        officialSourceUrl: row.official_source_url,
+        aggregatorUrl: row.aggregator_url,
+        combinedRawText: `${row.requirements_verified}\n${rawSnippet}`,
+        capabilitiesVersion: row.deep_analysis_summary_json?.capabilities_version || "v2",
+        docSha256Bundle: row.deep_analysis_summary_json?.doc_sha256_bundle || "",
+        docsRead: row.deep_analysis_summary_json?.docs_read ?? 1,
+        docsTotal: row.deep_analysis_summary_json?.docs_total ?? 1,
+        pagesRead: row.deep_analysis_summary_json?.pages_read ?? 1,
+        sectionsParsed: row.deep_analysis_summary_json?.sections_parsed ?? 1,
+        ocrNeededDocs: row.deep_analysis_summary_json?.ocr_needed_docs ?? 0,
+        blockedDocs: row.deep_analysis_summary_json?.blocked_docs ?? 0,
+        corrigendumDiffNotes: row.deep_analysis_summary_json?.corrigendum_diff_notes ?? [],
+      });
+
+      const mergedFlags = [...new Set([...(row.eligibility_flags ?? []), ...reduced.eligibility_flags])];
+      const clearNonItTags = Boolean(reduced.summary.score_breakdown?.non_it_rejected);
+
+      await pool.query(
+        `UPDATE rfp_opportunities
+            SET requirement_clauses_json = $2::jsonb,
+                requirements_verified = CASE WHEN $3 <> '' THEN $3 ELSE requirements_verified END,
+                meshdefend_fit_analysis = $4,
+                fit_route = $5,
+                fit_score = $6,
+                outreach_rationale = $7,
+                eligibility_flags = $8::text[],
+                technical_eligibility_risks = $9,
+                deep_analysis_summary_json = $10::jsonb,
+                tech_tags = CASE WHEN $11 THEN '{}'::text[] ELSE tech_tags END,
+                buyer_need_summary = $12,
+                fit_summary_plain = $13,
+                matched_capabilities = $14::text[],
+                version = COALESCE(version, 1) + 1,
+                updated_at = NOW()
+          WHERE id = $1::uuid`,
+        [
+          row.id,
+          JSON.stringify(reduced.clauses),
+          reduced.requirements_verified,
+          reduced.meshdefend_fit_analysis,
+          reduced.fit_route,
+          reduced.fit_score,
+          reduced.outreach_rationale,
+          mergedFlags,
+          reduced.technical_eligibility_risks,
+          JSON.stringify(reduced.summary),
+          clearNonItTags,
+          reduced.buyer_need_summary,
+          reduced.fit_summary_plain,
+          reduced.matched_capabilities,
+        ],
+      );
+      updated += 1;
+      if (reduced.fit_route === "ARCHIVED_NO_FIT") archivedNoise += 1;
+      else rescoredPositive += 1;
+      continue;
+    }
+
+    const fit = await runMeshDefendFitAnalyst({
+      pool,
+      ownerOid: opts?.ownerOid ?? SHARED_WORKSPACE_OID,
+      country: row.country,
+      rawLanguage: row.raw_language || "en",
+      opportunityTitle: row.opportunity_title,
+      requirementsVerified: row.requirements_verified,
+      statedTechIncumbent: row.stated_tech_incumbent,
+      techTags: row.tech_tags,
+      incumbentName: row.incumbent_name,
+      estateSummary: row.estate_summary,
+      verificationTier: row.verification_tier,
+      isLateDiscovery: row.is_late_discovery,
+      officialSourceUrl: row.official_source_url,
+      aggregatorUrl: row.aggregator_url,
+      rawText: rawSnippet,
+      enableLlmClarity: opts?.enableLlmClarity ?? true,
+      llmFitFn: opts?.llmFitFn,
+    });
+
+    const cleanedReq =
+      cleanRfpDisplaySnippet(row.requirements_verified || rawSnippet, row.opportunity_title, row.buyer_org, 700) ||
+      row.requirements_verified;
+
+    await pool.query(
+      `UPDATE rfp_opportunities
+          SET fit_score = $2,
+              fit_route = $3,
+              tech_tags = $4::text[],
+              meshdefend_fit_analysis = $5,
+              outreach_rationale = $6,
+              technical_eligibility_risks = $7,
+              eligibility_flags = $8::text[],
+              buyer_need_summary = $9,
+              fit_summary_plain = $10,
+              matched_capabilities = $11::text[],
+              requirements_verified = CASE WHEN $12 <> '' THEN $12 ELSE requirements_verified END,
+              version = COALESCE(version, 1) + 1,
+              updated_at = NOW()
+        WHERE id = $1::uuid`,
+      [
+        row.id,
+        fit.fit_score,
+        fit.fit_route,
+        fit.tech_tags,
+        fit.meshdefend_fit_analysis,
+        fit.outreach_rationale,
+        fit.technical_eligibility_risks,
+        fit.eligibility_flags,
+        fit.buyer_need_summary ?? "",
+        fit.fit_summary_plain ?? "",
+        fit.matched_capabilities ?? [],
+        cleanedReq,
+      ],
+    );
+    updated += 1;
+    if (fit.fit_route === "ARCHIVED_NO_FIT") archivedNoise += 1;
+    else rescoredPositive += 1;
+  }
+
+  return {
+    scanned: rowsRes.rows.length,
+    updated,
+    archivedNoise,
+    rescoredPositive,
   };
 }

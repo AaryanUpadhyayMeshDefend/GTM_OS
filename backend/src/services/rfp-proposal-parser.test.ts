@@ -852,4 +852,82 @@ test("Map-Reduce proposal guardrails downgrade hallucinated single-app dev/suppo
   assert.equal(pageCoerceMap.warnings.length, 0);
   assert.equal(pageCoerceMap.clauses.length, 1);
   assert.equal(pageCoerceMap.clauses[0]?.page_number, 3);
+
+  // Sparse early COOP DR discovery stays visible (RESELLER_ADJACENCY), while IT-out-of-scope does not mark non_it_rejected
+  const sparseDrReduced = reduceProposalClausesToFit({
+    clauses: [
+      {
+        clause_id: "DR-1",
+        category: "resilience_dr",
+        requirement: "Provisioning of an Incident Disaster Recovery Site (IDRS) to facilitate Continuity of Operations Plan (COOP).",
+        mandatory: true,
+        raw_language: "en",
+        citations: [{ source_url: "https://sam.gov/opp/bea-dr", source_label: "SAM", page_or_section: "Overview", quote: "Incident Disaster Recovery Site (IDRS)" }],
+        section_ref: "Document Overview",
+        doc_name: "solicitation",
+        page_number: 1,
+        fit_status: "adjacent_discovery",
+        matched_capabilities: ["Recovery Readiness Assessment"],
+        how_meshdefend_fits: "Supports COOP disaster recovery readiness & dependency visibility.",
+        gap_or_boundary: "Clarify IT vs physical IDRS scope.",
+        confidence: "medium",
+        quote_verified: true,
+      },
+    ],
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "R--BEA Incident Disaster Recovery",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://sam.gov/opp/bea-dr",
+    aggregatorUrl: "",
+    combinedRawText: "Provisioning of an Incident Disaster Recovery Site (IDRS) to facilitate implementation of the Continuity of Operations Plan (COOP).",
+    capabilitiesVersion: "v1",
+    docSha256Bundle: "bundle-dr",
+    docsRead: 2,
+    docsTotal: 2,
+    pagesRead: 2,
+    sectionsParsed: 2,
+  });
+  assert.equal(sparseDrReduced.fit_route, "RESELLER_ADJACENCY");
+  assert.ok(sparseDrReduced.fit_score >= 38);
+  assert.ok(sparseDrReduced.buyer_need_summary.length > 10);
+  assert.ok(sparseDrReduced.fit_summary_plain.length > 10);
+
+  const itSocOutOnly = reduceProposalClausesToFit({
+    clauses: [
+      {
+        clause_id: "SOC-1",
+        category: "observability_soc",
+        requirement: "Provision of Managed Service Security Operations Center (SOC) along with server and storage maintenance.",
+        mandatory: true,
+        raw_language: "id",
+        citations: [],
+        section_ref: "Document Overview",
+        doc_name: "notice",
+        page_number: 1,
+        fit_status: "out_of_scope",
+        matched_capabilities: [],
+        how_meshdefend_fits: "Staffed SOC delivery sits with partner.",
+        gap_or_boundary: "Staffing outside scope.",
+        confidence: "medium",
+        quote_verified: false,
+      },
+    ],
+    country: "ID",
+    rawLanguage: "id",
+    opportunityTitle: "Procurement Sewa Services Managed Service SOC serta Pemeliharaan Server dan Storage KPK",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://inaproc.id/kpk-soc",
+    aggregatorUrl: "",
+    combinedRawText: "Managed Service Security Operations Center (SOC) server and storage maintenance.",
+    capabilitiesVersion: "v1",
+    docSha256Bundle: "bundle-soc",
+    docsRead: 0,
+    docsTotal: 1,
+    pagesRead: 0,
+    sectionsParsed: 1,
+  });
+  assert.equal(Boolean(itSocOutOnly.summary.score_breakdown?.non_it_rejected), false);
 });

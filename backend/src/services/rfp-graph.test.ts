@@ -428,3 +428,112 @@ test("runMeshDefendFitAnalyst rejects single-app dev, L1 helpdesk, app support, 
     assert.ok(res.fit_score < 36, `Expected low score < 36 for "${tc.opportunityTitle}", got ${res.fit_score}`);
   }
 });
+
+test("runMeshDefendFitAnalyst filters cleanroom labs, flight displays, SOC 1 CPA audits, dental EHR, DLA hardware CMMC boilerplate, and bounds license renewals", async () => {
+  const falsePositiveCases = [
+    {
+      title: "NIST-SS27-02 - Sources Sought Notice for Class 100 Cleanroom Services",
+      text: "Class 100 Cleanroom Services for semiconductor nanofabrication facility. Please see attached.",
+      country: "US" as const,
+    },
+    {
+      title: "Phoenix Indian Medical Center Comprehensive Calibration Verification and Certification Services for Pharmacy.",
+      text: "Semiannual calibration, verification, testing, and certification services for Pharmacy laminar airflow cleanroom workbenches under USP 797.",
+      country: "US" as const,
+    },
+    {
+      title: "BACKUP FLIGHT DISPL",
+      text: "DEPT OF DEFENSE DEFENSE LOGISTICS AGENCY ITEM UNIQUE IDENTIFICATION AND VALUATION | FMS DELIVERY AND SHIPPING INSTRUCTIONS | BACKUP FLIGHT DISPLAY",
+      country: "US" as const,
+    },
+    {
+      title: "Account Management Agent (AMA) Systems Operational Controls (SOC) 1 Type 2 Assessment",
+      text: "Independent CPA assessment for Systems Operational Controls (SOC) 1 Type 2 report and examination.",
+      country: "US" as const,
+    },
+    {
+      title: "R617--(RFI Action):Enterprise Dental Clinical Record Platform (VA-27-00023254)",
+      text: "Department of Veterans Affairs Enterprise Dental Record (EDR) clinical patient record platform RFI.",
+      country: "US" as const,
+    },
+    {
+      title: "BACKPLANE ASSEMBLY",
+      text: "INSPECTION AND ACCEPTANCE - SHORT VERSION|8|X| WIDE AREA WORKFLOW | NOTICE OF CYBERSECURITY MATURITY MODEL CERTIFICATION LEVEL REQUIREMENTS |1|CMMC Level 1 (Self) | 334412",
+      country: "US" as const,
+    },
+    {
+      title: "C--Disaster Recovery Architecture & Engineering IDIQ",
+      text: "USDA Forest Service special notice for post-wildfire Disaster Recovery Architecture and Engineering IDIQ construction services.",
+      country: "US" as const,
+    },
+  ];
+
+  for (const fc of falsePositiveCases) {
+    const out = await runMeshDefendFitAnalyst({
+      country: fc.country,
+      rawLanguage: "en",
+      opportunityTitle: fc.title,
+      requirementsVerified: fc.text,
+      statedTechIncumbent: "",
+      techTags: [],
+      incumbentName: "",
+      estateSummary: "",
+      verificationTier: "PRIMARY_VERIFIED",
+      isLateDiscovery: false,
+      officialSourceUrl: "https://sam.gov/opp/fp-test/view",
+      aggregatorUrl: "",
+      rawText: fc.text,
+      workspaceDocs: [],
+    });
+    assert.equal(out.fit_route, "ARCHIVED_NO_FIT", `Expected ARCHIVED_NO_FIT for "${fc.title}", got ${out.fit_route} (${out.fit_score})`);
+    assert.ok(out.fit_score <= 15, `Expected <= 15 for "${fc.title}", got ${out.fit_score}`);
+    assert.equal(out.matched_capabilities?.length ?? 0, 0);
+  }
+
+  const backupLicense = await runMeshDefendFitAnalyst({
+    country: "IN",
+    rawLanguage: "en",
+    opportunityTitle: "Procurement of Additional 50 TB Capacity Backup Software License with OEM Support",
+    requirementsVerified: "GEM/2026/B/8238774: Procurement of Additional 50 TB Capacity Backup Software License with OEM Support.",
+    statedTechIncumbent: "",
+    techTags: ["Backup & Recovery"],
+    incumbentName: "",
+    estateSummary: "",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://gem.gov.in/bid/8238774",
+    aggregatorUrl: "",
+    rawText: "Additional 50 TB Capacity Backup Software License with OEM Support.",
+    workspaceDocs: [],
+  });
+  assert.equal(backupLicense.fit_route, "RESELLER_ADJACENCY");
+  assert.ok(backupLicense.fit_score >= 38 && backupLicense.fit_score <= 46);
+  assert.match(backupLicense.fit_summary_plain || "", /overlay|license/i);
+
+  // Semantic LLM clarity gate can cleanly veto subtle non-IT false positives and supply plain-English clarity
+  const semanticVeto = await runMeshDefendFitAnalyst({
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "Modular Cleanroom Disaster Preparedness Support",
+    requirementsVerified: "General cleanroom operational preparedness support.",
+    statedTechIncumbent: "",
+    techTags: [],
+    incumbentName: "",
+    estateSummary: "",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://sam.gov/opp/semantic-veto",
+    aggregatorUrl: "",
+    rawText: "Provide physical air-locked cleanroom maintenance.",
+    workspaceDocs: [],
+    llmFitFn: async () => ({
+      is_enterprise_it_or_cyber: false,
+      buyer_need_summary: "Physical cleanroom containment room maintenance contract.",
+      fit_summary_plain: "Physical cleanroom maintenance only, unrelated to cyber recovery software.",
+      matched_capabilities: [],
+    }),
+  });
+  assert.equal(semanticVeto.fit_route, "ARCHIVED_NO_FIT");
+  assert.equal(semanticVeto.fit_score, 12);
+  assert.equal(semanticVeto.buyer_need_summary, "Physical cleanroom containment room maintenance contract.");
+});

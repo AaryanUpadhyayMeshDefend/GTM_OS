@@ -258,6 +258,9 @@ export const RfpOpportunityInputSchema = z.object({
   verification_tier: VerificationTierSchema.default("AGGREGATOR_ONLY"),
   verification_flag_notes: z.string().trim().default(""),
   requirements_verified: z.string().trim().default(""),
+  buyer_need_summary: z.string().trim().default(""),
+  fit_summary_plain: z.string().trim().default(""),
+  matched_capabilities: z.array(z.string().trim()).default([]),
   requirement_clauses_json: z.array(RequirementClauseSchema).default([]),
   raw_language: z.string().trim().max(8).default("en"),
   stated_tech_incumbent: z.string().trim().default(""),
@@ -345,6 +348,9 @@ export type RfpOpportunityRecord = {
   verification_tier: VerificationTier;
   verification_flag_notes: string;
   requirements_verified: string;
+  buyer_need_summary?: string;
+  fit_summary_plain?: string;
+  matched_capabilities?: string[];
   requirement_clauses_json: RequirementClause[];
   raw_language: string;
   stated_tech_incumbent: string;
@@ -985,4 +991,201 @@ export function sanitizeSpreadsheetCell(
     return `'${raw}`;
   }
   return raw;
+}
+
+const IT_CYBER_CONTEXT_RESCUE_RE =
+  /\b(?:ransomware|cyber\s+recovery|cyber\s+resilien|veeam|rubrik|cohesity|commvault|zerto|netbackup|acronis|resoc|immutable\s+backup|air[\s-]?gap(?:ped)?\s+(?:backup|recovery|vault)|active\s+directory|virtual\s+machine|vmware|hyper-v|cloud\s+infrastructure|siem|soar|crowdstrike|sentinelone)\b/i;
+
+/**
+ * Strips physical, clinical, aviation, and financial-audit homonyms before IT/cyber keyword matching
+ * so non-IT terms ("Class 100 Cleanroom", "BACKUP FLIGHT DISPL", "SOC 1 Type 2", "Dental EDR",
+ * "Auxiliary Water Supply (AWS)") do not falsely trigger cyber-resilience tags or fit scores.
+ */
+export function stripPhysicalRfpAmbiguities(text: string): string {
+  const source = String(text ?? "");
+  let out = source
+    .replace(/\b(?:auxiliary\s+)?water\s+supply\s*\(?\s*aws\s*\)?/gi, " ")
+    .replace(
+      /\bbackup\s+(?:flight\s+displ\w*|display|camera|sensor|mirror|brake|hydraulic|actuator|instrument\w*|alarm|horn|light|lamp|debris|generator|power|battery|water|valve|pump|intake|structure|facility|diesel|engine|tank|supply)s?\b/gi,
+      " ",
+    )
+    .replace(/\bhull\/backup\b/gi, " ")
+    .replace(/\b(?:bulk\s+fuel|fuel|water|cold|grain|chemical)\s+storage(?:\s+tanks?)?\b/gi, " ")
+    .replace(
+      /\b(?:systems?\s+operational\s+controls?|service\s+organization\s+controls?)\s*\(?soc\)?(?:\s*[123](?:\s+type\s*(?:i|ii|iii|1|2|3))?)?/gi,
+      " ",
+    )
+    .replace(/\bsoc\s*[123](?:\s+type\s*(?:i|ii|iii|1|2|3)|\s+(?:report|audit|assessment|attestation|examination))?\b/gi, " ")
+    .replace(/\bsoc\s+type\s*(?:i|ii|iii|1|2|3)\b/gi, " ")
+    .replace(/\b(?:electronic|enterprise)\s+dental\s+records?\s*(?:\(\s*edr\s*\))?/gi, " ")
+    .replace(
+      /\bedr\b(?=.{0,90}\b(?:dental|dentist|clinical\s+record|patient\s+record|oral\s+health)\b)/gi,
+      " ",
+    )
+    .replace(
+      /\b(?:dental|dentist|clinical\s+record|oral\s+health)\b.{0,90}\bedr\b/gi,
+      " ",
+    )
+    .replace(
+      /\b(?:class\s+(?:1|10|100|1000|10000|100k?)|iso\s+class\s*[3-8]|sterile|pharmaceutical|pharmacy|semiconductor|microelectronics?|laboratory|lab|modular|usp\s*(?:797|800)|hepa|ulpa|laminar\s+airflow)\s+(?:[a-z0-9-]+\s+){0,3}?clean[\s-]?rooms?\b/gi,
+      " ",
+    )
+    .replace(
+      /\bclean[\s-]?rooms?\s+(?:services?|calibration|certification|testing|cleaning|construction|renovation|hvac|airflow|gowning|supplies|equipment|facility|facilities)\b/gi,
+      " ",
+    );
+
+  if (
+    /\b(?:pharmacy|laminar\s+airflow|usp\s*(?:797|800)|particle\s+count(?:er|ing)|clean[\s-]?room\s+garment|gowning|calibration\s+verification)\b/i.test(
+      source,
+    ) &&
+    !IT_CYBER_CONTEXT_RESCUE_RE.test(source)
+  ) {
+    out = out.replace(/\bclean[\s-]?rooms?\b/gi, " ");
+  }
+  return out;
+}
+
+/**
+ * Returns true when an opportunity is physically oriented (cleanroom lab/pharmacy, aviation part,
+ * DLA component supply with DFARS CMMC boilerplate, or civil construction DR) rather than IT/cyber.
+ */
+export function detectNonItPhysicalHomonym(title: string, text: string): {
+  isNonIt: boolean;
+  reason: string;
+} {
+  const cleanTitle = String(title ?? "").trim();
+  const combined = `${cleanTitle}\n${String(text ?? "")}`;
+  const hasExplicitItCyber = IT_CYBER_CONTEXT_RESCUE_RE.test(combined);
+
+  if (
+    !hasExplicitItCyber &&
+    /\b(?:class\s+(?:1|10|100|1000|10000|100k?)\s+clean[\s-]?room|laminar\s+airflow|usp\s*(?:797|800)|certification\s+services?\s+for\s+pharmacy|clean[\s-]?room\s+(?:services?|calibration|certification|hvac|gowning))\b/i.test(
+      combined,
+    )
+  ) {
+    return {
+      isNonIt: true,
+      reason:
+        "Physical cleanroom facility/laboratory or pharmacy airflow calibration solicitation — not cyber cleanroom recovery.",
+    };
+  }
+
+  if (
+    !hasExplicitItCyber &&
+    /\bbackup\s+(?:flight\s+displ\w*|display|camera|sensor|mirror|brake|hydraulic|actuator|instrument\w*|alarm|horn|light|lamp)\b/i.test(
+      combined,
+    )
+  ) {
+    return {
+      isNonIt: true,
+      reason:
+        "Physical avionics/mechanical backup hardware part — not enterprise data backup or cyber recovery.",
+    };
+  }
+
+  if (
+    !hasExplicitItCyber &&
+    !(/\b(?:security\s+operations\s+cent(?:er|re)|24\s*[x×]\s*7\s+soc|managed\s+soc|\bsiem\b|\bsoar\b)\b/i.test(
+      combined,
+    )) &&
+    /\b(?:systems?\s+operational\s+controls?|service\s+organization\s+controls?)\s*\(?soc\)?(?:\s*[123])?|\bsoc\s*[123]\s+type\s*(?:i|ii|iii|1|2|3)\b/i.test(
+      combined,
+    )
+  ) {
+    return {
+      isNonIt: true,
+      reason:
+        "Financial/internal-control SOC 1/2/3 CPA audit attestation — not a Security Operations Center (SOC) or ResOC telemetry platform.",
+    };
+  }
+
+  const hasDlaBoilerplate =
+    /\b(?:item\s+unique\s+identification\s+and\s+valuation|inspection\s+and\s+acceptance\s*-\s*short\s+version|wide\s+area\s+workflow\s+payment\s+instructions|transportation\s+of\s+supplies\s+by\s+sea|fms\s+delivery\s+and\s+shipping)\b/i.test(
+      combined,
+    );
+  const hasDlaPartTitle =
+    /^(?:backplane\s+assembly|electronic\s+componen\w*|power\s+supply|transmitter\s*,\s*pressur\w*|circuit\s+card\s+assemb\w*|gage\s*,|thermometer\s*,|headset\s*,|mount\s*,\s*resilient\w*|control\s*,\s*i\/o\s+plate|15--\s*firewall\s*,\s*fuselage|backup\s+flight\s+displ\w*)/i.test(
+      cleanTitle,
+    ) ||
+    /\b(?:334412|33441\d|335\d{3}|332\d{3}|333\d{3}|336\d{3})\b/.test(combined);
+  if (
+    !hasExplicitItCyber &&
+    (hasDlaPartTitle || (hasDlaBoilerplate && !/\b(?:software|cyber\s+resilien|disaster\s+recovery|backup|siem|mdr)\b/i.test(cleanTitle)))
+  ) {
+    return {
+      isNonIt: true,
+      reason:
+        "Defense logistics / mechanical/electronic hardware spare-part procurement with standard CMMC/DFARS supplier clauses — outside MeshDefend enterprise IT software scope.",
+    };
+  }
+
+  if (
+    !hasExplicitItCyber &&
+    !/\b(?:it\s+disaster\s+recovery|data\s+center|server|network|cloud|software|database|cyber|backup)\b/i.test(
+      combined,
+    ) &&
+    (/^c--\s*disaster\s+recovery\b/i.test(cleanTitle) ||
+      /\bforest\s+service\b.*\bdisaster\s+recovery\s+architecture\s*(?:&|and)\s*engineering\b/i.test(combined))
+  ) {
+    return {
+      isNonIt: true,
+      reason:
+        "Civil / architectural & engineering disaster-recovery construction scope (PSC C--) — not IT disaster recovery or business resilience software.",
+    };
+  }
+
+  return { isNonIt: false, reason: "" };
+}
+
+/**
+ * Returns true when an IT tender is strictly commodity license/warranty/maintenance renewal
+ * rather than multi-vendor resilience orchestration, dependency mapping, or readiness assessment.
+ */
+export function isCommodityBackupOrSecurityRenewal(title: string, text: string): boolean {
+  const combined = `${String(title ?? "")} ${String(text ?? "")}`;
+  const looksRenewalOrLicense =
+    /\b(?:additional\s+\d+\s*(?:tb|pb|gb)\s+capacity\s+backup\s+software\s+license|backup\s+software\s+license|license\s+renewal\s+only|software\s+subscription\s+licen[cs]e|renewal\s+(?:garansi|subscription\s+warranty|warranty|amc)|maintenance\s+system\s+backup)\b/i.test(
+      combined,
+    );
+  const asksResilienceOrObs =
+    /\b(?:observability|dependency\s+mapping|application\s+dependency|business\s+impact\s+analysis|\bbia\b|crown\s+jewels|clean[\s-]?room\s+recovery|recovery\s+(?:readiness|orchestration|drill|validation)|resoc|agentic)\b/i.test(
+      combined,
+    );
+  return looksRenewalOrLicense && !asksResilienceOrObs;
+}
+
+/**
+ * Cleans scraped `[Page N]`, repeated agency prefixes, and FAR/DFARS table-pipe noise into readable prose.
+ */
+export function cleanRfpDisplaySnippet(
+  raw: string,
+  title?: string,
+  buyerOrg?: string,
+  maxLen = 320,
+): string {
+  let out = String(raw ?? "")
+    .replace(/\[Page\s+\d+\]\s*/gi, "")
+    .replace(/\*THIS IS A SOURCES SOUGHT ONLY\.[^*]*\*/gi, "")
+    .replace(/\|{2,}/g, " ")
+    .replace(/\|[^|\n]{0,40}\|/g, " ");
+
+  if (title) {
+    const escapedTitle = title.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escapedTitle) {
+      out = out.replace(new RegExp(`^\\s*${escapedTitle}\\s*`, "i"), "");
+    }
+  }
+  if (buyerOrg) {
+    const escapedBuyer = buyerOrg.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escapedBuyer) {
+      out = out.replace(new RegExp(`(?:Agency|Buyer)\\s*:\\s*${escapedBuyer}\\s*`, "gi"), "");
+    }
+  } else {
+    out = out.replace(/(?:Agency|Buyer)\s*:\s*[^\n]{2,120}(?=\s{2,}|$)/i, "");
+  }
+
+  out = out.replace(/\s+/g, " ").trim();
+  if (!out) return "";
+  return out.length > maxLen ? `${out.slice(0, maxLen).trimEnd()}…` : out;
 }
