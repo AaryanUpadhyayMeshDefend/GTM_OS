@@ -2909,7 +2909,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                     rowRefs.current.get(opportunities[idx - 1].id)?.focus();
                                   }
                                 }}
-                                className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                className="group block w-full rounded text-left outline-none focus:outline-none focus-visible:outline-none"
                               >
                                 <div className="flex items-center gap-1.5">
                                   <span className="shrink-0 rounded bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:text-zinc-300">

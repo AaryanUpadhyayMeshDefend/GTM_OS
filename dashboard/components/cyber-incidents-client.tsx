@@ -1611,7 +1611,7 @@ export function CyberIncidentsClient() {
                                     rowRefs.current.get(incidents[idx - 1].id)?.focus();
                                   }
                                 }}
-                                className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                className="group block w-full rounded text-left outline-none focus:outline-none focus-visible:outline-none"
                               >
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="truncate text-[13px] font-semibold text-slate-900 dark:text-zinc-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 group-hover:underline">

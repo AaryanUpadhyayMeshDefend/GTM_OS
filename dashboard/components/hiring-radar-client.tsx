@@ -1169,7 +1169,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                     rowRefs.current.get(signals[idx - 1].id)?.focus();
                                   }
                                 }}
-                                className="group block w-full rounded text-left focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                className="group block w-full rounded text-left outline-none focus:outline-none focus-visible:outline-none"
                               >
                                 <div className="flex items-center gap-2">
                                   <div className="grid size-6 shrink-0 place-items-center overflow-hidden rounded border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#17171B] text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
