@@ -2842,7 +2842,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               </div>
             ) : (
               <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                <table className="w-full min-w-[960px] table-fixed border-collapse text-left text-xs">
                   <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
                         <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>

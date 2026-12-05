@@ -4,6 +4,6 @@ import { SuperIntelligenceConsole } from "@/components/super-intelligence-client
 export const dynamic = "force-dynamic";
 
 export default async function SuperIntelligencePage() {
-  await requireUser();
-  return <SuperIntelligenceConsole mode="page" />;
+  const user = await requireUser();
+  return <SuperIntelligenceConsole mode="page" initialUserName={user.name} />;
 }

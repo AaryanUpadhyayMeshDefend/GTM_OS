@@ -621,7 +621,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         </div>
       </div>
 
-      <SuperIntelDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
+      <SuperIntelDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} userName={user?.name} />
 
       {profileOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs dark:bg-black/70">

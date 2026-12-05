@@ -211,9 +211,11 @@ async function superApi<T>(url: string, init?: RequestInit): Promise<T> {
 export function SuperIntelligenceConsole({
   mode = "page",
   onNavigate,
+  initialUserName,
 }: {
   mode?: "page" | "drawer";
   onNavigate?: () => void;
+  initialUserName?: string;
 }) {
   const pathname = usePathname();
   const [me, setMe] = useState<MeUser | null>(null);
@@ -259,6 +261,16 @@ export function SuperIntelligenceConsole({
 
   const isPrivileged = Boolean(me?.roles?.some((r) => r === "admin" || r === "approver"));
   const isViewerOnly = Boolean(me && !me.roles?.some((r) => r === "admin" || r === "approver" || r === "member"));
+  const rawGreetingSource = (me?.name || initialUserName || "").trim();
+  const isGenericPlaceholderName = /^(meshdefend\s+(member|team)|local\s+preview)$/i.test(rawGreetingSource);
+  const normalizedFirstName = isGenericPlaceholderName
+    ? ""
+    : rawGreetingSource.includes("@")
+      ? rawGreetingSource.split("@")[0]?.split(/[._-]+/).find(Boolean) || ""
+      : rawGreetingSource.split(/\s+/).find(Boolean) || "";
+  const greetingName = normalizedFirstName
+    ? normalizedFirstName.charAt(0).toUpperCase() + normalizedFirstName.slice(1)
+    : "";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1249,7 +1261,9 @@ export function SuperIntelligenceConsole({
                       <Sparkles size={20} />
                     </div>
                     <h2 className="mt-4 text-center text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 sm:text-2xl">
-                      What can I help you research?
+                      {greetingName
+                        ? `What can I help you research, ${greetingName}?`
+                        : "What can I help you research?"}
                     </h2>
                     <p className="mt-1.5 max-w-lg text-center text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
                       Search across cyber incidents, outreach claims, competitor blogs, LinkedIn signals, and Brand Brain.
@@ -1644,9 +1658,11 @@ export function SuperIntelligenceConsole({
 export function SuperIntelDrawer({
   open,
   onClose,
+  userName,
 }: {
   open: boolean;
   onClose: () => void;
+  userName?: string;
 }) {
   if (!open) return null;
 
@@ -1697,7 +1713,11 @@ export function SuperIntelDrawer({
         </div>
 
         <div className="min-h-0 flex-1">
-          <SuperIntelligenceConsole mode="drawer" onNavigate={onClose} />
+          <SuperIntelligenceConsole
+            mode="drawer"
+            onNavigate={onClose}
+            initialUserName={userName}
+          />
         </div>
       </aside>
     </div>

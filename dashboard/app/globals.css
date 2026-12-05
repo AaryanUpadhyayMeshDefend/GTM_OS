@@ -124,46 +124,15 @@ body::-webkit-scrollbar,
 }
 
 .feed-scrollbar {
-  -ms-overflow-style: auto !important;
-  scrollbar-width: thin !important;
-  scrollbar-color: #94a3b8 #f1f5f9 !important;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
   scroll-behavior: smooth;
 }
 
 .feed-scrollbar::-webkit-scrollbar {
-  display: block !important;
-  width: 7px !important;
-  height: 7px !important;
-}
-
-.feed-scrollbar::-webkit-scrollbar-track {
-  border-radius: 9999px;
-  background: #f1f5f9;
-}
-
-.feed-scrollbar::-webkit-scrollbar-thumb {
-  border-radius: 9999px;
-  background: #cbd5e1;
-}
-
-.feed-scrollbar:hover::-webkit-scrollbar-thumb {
-  background: #94a3b8;
-}
-
-.dark .feed-scrollbar {
-  scrollbar-color: #3f3f46 #18181b !important;
-}
-
-.dark .feed-scrollbar::-webkit-scrollbar-track {
-  background: #18181b;
-}
-
-.dark .feed-scrollbar::-webkit-scrollbar-thumb {
-  background: #3f3f46;
-}
-
-.dark .feed-scrollbar:hover::-webkit-scrollbar-thumb {
-  background: #52525b;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 @keyframes login-fade-up {
