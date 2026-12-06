@@ -694,7 +694,7 @@ export async function collectSerperJobsAndX(
             rawTitle: cleanRawTitle,
             canonicalUrl: url,
             directApplyUrl: isAts ? url : "",
-            locationRaw: snippet,
+            locationRaw: "",
             countryCode: normalizeCountryCode(`${title} ${snippet}`, host.includes("naukri.com") ? "IN" : (dork.country ?? "GLOBAL")),
             workMode: inferWorkMode(snippet, false, title),
             salaryMin: null,

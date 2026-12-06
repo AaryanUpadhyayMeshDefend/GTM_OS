@@ -157,6 +157,21 @@ function stripHtmlClean(raw?: string | null): string {
     .trim();
 }
 
+function cleanHiringLocation(raw?: string | null): string {
+  const cleaned = stripHtmlClean(raw);
+  if (!cleaned) return "";
+  if (
+    cleaned.length > 60 ||
+    /(?:\.\.\.|…)\s*$/.test(cleaned) ||
+    /\b(?:we are seeking|looking for|responsibilities|support senior-level|apply now|join our|the candidate|experience in)\b/i.test(
+      cleaned,
+    )
+  ) {
+    return "";
+  }
+  return cleaned;
+}
+
 function cleanSignalBody(signal: HiringSignal): string {
   const cleaned = stripHtmlClean(signal.body_text);
   if (!cleaned) return "";
@@ -1096,17 +1111,17 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
               </div>
             ) : (
               <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                <table className="w-full min-w-[1040px] table-fixed border-collapse text-left text-xs">
+                <table className="w-full min-w-[920px] table-fixed border-collapse text-left text-xs">
                   <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
-                        <th className="w-[46px] px-2.5 py-2.5 text-center">Save</th>
-                        <th className="w-[225px] xl:w-[250px] px-3 py-2.5">Company</th>
+                        <th className="w-[42px] px-2 py-2.5 text-center">Save</th>
+                        <th className="w-[175px] xl:w-[195px] px-2.5 py-2.5">Company</th>
                         <th className="w-auto px-3 py-2.5">Role &amp; Hiring Context</th>
-                        <th className="w-[148px] px-2.5 py-2.5">Seniority &amp; Family</th>
-                        <th className="w-[132px] px-2.5 py-2.5">Source</th>
-                        <th className="w-[128px] px-2.5 py-2.5">Claim</th>
-                        <th className="w-[92px] px-2.5 py-2.5 text-right">Posted</th>
-                        <th className="w-[46px] px-2.5 py-2.5 pr-4 text-right">Link</th>
+                        <th className="w-[126px] px-2.5 py-2.5">Seniority &amp; Family</th>
+                        <th className="w-[110px] px-2.5 py-2.5">Source</th>
+                        <th className="w-[102px] px-2.5 py-2.5">Claim</th>
+                        <th className="w-[82px] px-2.5 py-2.5 text-right">Posted</th>
+                        <th className="w-[42px] px-2 py-2.5 pr-3 text-right">Link</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
@@ -1117,10 +1132,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                           : [signal.primary_platform];
                         const cleanSummary =
                           stripHtmlClean(signal.gtm_fit_angle) || cleanSignalBody(signal);
+                        const cleanLocation = cleanHiringLocation(signal.location_raw);
                         const metaSubtitle = [
                           signal.country_code,
                           signal.company_industry,
-                          signal.location_raw,
+                          cleanLocation,
                         ]
                           .filter(Boolean)
                           .join(" · ");
@@ -1179,7 +1195,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                       signal.company_name.slice(0, 2).toUpperCase()
                                     )}
                                   </div>
-                                  <span className="truncate text-[13px] font-semibold text-slate-900 dark:text-zinc-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 group-hover:underline">
+                                  <span className="whitespace-normal break-words [overflow-wrap:anywhere] text-[13px] font-semibold leading-[1.35] text-slate-900 dark:text-zinc-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 group-hover:underline">
                                     {signal.company_name}
                                   </span>
                                   {signal.company_watched && (
@@ -1188,7 +1204,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                     </span>
                                   )}
                                 </div>
-                                <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400" title={metaSubtitle}>
+                                <div className="mt-1 whitespace-normal break-words [overflow-wrap:anywhere] text-[11px] leading-[1.35] text-slate-500 dark:text-zinc-400" title={metaSubtitle}>
                                   {metaSubtitle || "Target Account"}
                                 </div>
                               </button>
@@ -1219,7 +1235,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                               )}
 
                               {cleanSummary && (
-                                <p className="mt-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-[12px] leading-[1.45] text-slate-600 dark:text-zinc-400">
+                                <p className="mt-1 whitespace-normal break-words [overflow-wrap:anywhere] text-[12px] leading-[1.45] text-slate-600 dark:text-zinc-400">
                                   <HighlightSnippet text={cleanSummary} needle={debouncedQ} />
                                 </p>
                               )}
@@ -1246,7 +1262,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                               >
                                 {SENIORITY_LABELS[signal.seniority_tier] || signal.seniority_tier}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                              <div className="mt-1 whitespace-normal break-words text-[11px] leading-[1.35] text-slate-500 dark:text-zinc-400">
                                 {ROLE_FAMILY_LABELS[signal.role_family] || signal.role_family}
                               </div>
                             </td>
@@ -1259,7 +1275,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                               >
                                 {SIGNAL_KIND_LABELS[signal.signal_kind] || signal.signal_kind}
                               </span>
-                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                              <div className="mt-1 whitespace-normal break-words text-[11px] leading-[1.35] text-slate-500 dark:text-zinc-400">
                                 {platforms.map((p) => PLATFORM_LABELS[p] || p).slice(0, 2).join(", ")}
                               </div>
                             </td>
@@ -1344,7 +1360,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         <td className="px-3 py-3 align-top text-slate-700 dark:text-zinc-300">
                           <div className="space-y-0.5">
                             {c.recent_roles.slice(0, 2).map((r) => (
-                              <div key={r.id} className="truncate max-w-sm">
+                              <div key={r.id} className="max-w-md whitespace-normal break-words leading-[1.35]">
                                 {r.title}
                               </div>
                             ))}
@@ -1419,7 +1435,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                       </td>
                       <td className="px-3 py-2.5">
                         {src.last_error ? (
-                          <div className="max-w-xs truncate text-[11px] text-amber-700 dark:text-amber-300" title={src.last_error}>
+                          <div className="max-w-md whitespace-normal break-words text-[11px] leading-[1.35] text-amber-700 dark:text-amber-300" title={src.last_error}>
                             Warning: {src.last_error}
                           </div>
                         ) : (
@@ -1491,11 +1507,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   </h2>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
                     <span className="font-medium text-slate-700 dark:text-zinc-300">{selectedSignal.company_name}</span>
-                    {selectedSignal.location_raw && (
+                    {cleanHiringLocation(selectedSignal.location_raw) && (
                       <>
                         <span>·</span>
                         <span className="inline-flex items-center gap-1">
-                          <MapPin size={10} /> {selectedSignal.location_raw}
+                          <MapPin size={10} /> {cleanHiringLocation(selectedSignal.location_raw)}
                         </span>
                       </>
                     )}
