@@ -203,7 +203,11 @@ async function superApi<T>(url: string, init?: RequestInit): Promise<T> {
     data = null;
   }
   if (!res.ok) {
-    throw new Error(data?.error || data?.message || `Request failed (${res.status})`);
+    const gatewayMsg =
+      !data && (res.status === 502 || res.status === 503 || res.status === 504)
+        ? `Backend service is unavailable (HTTP ${res.status}). Check that the backend server is running and not suspended.`
+        : null;
+    throw new Error(data?.error || data?.message || gatewayMsg || `Request failed (${res.status})`);
   }
   return data as T;
 }
