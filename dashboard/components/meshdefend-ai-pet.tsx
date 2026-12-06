@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ExternalLink, Globe, Loader2, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import { MarkdownMessage } from "@/components/markdown-message";
 
@@ -28,6 +28,21 @@ type AskMessage = {
 
 const STORAGE_PREFIX = "meshdefend_ai_pet_v1:";
 const WEB_PREF_KEY = "meshdefend_ai_pet_web_search";
+const POS_STORAGE_KEY = "meshdefend_ai_pet_pos_v1";
+
+type PetPosition = {
+  right: number;
+  bottom: number;
+};
+
+function clampPetPosition(pos: PetPosition, vw: number, vh: number, petW = 82, petH = 104): PetPosition {
+  const maxRight = Math.max(12, vw - petW - 12);
+  const maxBottom = Math.max(12, vh - petH - 12);
+  return {
+    right: Math.round(Math.min(Math.max(12, pos.right), maxRight)),
+    bottom: Math.round(Math.min(Math.max(12, pos.bottom), maxBottom)),
+  };
+}
 
 // Instant in-memory mirror paired with localStorage + PostgreSQL persistence.
 const sessionThreadStore = new Map<string, AskMessage[]>();
@@ -589,13 +604,24 @@ export function MeshDefendAiPet({
   const [justReplied, setJustReplied] = useState(false);
   const [reaction, setReaction] = useState<PetExpression | null>(null);
   const [idleStep, setIdleStep] = useState(0);
+  const [pos, setPos] = useState<PetPosition>({ right: 20, bottom: 20 });
+  const [viewport, setViewport] = useState<{ vw: number; vh: number }>({ vw: 1280, vh: 800 });
+  const [isDragging, setIsDragging] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const petBtnRef = useRef<HTMLButtonElement | null>(null);
   const activeKeyRef = useRef(threadKey);
   activeKeyRef.current = threadKey;
   const replyTimerRef = useRef<number | null>(null);
   const reactionTimerRef = useRef<number | null>(null);
+  const suppressTimerRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const posRef = useRef<PetPosition>(pos);
+  posRef.current = pos;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   const triggerReaction = (expr: PetExpression, durationMs = 1100) => {
     setReaction(expr);
@@ -622,6 +648,62 @@ export function MeshDefendAiPet({
   }, [threadKey]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    setViewport({ vw, vh });
+
+    try {
+      const savedRaw = window.localStorage.getItem(POS_STORAGE_KEY);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (
+          parsed &&
+          typeof parsed.right === "number" &&
+          Number.isFinite(parsed.right) &&
+          typeof parsed.bottom === "number" &&
+          Number.isFinite(parsed.bottom)
+        ) {
+          const rect = petBtnRef.current?.getBoundingClientRect();
+          const clamped = clampPetPosition(
+            { right: parsed.right, bottom: parsed.bottom },
+            vw,
+            vh,
+            rect?.width || 82,
+            rect?.height || (openRef.current ? 86 : 106),
+          );
+          posRef.current = clamped;
+          setPos(clamped);
+        }
+      }
+    } catch {}
+
+    const handleResize = () => {
+      const nvw = window.innerWidth;
+      const nvh = window.innerHeight;
+      setViewport({ vw: nvw, vh: nvh });
+      const rect = petBtnRef.current?.getBoundingClientRect();
+      setPos((prev) =>
+        clampPetPosition(prev, nvw, nvh, rect?.width || 82, rect?.height || (openRef.current ? 86 : 106)),
+      );
+    };
+
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+    };
+  }, []);
+
+  // Re-clamp when toggling open/closed so the "Ask AI" pill never clips off the top edge
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const rect = petBtnRef.current?.getBoundingClientRect();
+    setPos((prev) =>
+      clampPetPosition(prev, window.innerWidth, window.innerHeight, rect?.width || 82, rect?.height || (open ? 86 : 106)),
+    );
+  }, [open]);
+
+  useEffect(() => {
     const id = window.setInterval(() => {
       setIdleStep((prev) => prev + 1);
     }, 2600);
@@ -638,25 +720,109 @@ export function MeshDefendAiPet({
       if (reactionTimerRef.current !== null) {
         window.clearTimeout(reactionTimerRef.current);
       }
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+      }
+      if (dragCleanupRef.current) {
+        dragCleanupRef.current();
+      }
     };
   }, []);
 
+  const startDrag = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+
+    if (dragCleanupRef.current) {
+      dragCleanupRef.current();
+    }
+
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startRight = posRef.current.right;
+    const startBottom = posRef.current.bottom;
+    const rect = petBtnRef.current?.getBoundingClientRect();
+    const petW = rect?.width || 82;
+    const petH = rect?.height || (openRef.current ? 86 : 106);
+
+    let moved = false;
+    let latestPos = posRef.current;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > 5) {
+        moved = true;
+        suppressClickRef.current = true;
+        setIsDragging(true);
+      }
+      if (moved) {
+        ev.preventDefault();
+        latestPos = clampPetPosition(
+          { right: startRight - dx, bottom: startBottom - dy },
+          window.innerWidth,
+          window.innerHeight,
+          petW,
+          petH,
+        );
+        posRef.current = latestPos;
+        setPos(latestPos);
+      }
+    };
+
+    const onEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+      if (moved) {
+        setIsDragging(false);
+        try {
+          window.localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(latestPos));
+        } catch {}
+        if (suppressTimerRef.current !== null) {
+          window.clearTimeout(suppressTimerRef.current);
+        }
+        suppressTimerRef.current = window.setTimeout(() => {
+          suppressClickRef.current = false;
+          suppressTimerRef.current = null;
+        }, 80);
+        triggerReaction("wink", 700);
+      }
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
+
   const idlePlaylist = open ? OPEN_IDLE_EXPRESSIONS : CLOSED_IDLE_EXPRESSIONS;
-  const petExpression: PetExpression = loading
-    ? "thinking"
-    : errorMsg
-      ? "error"
-      : justReplied
-        ? "excited"
-        : reaction
-          ? reaction
-          : petHovered
-            ? open
-              ? "love"
-              : "wink"
-            : open && draft.trim().length > 0
-              ? "curious"
-              : idlePlaylist[idleStep % idlePlaylist.length];
+  const petExpression: PetExpression = isDragging
+    ? "surprised"
+    : loading
+      ? "thinking"
+      : errorMsg
+        ? "error"
+        : justReplied
+          ? "excited"
+          : reaction
+            ? reaction
+            : petHovered
+              ? open
+                ? "love"
+                : "wink"
+              : open && draft.trim().length > 0
+                ? "curious"
+                : idlePlaylist[idleStep % idlePlaylist.length];
 
   const toggleWebSearch = () => {
     const next = !webSearchEnabled;
@@ -827,19 +993,57 @@ export function MeshDefendAiPet({
   const providerLabel =
     activeProvider === "gemini" ? "Gemini" : activeProvider === "groq" ? "Groq" : "AI";
 
+  // Smartly anchor chat panel above/below & left/right so it never clips offscreen regardless of where the pet is dragged
+  const panelW = Math.min(400, Math.max(260, viewport.vw - 24));
+  const maxPanelH = Math.min(480, Math.max(260, viewport.vh - 124));
+  const petW = 82;
+  const petH = open ? 86 : 106;
+  const petLeft = viewport.vw - pos.right - petW;
+  const petRight = viewport.vw - pos.right;
+  const petTop = viewport.vh - pos.bottom - petH;
+  const petBottom = viewport.vh - pos.bottom;
+
+  const idealPanelLeft = pos.right > viewport.vw / 2 ? petLeft : petRight - panelW;
+  const clampedPanelLeft = Math.round(
+    Math.min(Math.max(12, idealPanelLeft), Math.max(12, viewport.vw - panelW - 12)),
+  );
+
+  const spaceAbove = petTop - 12;
+  const spaceBelow = viewport.vh - petBottom - 12;
+  const openBelow = spaceAbove < 280 && spaceBelow >= spaceAbove;
+  const availableVertical = openBelow ? spaceBelow - 8 : spaceAbove - 8;
+  const panelH = Math.round(Math.min(maxPanelH, Math.max(240, availableVertical)));
+  const idealPanelTop = openBelow ? petBottom + 8 : petTop - panelH - 8;
+  const clampedPanelTop = Math.round(
+    Math.min(Math.max(12, idealPanelTop), Math.max(12, viewport.vh - panelH - 12)),
+  );
+
   return (
-    <div
-      className="pointer-events-none fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-2 sm:bottom-5 sm:right-5"
-      onClick={(e) => e.stopPropagation()}
-    >
+    <>
       {open && (
         <section
           role="dialog"
           aria-label={`Ask AI about this ${scope === "rfp" ? "RFP" : "incident"}`}
-          className="pointer-events-auto flex h-[min(480px,calc(100vh-140px))] w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200/95 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_20px_50px_rgba(15,23,42,0.2)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.68)]"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            left: clampedPanelLeft,
+            top: clampedPanelTop,
+            width: panelW,
+            height: panelH,
+          }}
+          className="pointer-events-auto fixed z-[60] flex flex-col overflow-hidden rounded-2xl border border-slate-200/95 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-[0_20px_50px_rgba(15,23,42,0.2)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.68)]"
         >
-          {/* Compact Header */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800 bg-gradient-to-r from-orange-50/70 via-white to-indigo-50/50 dark:from-[#1b1615] dark:via-[#111114] dark:to-[#151520] px-3 py-2.5">
+          {/* Compact Header (also draggable to reposition pet + panel) */}
+          <div
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest("button, a, input, textarea")) return;
+              startDrag(e);
+            }}
+            title="Drag to move Ask AI"
+            className={`flex shrink-0 touch-none select-none items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800 bg-gradient-to-r from-orange-50/70 via-white to-indigo-50/50 dark:from-[#1b1615] dark:via-[#111114] dark:to-[#151520] px-3 py-2.5 ${
+              isDragging ? "cursor-grabbing" : "cursor-grab"
+            }`}
+          >
             <div className="flex min-w-0 items-center gap-2">
               <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-orange-200/80 dark:border-orange-500/30 bg-white dark:bg-[#18181b] shadow-xs">
                 <img src="/meshdefend-logo.png" alt="MeshDefend" className="size-4 object-contain" />
@@ -1063,20 +1267,34 @@ export function MeshDefendAiPet({
         </section>
       )}
 
-      {/* Floating Pet Trigger Button */}
+      {/* Floating Draggable Pet Trigger Button */}
       <button
+        ref={petBtnRef}
         type="button"
-        onClick={() => {
+        onPointerDown={startDrag}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (suppressClickRef.current) {
+            e.preventDefault();
+            return;
+          }
           const nextOpen = !open;
           setOpen(nextOpen);
           triggerReaction(nextOpen ? "surprised" : "wink", 950);
         }}
         onMouseEnter={() => setPetHovered(true)}
         onMouseLeave={() => setPetHovered(false)}
+        style={{ right: pos.right, bottom: pos.bottom }}
         aria-expanded={open}
         aria-label={open ? "Minimize Ask AI assistant" : `Ask AI about this ${scope === "rfp" ? "RFP" : "incident"}`}
-        title={open ? "Minimize Ask AI" : `Ask AI (${scope === "rfp" ? "Gemini · RFP" : "Groq · Incident"})`}
-        className="pointer-events-auto group relative flex cursor-pointer flex-col items-center focus:outline-none"
+        title={
+          open
+            ? "Drag to move · Click to minimize Ask AI"
+            : `Drag to move · Click to Ask AI (${scope === "rfp" ? "Gemini · RFP" : "Groq · Incident"})`
+        }
+        className={`pointer-events-auto group fixed z-[61] flex touch-none select-none flex-col items-center focus:outline-none ${
+          isDragging ? "cursor-grabbing scale-105" : "cursor-grab"
+        }`}
       >
         {!open && (
           <span className="pointer-events-none mb-0.5 inline-flex items-center gap-1 rounded-full border border-orange-200/90 dark:border-orange-500/35 bg-white/95 dark:bg-[#17171B]/95 px-2 py-0.5 text-[10px] font-semibold tracking-tight text-slate-800 dark:text-zinc-100 shadow-sm opacity-95 transition-all group-hover:-translate-y-0.5 group-hover:border-[#f2562d]/60 group-hover:text-[#ea580c] dark:group-hover:text-orange-300">
@@ -1090,6 +1308,6 @@ export function MeshDefendAiPet({
         )}
         <MeshDefendPetMascot open={open} busy={loading} expression={petExpression} />
       </button>
-    </div>
+    </>
   );
 }
