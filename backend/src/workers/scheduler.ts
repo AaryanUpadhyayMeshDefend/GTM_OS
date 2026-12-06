@@ -386,10 +386,22 @@ export async function registerBackgroundSchedulers(input: {
             LIMIT 1`,
           [noticeKey.normalizedNoticeKey, urlHash],
         );
+        const existingDeadlineIso = existing.rows[0]?.bid_deadline_utc
+          ? (() => {
+              const d = new Date(existing.rows[0].bid_deadline_utc);
+              return Number.isNaN(d.getTime()) ? null : d.toISOString();
+            })()
+          : null;
+        const incomingDeadlineIso = item.deadlineAt
+          ? (() => {
+              const d = new Date(item.deadlineAt);
+              return Number.isNaN(d.getTime()) ? null : d.toISOString();
+            })()
+          : null;
         const unchanged =
           Boolean(existing.rows[0]) &&
           existing.rows[0].canonical_url_hash === urlHash &&
-          Boolean(existing.rows[0].bid_deadline_utc) === Boolean(item.deadlineAt);
+          existingDeadlineIso === incomingDeadlineIso;
 
         const analyzeInput = mapRawHarvestedToAnalyzeInput(item, SHARED_WORKSPACE_OID);
         await analyzeAndPersistRfp(pool, {

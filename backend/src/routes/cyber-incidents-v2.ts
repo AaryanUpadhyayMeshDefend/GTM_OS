@@ -1076,9 +1076,13 @@ export async function handleCyberIncidentsV2Route(ctx: {
     }
 
     // Atomic transactional claim check across concurrent requests!
-    await db.query(`BEGIN`);
+    const dbWithConnect = db as unknown as { connect?: () => Promise<{ query: Pool["query"]; release: () => void }> };
+    const client = typeof dbWithConnect.connect === "function" ? await dbWithConnect.connect() : null;
+    const tx = (client ?? db) as Pool;
+
+    await tx.query(`BEGIN`);
     try {
-      const existingLockRes = await db.query<any>(
+      const existingLockRes = await tx.query<any>(
         `SELECT l.id, l.claimed_by_oid, l.claim_status, l.cooldown_until::text,
                 COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name
            FROM account_outreach_locks l
@@ -1089,14 +1093,14 @@ export async function handleCyberIncidentsV2Route(ctx: {
       );
       const exLock = existingLockRes.rows[0];
       if (exLock && exLock.claimed_by_oid !== ownerOid && isCooldownActive(exLock.cooldown_until, exLock.claim_status)) {
-        await db.query(`ROLLBACK`);
+        await tx.query(`ROLLBACK`).catch(() => {});
         return sendJson(response, 409, {
           error: `${inc.victim} is already claimed by ${exLock.claimed_by_name} until ${exLock.cooldown_until.slice(0, 10)}.`,
           existingLock: exLock,
         }), true;
       }
 
-      const up = await db.query<any>(
+      const up = await tx.query<any>(
         `INSERT INTO account_outreach_locks
            (normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note)
          VALUES ($1, $2, $3, 'claimed', NOW() + INTERVAL '14 days', 'cyber_incident', $4, $5)
@@ -1110,13 +1114,13 @@ export async function handleCyberIncidentsV2Route(ctx: {
          RETURNING id, normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until::text`,
         [companyKey, inc.victim, ownerOid, incidentId, typeof body.note === "string" ? body.note.slice(0, 400) : ""],
       );
-      await db.query(
+      await tx.query(
         `UPDATE cyber_incidents
             SET engagement_status = CASE WHEN engagement_status = 'UNCLAIMED' THEN 'CLAIMED' ELSE engagement_status END
           WHERE id = $1`,
         [incidentId],
       );
-      await db.query(
+      await tx.query(
         `INSERT INTO cyber_incident_outreach_workflows
            (incident_id, company_id, engagement_status, owner_oid, owner_name, updated_at)
          VALUES ($1, $2, 'CLAIMED', $3, $4, NOW())
@@ -1130,11 +1134,13 @@ export async function handleCyberIncidentsV2Route(ctx: {
                updated_at = NOW()`,
         [incidentId, inc.company_id ?? null, ownerOid, actor?.name || ownerOid],
       );
-      await db.query(`COMMIT`);
+      await tx.query(`COMMIT`);
       return sendJson(response, 200, { claimed: true, lock: up.rows[0] }), true;
     } catch (err) {
-      await db.query(`ROLLBACK`).catch(() => {});
+      await tx.query(`ROLLBACK`).catch(() => {});
       throw err;
+    } finally {
+      client?.release();
     }
   }
 

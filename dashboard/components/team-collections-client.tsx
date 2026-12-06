@@ -48,15 +48,29 @@ type ModuleCategory = "all" | "incident" | "rfp" | "hiring" | "blog" | "linkedin
 
 function entityRoute(entityType: string, entityId: string): string {
   const t = entityType.toLowerCase();
-  if (t.includes("cyber")) {
-    return t === "cyber_incident" && entityId
-      ? `/cyber-incidents?id=${encodeURIComponent(entityId)}`
+  const hl = entityId ? `&highlight=${encodeURIComponent(entityId)}` : "";
+  if (t.includes("cyber") || t === "incident") {
+    return entityId
+      ? `/cyber-incidents?id=${encodeURIComponent(entityId)}${hl}`
       : "/cyber-incidents";
   }
-  if (t.includes("rfp")) return "/rfp-radar";
-  if (t.includes("hiring")) return "/hiring-radar";
-  if (t.includes("blog")) return "/blog-intelligence";
-  if (t.includes("linkedin")) return "/social-intelligence";
+  if (t.includes("rfp")) {
+    return entityId ? `/rfp-radar?id=${encodeURIComponent(entityId)}${hl}` : "/rfp-radar";
+  }
+  if (t.includes("hiring")) {
+    return entityId ? `/hiring-radar?id=${encodeURIComponent(entityId)}${hl}` : "/hiring-radar";
+  }
+  if (t.includes("blog")) {
+    return entityId ? `/blog-intelligence?articleId=${encodeURIComponent(entityId)}${hl}` : "/blog-intelligence";
+  }
+  if (t.includes("people")) {
+    return entityId
+      ? `/social-intelligence/people-tracker?postId=${encodeURIComponent(entityId)}${hl}`
+      : "/social-intelligence/people-tracker";
+  }
+  if (t.includes("linkedin")) {
+    return entityId ? `/social-intelligence?postId=${encodeURIComponent(entityId)}${hl}` : "/social-intelligence";
+  }
   return "/teams";
 }
 

@@ -895,43 +895,13 @@ export async function handleTeamRoutes(params: {
         throw new ApiError(400, "Could not normalize company name.");
       }
 
-      const existingRes = await pool.query<{
-        id: string;
-        claimed_by_oid: string;
-        claimed_by_name: string | null;
-        claim_status: string;
-        cooldown_until: string;
-      }>(
-        `SELECT l.id::text, l.claimed_by_oid,
-                COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
-                l.claim_status, l.cooldown_until::text
-           FROM account_outreach_locks l
-           LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
-          WHERE l.normalized_company = $1
-          LIMIT 1`,
-        [key],
-      );
-      const existing = existingRes.rows[0];
-      if (
-        existing &&
-        existing.claimed_by_oid !== actor.oid &&
-        isCooldownActive(existing.cooldown_until, existing.claim_status) &&
-        !(parsed.data.forceOverride && hasAnyRole(actor, ["admin", "approver"]))
-      ) {
-        sendJson(response, 409, {
-          error: `${parsed.data.company} is already claimed by ${existing.claimed_by_name || "a teammate"} (${existing.claim_status}) until ${new Date(existing.cooldown_until).toLocaleDateString()}.`,
-          existingLock: {
-            normalizedCompany: key,
-            claimedByOid: existing.claimed_by_oid,
-            claimedByName: existing.claimed_by_name,
-            status: existing.claim_status,
-            cooldownUntil: existing.cooldown_until,
-          },
-        });
-        return true;
-      }
+      const poolWithConnect = pool as unknown as {
+        connect?: () => Promise<{ query: Pool["query"]; release: () => void }>;
+      };
+      const client = typeof poolWithConnect.connect === "function" ? await poolWithConnect.connect() : null;
+      const tx = (client ?? pool) as Pool;
 
-      const up = await pool.query<{
+      let lock!: {
         id: string;
         normalized_company: string;
         company_display: string;
@@ -942,35 +912,94 @@ export async function handleTeamRoutes(params: {
         source_entity_id: string | null;
         note: string;
         updated_at: string;
-      }>(
-        `INSERT INTO account_outreach_locks
-           (normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note)
-         VALUES ($1, $2, $3, $4,
-           CASE WHEN $4 IN ('closed', 'won') THEN now() ELSE now() + make_interval(days => $5) END,
-           $6, $7, $8)
-         ON CONFLICT (normalized_company) DO UPDATE
-           SET company_display = EXCLUDED.company_display,
-               claimed_by_oid = EXCLUDED.claimed_by_oid,
-               claim_status = EXCLUDED.claim_status,
-               cooldown_until = EXCLUDED.cooldown_until,
-               source_entity_type = COALESCE(EXCLUDED.source_entity_type, account_outreach_locks.source_entity_type),
-               source_entity_id = COALESCE(EXCLUDED.source_entity_id, account_outreach_locks.source_entity_id),
-               note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE account_outreach_locks.note END,
-               updated_at = now()
-         RETURNING id::text, normalized_company, company_display, claimed_by_oid, claim_status,
-                   cooldown_until::text, source_entity_type, source_entity_id, note, updated_at::text`,
-        [
-          key,
-          parsed.data.company,
-          actor.oid,
-          parsed.data.status,
-          parsed.data.cooldownDays,
-          parsed.data.sourceEntityType ?? null,
-          parsed.data.sourceEntityId ?? null,
-          parsed.data.note,
-        ],
-      );
-      const lock = up.rows[0]!;
+      };
+
+      await tx.query("BEGIN");
+      try {
+        const existingRes = await tx.query<{
+          id: string;
+          claimed_by_oid: string;
+          claimed_by_name: string | null;
+          claim_status: string;
+          cooldown_until: string;
+        }>(
+          `SELECT l.id::text, l.claimed_by_oid,
+                  COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
+                  l.claim_status, l.cooldown_until::text
+             FROM account_outreach_locks l
+             LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
+            WHERE l.normalized_company = $1
+            FOR UPDATE`,
+          [key],
+        );
+        const existing = existingRes.rows[0];
+        if (
+          existing &&
+          existing.claimed_by_oid !== actor.oid &&
+          isCooldownActive(existing.cooldown_until, existing.claim_status) &&
+          !(parsed.data.forceOverride && hasAnyRole(actor, ["admin", "approver"]))
+        ) {
+          await tx.query("ROLLBACK").catch(() => {});
+          sendJson(response, 409, {
+            error: `${parsed.data.company} is already claimed by ${existing.claimed_by_name || "a teammate"} (${existing.claim_status}) until ${new Date(existing.cooldown_until).toLocaleDateString()}.`,
+            existingLock: {
+              normalizedCompany: key,
+              claimedByOid: existing.claimed_by_oid,
+              claimedByName: existing.claimed_by_name,
+              status: existing.claim_status,
+              cooldownUntil: existing.cooldown_until,
+            },
+          });
+          return true;
+        }
+
+        const up = await tx.query<{
+          id: string;
+          normalized_company: string;
+          company_display: string;
+          claimed_by_oid: string;
+          claim_status: string;
+          cooldown_until: string;
+          source_entity_type: string | null;
+          source_entity_id: string | null;
+          note: string;
+          updated_at: string;
+        }>(
+          `INSERT INTO account_outreach_locks
+             (normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note)
+           VALUES ($1, $2, $3, $4,
+             CASE WHEN $4 IN ('closed', 'won') THEN now() ELSE now() + make_interval(days => $5) END,
+             $6, $7, $8)
+           ON CONFLICT (normalized_company) DO UPDATE
+             SET company_display = EXCLUDED.company_display,
+                 claimed_by_oid = EXCLUDED.claimed_by_oid,
+                 claim_status = EXCLUDED.claim_status,
+                 cooldown_until = EXCLUDED.cooldown_until,
+                 source_entity_type = COALESCE(EXCLUDED.source_entity_type, account_outreach_locks.source_entity_type),
+                 source_entity_id = COALESCE(EXCLUDED.source_entity_id, account_outreach_locks.source_entity_id),
+                 note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE account_outreach_locks.note END,
+                 updated_at = now()
+           RETURNING id::text, normalized_company, company_display, claimed_by_oid, claim_status,
+                     cooldown_until::text, source_entity_type, source_entity_id, note, updated_at::text`,
+          [
+            key,
+            parsed.data.company,
+            actor.oid,
+            parsed.data.status,
+            parsed.data.cooldownDays,
+            parsed.data.sourceEntityType ?? null,
+            parsed.data.sourceEntityId ?? null,
+            parsed.data.note,
+          ],
+        );
+        lock = up.rows[0]!;
+        await tx.query("COMMIT");
+      } catch (err) {
+        await tx.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client?.release();
+      }
       await recordAuditEvent(pool, {
         actorOid: actor.oid,
         action: `outreach_lock.${parsed.data.status}`,
@@ -1803,10 +1832,13 @@ async function ensureNotificationDismissColumn(pool: Pool): Promise<void> {
     }
 
     if (method === "DELETE" && isItems && itemId) {
-      await pool.query(
-        `DELETE FROM team_collection_items WHERE id = $1::uuid AND collection_id = $2::uuid`,
+      const del = await pool.query(
+        `DELETE FROM team_collection_items WHERE id = $1::uuid AND collection_id = $2::uuid RETURNING id`,
         [itemId, collectionId],
       );
+      if (!del.rowCount) {
+        throw new ApiError(404, "Collection item not found.");
+      }
       sendJson(response, 200, { removed: true, itemId });
       return true;
     }

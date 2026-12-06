@@ -8,7 +8,7 @@ import type { LinkedInPipelineState } from "./pipeline-state.js";
 import { VerifiedFactSchema, normalizeWhitespace } from "./draft-quality.js";
 import { useTextRetrieval, textSearchQuery } from "./retrieval.js";
 import { privateStoryEvidence } from "../skills/memory.js";
-import { loadBrandBrain } from "../../services/knowledge-brain.js";
+import { loadBrandBrain, resolveSharedBrandOwner } from "../../services/knowledge-brain.js";
 
 export function createEvidenceGrounder(pool: Pool, { embedTexts, invokeStructured }: PipelineServices) {
 return async (input: LinkedInPipelineState) => {
@@ -21,13 +21,14 @@ return async (input: LinkedInPipelineState) => {
     }, "query");
     if (!queryVector && !useTextRetrieval()) throw new Error("The market angle could not be embedded for vector search.");
     const frozen=await getRunContext(pool,input.runId,input.ownerOid);
-    const retrieved = frozen?{rows:rankSources(frozen.knowledge.filter(row=>row.claim_type!=="voice_rule" && (!row.metadata?.owner_oid || row.metadata.owner_oid === input.ownerOid) && (!queryVector || row.embedding_model===modelFor("embedding"))),queryText,5,queryVector??undefined).map((row)=>({ ...row, content: row.content.slice(0, 1100) }))}:await pool.query<{ id: string; source_file: string; claim_type: string; content: string; metadata: Record<string, unknown> }>(
+    const brandOwner = resolveSharedBrandOwner(input.ownerOid);
+    const retrieved = frozen?{rows:rankSources(frozen.knowledge.filter(row=>row.claim_type!=="voice_rule" && (!row.metadata?.owner_oid || row.metadata.owner_oid === brandOwner || row.metadata.owner_oid === input.ownerOid) && (!queryVector || row.embedding_model===modelFor("embedding"))),queryText,5,queryVector??undefined).map((row)=>({ ...row, content: row.content.slice(0, 1100) }))}:await pool.query<{ id: string; source_file: string; claim_type: string; content: string; metadata: Record<string, unknown> }>(
       `SELECT id::text, source_file, claim_type, left(content,1100) AS content, metadata FROM tejas_knowledge_base
        WHERE ($1::vector IS NULL OR (embedding IS NOT NULL AND embedding_model=$2)) AND claim_type<>'voice_rule'
-         AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' = $4)
+         AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' IN ($4, $5))
        ORDER BY CASE WHEN $1::vector IS NULL THEN -ts_rank(to_tsvector('english',content),${textSearchQuery("$3")})
          ELSE embedding <=> $1::vector END ASC, id LIMIT 5`,
-      [queryVector ? vectorLiteral(queryVector) : null, modelFor("embedding"), queryText, input.ownerOid],
+      [queryVector ? vectorLiteral(queryVector) : null, modelFor("embedding"), queryText, brandOwner, input.ownerOid],
     );
     const privateStories=await privateStoryEvidence(pool,input.ownerOid,input.runId,input.authorProfileId);
     if (!retrieved.rows.length && !privateStories.length) throw new Error(`No ${companyName} knowledge or approved Story Bank evidence is available; drafting stopped.`);
@@ -85,7 +86,13 @@ return async (input: LinkedInPipelineState) => {
     });
     // Publication is independently traceable to the stored post; it does not verify the author's assertions.
     const publications=input.referencePosts.slice(0, 5).flatMap((post,index) => {
-      const url=new URL(post.url);
+      if (!post.url) return [];
+      let url: URL;
+      try {
+        url = new URL(post.url);
+      } catch {
+        return [];
+      }
       if (!["linkedin.com","www.linkedin.com"].includes(url.hostname.toLowerCase())) return [];
       const quote=post.rawText.trim().slice(0,1800);
       if (!quote) return [];

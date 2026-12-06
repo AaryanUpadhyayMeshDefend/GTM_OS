@@ -14,6 +14,10 @@ export function normalizeCompanyKey(raw: string): string {
   return cleaned;
 }
 
+export function sqlNormalizeCompanyKeyExpr(columnExpr: string): string {
+  return `trim(regexp_replace(regexp_replace(regexp_replace(regexp_replace(lower(COALESCE(${columnExpr}, '')), 'https?://(?:www\\.)?', '', 'g'), '\\.[a-z]{2,10}(?:/.*)?$', '', 'g'), '\\y(incorporated|inc|limited|ltd|llc|llp|corp|corporation|plc|gmbh|ag|sa|sarl|bv|nv|pty|pvt|co|company|group|holdings|technologies|technology|solutions|systems|services|labs|security|cybersecurity|software)\\y', ' ', 'g'), '[^a-z0-9]+', ' ', 'g'))`;
+}
+
 export function isCooldownActive(cooldownUntil: string | Date | null | undefined, claimStatus: string): boolean {
   if (claimStatus === "closed" || claimStatus === "won") return false;
   if (!cooldownUntil) return false;

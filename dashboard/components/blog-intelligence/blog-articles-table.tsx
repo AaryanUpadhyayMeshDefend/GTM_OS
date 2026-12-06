@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   tableFeatures,
@@ -51,6 +51,15 @@ export function BlogArticlesTable({
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(25);
+  const highlightedIdsSet = petCtx?.highlightedIds;
+
+  useEffect(() => {
+    if (!highlightedIdsSet || highlightedIdsSet.size === 0) return;
+    setSearchTerm("");
+    setCategoryFilter("all");
+    setDateFilter("all");
+    setPageIndex(0);
+  }, [highlightedIdsSet]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -119,8 +128,12 @@ export function BlogArticlesTable({
       return 0;
     });
 
-    return result;
-  }, [articles, categoryFilter, dateFilter, searchTerm, sortField, sortOrder]);
+    if (!highlightedIdsSet || highlightedIdsSet.size === 0) return result;
+    return [
+      ...result.filter((a) => highlightedIdsSet.has(a.id)),
+      ...result.filter((a) => !highlightedIdsSet.has(a.id)),
+    ];
+  }, [articles, categoryFilter, dateFilter, searchTerm, sortField, sortOrder, highlightedIdsSet]);
 
   const filteredLength = filteredData.length;
   const totalPages = Math.max(1, Math.ceil(filteredLength / pageSize));

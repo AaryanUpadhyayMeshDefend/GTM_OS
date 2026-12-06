@@ -556,3 +556,86 @@ test("Newsletter manual CRUD and generate-from-created-blogs workflow", async ()
     null
   );
 });
+
+test("API route: GET /api/blog-intelligence/articles sanitizes non-numeric limit and prioritizes pin_ids", async () => {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const mockPool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  const req = mockRequest("GET", "/api/blog-intelligence/articles?limit=abc&pin_ids=a1,a2");
+  const res = mockResponse();
+  await handleBlogIntelligence(
+    req,
+    res,
+    new URL("http://127.0.0.1:4100/api/blog-intelligence/articles?limit=abc&pin_ids=a1,a2"),
+    "test-user",
+    mockPool as any,
+    null,
+  );
+
+  assert.equal(res.statusCode, 200);
+  const articleQ = queries.find((q) => q.sql.includes("FROM blog_articles"));
+  assert.ok(articleQ, "expected query against blog_articles");
+  assert.ok(!articleQ.sql.includes("NaN"), "must never interpolate NaN into LIMIT SQL");
+  assert.ok(articleQ.params.includes(2000), "non-numeric limit falls back to bounded integer 2000");
+  assert.ok(
+    articleQ.params.some((p) => Array.isArray(p) && p.includes("a1") && p.includes("a2")),
+    "passes parsed pin_ids array parameter",
+  );
+  assert.ok(articleQ.sql.includes("CASE WHEN"), "applies pin_ids priority ordering");
+});
+
+test("Newsletter HTML escapes XSS payloads and blog chat includes team-visible drafts", async () => {
+  const html = generateNewsletterEmailHtml({
+    issueNumber: 9,
+    subjectLine: `<script>alert(1)</script> WTR`,
+    previewText: `"<img src=x onerror=alert(2)>`,
+    leadArticle: { title: `Lead <svg onload=alert(3)>`, markdown: "Ok" },
+    marketSignals: [
+      {
+        domain: `<script>x</script>.com`,
+        headline: `<b>Injected</b> Title`,
+        takeaway: `Takeaway <iframe src="evil">`,
+      },
+    ],
+  });
+  assert.equal(html.includes("<script>"), false);
+  assert.equal(html.includes("<svg onload"), false);
+  assert.equal(html.includes("<iframe"), false);
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+  const queries: string[] = [];
+  const mockPool = {
+    query: async (sql: string) => {
+      queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  const prevGroq = process.env.GROQ_API_KEY;
+  delete process.env.GROQ_API_KEY;
+  try {
+    await assert.rejects(
+      () =>
+        handleBlogIntelligence(
+          mockRequest("POST", "/api/blog-intelligence/chat", {
+            messages: [{ role: "user", content: "Summarize selected draft" }],
+            referenceDraftIds: ["11111111-1111-4111-8111-111111111111"],
+          }),
+          mockResponse(),
+          new URL("http://127.0.0.1:4100/api/blog-intelligence/chat"),
+          "teammate-2",
+          mockPool as any,
+          null,
+        ),
+    );
+  } finally {
+    if (prevGroq !== undefined) process.env.GROQ_API_KEY = prevGroq;
+  }
+  const draftSql = queries.find((s) => s.includes("FROM blog_drafts"));
+  assert.ok(draftSql);
+  assert.match(draftSql, /COALESCE\(visibility,\s*'team'\)\s*=\s*'team'/i);
+});

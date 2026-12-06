@@ -649,3 +649,76 @@ test("GET /api/team/notifications?sweep=1 generates ending-soon To-Do, Claim, an
   assert.ok(insertedNotifs.some((n) => n.kind === "claim_expiring" && n.linkUrl === "/personal/follow-ups"));
   assert.ok(insertedNotifs.some((n) => n.kind === "rfp_closing" && n.linkUrl === "/rfp-radar"));
 });
+
+test("POST /api/team/outreach-locks uses single pooled FOR UPDATE transaction and releases cleanly", async () => {
+  const clientSqls: string[] = [];
+  let releaseCount = 0;
+  let simulateConflict = true;
+
+  const mockPool = {
+    async query(sql: string) {
+      if (sql.includes("INSERT INTO audit_events")) return { rows: [], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    },
+    async connect() {
+      return {
+        async query(sql: string) {
+          clientSqls.push(sql.trim());
+          if (sql.includes("FROM account_outreach_locks l") && sql.includes("FOR UPDATE")) {
+            return simulateConflict
+              ? {
+                  rows: [{
+                    id: "lock-1",
+                    claimed_by_oid: "email:other-rep",
+                    claimed_by_name: "Other Rep",
+                    claim_status: "claimed",
+                    cooldown_until: "2026-12-25T00:00:00.000Z",
+                  }],
+                  rowCount: 1,
+                }
+              : { rows: [], rowCount: 0 };
+          }
+          if (sql.includes("INSERT INTO account_outreach_locks")) {
+            return {
+              rows: [{
+                id: "lock-2",
+                normalized_company: "acme",
+                company_display: "Acme Corp",
+                claimed_by_oid: memberActor.oid,
+                claim_status: "claimed",
+                cooldown_until: "2026-12-25T00:00:00.000Z",
+                source_entity_type: null,
+                source_entity_id: null,
+                note: "",
+                updated_at: "2026-12-06T00:00:00.000Z",
+              }],
+              rowCount: 1,
+            };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        release() {
+          releaseCount += 1;
+        },
+      };
+    },
+  } as unknown as import("pg").Pool;
+
+  const conflictReq = makeReq("POST", "/api/team/outreach-locks", { company: "Acme Corp", status: "claimed" });
+  const conflictRes = makeRes();
+  await handleTeamRoutes({ request: conflictReq.req, response: conflictRes.res, url: conflictReq.url, actor: memberActor, pool: mockPool });
+  assert.equal(conflictRes.status, 409);
+  assert.equal(releaseCount, 1);
+  assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.some((s) => s.includes("FOR UPDATE")));
+  assert.ok(clientSqls.includes("ROLLBACK"));
+
+  simulateConflict = false;
+  clientSqls.length = 0;
+  const okReq = makeReq("POST", "/api/team/outreach-locks", { company: "Acme Corp", status: "claimed" });
+  const okRes = makeRes();
+  await handleTeamRoutes({ request: okReq.req, response: okRes.res, url: okReq.url, actor: memberActor, pool: mockPool });
+  assert.equal(okRes.status, 200);
+  assert.equal(releaseCount, 2);
+  assert.ok(clientSqls.includes("COMMIT"));
+});

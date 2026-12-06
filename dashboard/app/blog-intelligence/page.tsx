@@ -29,22 +29,55 @@ export default function BlogIntelligencePage() {
   });
 
   useEffect(() => {
-    if (!pendingArticleId || articles.length === 0) return;
+    if (!pendingArticleId) return;
     const found = articles.find((a) => a.id === pendingArticleId);
     if (found) {
       setActiveArticle(found);
       setPendingArticleId(null);
+      return;
     }
-  }, [pendingArticleId, articles]);
+    if (initialLoading) return;
+    let cancelled = false;
+    void fetch(`/api/blog-intelligence/articles/${encodeURIComponent(pendingArticleId)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.article) return;
+        const fetched = data.article as BlogArticle;
+        setArticles((prev) => (prev.some((a) => a.id === fetched.id) ? prev : [fetched, ...prev]));
+        setActiveArticle(fetched);
+        setPendingArticleId(null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingArticleId, articles, initialLoading]);
   const [dialogTab, setDialogTab] = useState<"sources" | "add">("sources");
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ type: "info" | "success" | "error"; text: string } | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refreshFeeds = useCallback(async () => {
+    const pinIds =
+      typeof window !== "undefined"
+        ? (() => {
+            const sp = new URLSearchParams(window.location.search);
+            return Array.from(
+              new Set(
+                [sp.get("articleId") || "", ...(sp.get("highlight") || "").split(",")]
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              ),
+            ).slice(0, 12);
+          })()
+        : [];
+    const articlesUrl =
+      pinIds.length > 0
+        ? `/api/blog-intelligence/articles?summaryOnly=1&pin_ids=${encodeURIComponent(pinIds.join(","))}`
+        : "/api/blog-intelligence/articles?summaryOnly=1";
     const [sourcesRes, articlesRes] = await Promise.all([
       fetch("/api/blog-intelligence/sources", { cache: "no-store" }),
-      fetch("/api/blog-intelligence/articles?summaryOnly=1", { cache: "no-store" }),
+      fetch(articlesUrl, { cache: "no-store" }),
     ]);
 
     const errors: string[] = [];

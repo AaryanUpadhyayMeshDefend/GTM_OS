@@ -161,7 +161,7 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
 
     const indexedSummaries: string[] = [];
     for (const doc of extractedDocs) {
-      const idx = await ingestCompanyDocumentToKb(pool, owner, {
+      const idx = await ingestCompanyDocumentToKb(pool, SHARED_WORKSPACE_OID, {
         title: doc.fileName,
         fileName: doc.fileName,
         rawText: doc.text,
@@ -177,7 +177,7 @@ export async function handleLinkedinSkills(request:IncomingMessage,response:Serv
       (parsed.data.saveToKnowledge ||
         (session.skill === "linkedin-interviewer" && rawText.length > 2400 && /meshdefend|company|product|cleanroom|backup|save/i.test(rawText)))
     ) {
-      await ingestCompanyDocumentToKb(pool, owner, {
+      await ingestCompanyDocumentToKb(pool, SHARED_WORKSPACE_OID, {
         title: `Workspace Note (${new Date().toISOString().slice(0, 10)})`,
         rawText,
         claimType: "positioning",

@@ -61,9 +61,11 @@ import {
 import {
   buildGroqModelLanes,
   chatClientConfig,
+  extractModelTextContent,
   modelFor,
-  parseGroqCooldownMs,
   parseGroqJsonObjectPayload,
+  resolveGroqEnrichModels,
+  runWithGroqPool,
   stripReasoningBlocks,
 } from "../lib/llm.js";
 import { isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
@@ -1171,52 +1173,39 @@ async function runStructuredJsonLlm(
     throw new Error("No LLM credentials configured for structured extraction.");
   }
 
-  const lanes =
-    groqLanes.length > 0
-      ? groqLanes
-      : [
-          {
-            laneId: `fallback:${defaultModel}`,
-            apiKey: fallbackConfig!.apiKey,
-            baseURL: fallbackConfig!.baseURL,
-            model: defaultModel,
-          },
-        ];
+  const runLane = async (cfg: { apiKey: string; baseURL: string; model: string }) => {
+    const isGroq = cfg.baseURL.includes("api.groq.com");
+    const isQwen = cfg.model.toLowerCase().includes("qwen");
+    const client = new ChatOpenAI({
+      model: cfg.model,
+      temperature: 0,
+      maxTokens: isGroq ? (isQwen ? 850 : 1400) : 2200,
+      apiKey: cfg.apiKey,
+      configuration: { baseURL: cfg.baseURL },
+      ...(isGroq ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
+      timeout: 45_000,
+      maxRetries: isGroq ? 0 : 1,
+    });
+    const msg = await client.invoke([
+      ["system", systemPrompt],
+      ["human", userPrompt],
+    ]);
+    const rawText = extractModelTextContent(msg.content);
+    const json = parseGroqJsonObjectPayload(stripReasoningBlocks(rawText));
+    return { json, modelUsed: cfg.model };
+  };
 
-  let lastErr: unknown = null;
-  for (const lane of lanes) {
-    const isGroq = lane.baseURL.includes("api.groq.com");
-    try {
-      const client = new ChatOpenAI({
-        model: lane.model,
-        temperature: 0,
-        maxTokens: isGroq ? 1400 : 2200,
-        apiKey: lane.apiKey,
-        configuration: { baseURL: lane.baseURL },
-        ...(isGroq ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
-        timeout: 45_000,
-        maxRetries: lanes.length > 1 ? 0 : 1,
-      });
-      const msg = await client.invoke([
-        ["system", systemPrompt],
-        ["human", userPrompt],
-      ]);
-      const rawText =
-        typeof msg.content === "string"
-          ? msg.content
-          : Array.isArray(msg.content)
-            ? msg.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
-            : String(msg.content ?? "");
-      const json = parseGroqJsonObjectPayload(stripReasoningBlocks(rawText));
-      return { json, modelUsed: lane.model };
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const cooldown = parseGroqCooldownMs(msg);
-      if (cooldown.isRateLimitOrModelDead) continue;
-    }
+  if (groqLanes.length > 0) {
+    return runWithGroqPool(
+      { model: defaultModel, fallbackModels: resolveGroqEnrichModels() },
+      runLane,
+    );
   }
-  throw lastErr instanceof Error ? lastErr : new Error("Structured AI extraction failed.");
+  return runLane({
+    apiKey: fallbackConfig!.apiKey,
+    baseURL: fallbackConfig!.baseURL,
+    model: defaultModel,
+  });
 }
 
 export async function extractStructuredArticleWithCache(
@@ -1951,39 +1940,43 @@ export async function mergeIncidentsSafe(
     throw new Error("Source or target incident not found.");
   }
 
-  await pool.query(`BEGIN`);
+  const poolWithConnect = pool as unknown as { connect?: () => Promise<{ query: Pool["query"]; release: () => void }> };
+  const client = typeof poolWithConnect.connect === "function" ? await poolWithConnect.connect() : null;
+  const tx = (client ?? pool) as Pool;
+
+  await tx.query(`BEGIN`);
   try {
-    await pool.query(
+    await tx.query(
       `UPDATE cyber_incident_articles SET incident_id = $2 WHERE incident_id = $1
          AND canonical_url NOT IN (SELECT canonical_url FROM cyber_incident_articles WHERE incident_id = $2)`,
       [sourceIncidentId, targetIncidentId],
     );
-    await pool.query(`UPDATE cyber_incident_evidence SET incident_id = $2 WHERE incident_id = $1`, [
+    await tx.query(`UPDATE cyber_incident_evidence SET incident_id = $2 WHERE incident_id = $1`, [
       sourceIncidentId,
       targetIncidentId,
     ]);
-    await pool.query(`UPDATE cyber_incident_updates SET incident_id = $2 WHERE incident_id = $1`, [
+    await tx.query(`UPDATE cyber_incident_updates SET incident_id = $2 WHERE incident_id = $1`, [
       sourceIncidentId,
       targetIncidentId,
     ]);
-    await pool.query(
+    await tx.query(
       `UPDATE cyber_incident_sources SET incident_id = $2 WHERE incident_id = $1
          AND canonical_url NOT IN (SELECT canonical_url FROM cyber_incident_sources WHERE incident_id = $2)`,
       [sourceIncidentId, targetIncidentId],
     );
     // Preserve saved bookmarks & team comments/assignments!
-    await pool.query(
+    await tx.query(
       `INSERT INTO saved_cyber_incidents (id, owner_oid, incident_id, notes, saved_at, visibility, follow_up_at, collection_id)
        SELECT gen_random_uuid()::text, owner_oid, $2, notes, saved_at, visibility, follow_up_at, collection_id
          FROM saved_cyber_incidents WHERE incident_id = $1
        ON CONFLICT (owner_oid, incident_id) DO NOTHING`,
       [sourceIncidentId, targetIncidentId],
     );
-    await pool.query(
+    await tx.query(
       `UPDATE entity_comments SET entity_id = $2 WHERE entity_type = 'cyber_incident' AND entity_id = $1`,
       [sourceIncidentId, targetIncidentId],
     );
-    await pool.query(
+    await tx.query(
       `UPDATE cyber_incidents
           SET merged_into_incident_id = $2,
               manual_archived = true,
@@ -1993,16 +1986,18 @@ export async function mergeIncidentsSafe(
         WHERE id = $1`,
       [sourceIncidentId, targetIncidentId, reason],
     );
-    await pool.query(
+    await tx.query(
       `INSERT INTO cyber_incident_merge_log
          (source_incident_id, target_incident_id, action, actor_oid, reason, snapshot)
        VALUES ($1, $2, 'merge', $3, $4, $5::jsonb)`,
       [sourceIncidentId, targetIncidentId, actorOid, reason, JSON.stringify({ sourceVictim: srcRes.rows[0].victim })],
     );
-    await pool.query(`COMMIT`);
+    await tx.query(`COMMIT`);
   } catch (err) {
-    await pool.query(`ROLLBACK`);
+    await tx.query(`ROLLBACK`).catch(() => {});
     throw err;
+  } finally {
+    client?.release();
   }
 
   await recomputeIncidentQualification(pool, targetIncidentId, { reviewerOid: actorOid });
@@ -2030,9 +2025,13 @@ export async function splitIncidentArticleSafe(
   const newIncidentId = randomUUID();
   const groupKey = slugifyGroupKey(`${srcInc.victim_normalized}-split-${newIncidentId.slice(0, 8)}`);
 
-  await pool.query(`BEGIN`);
+  const poolWithConnect = pool as unknown as { connect?: () => Promise<{ query: Pool["query"]; release: () => void }> };
+  const client = typeof poolWithConnect.connect === "function" ? await poolWithConnect.connect() : null;
+  const tx = (client ?? pool) as Pool;
+
+  await tx.query(`BEGIN`);
   try {
-    await pool.query(
+    await tx.query(
       `INSERT INTO cyber_incidents
          (id, group_key, victim, victim_normalized, title, kind, attack_type, incident_type_v2,
           routing_category, country, sector, severity, reported_date, first_disclosure_at,
@@ -2059,20 +2058,22 @@ export async function splitIncidentArticleSafe(
         srcInc.entity_resolution_status,
       ],
     );
-    await pool.query(`UPDATE cyber_incident_articles SET incident_id = $2, review_status = 'accepted' WHERE id = $1`, [
+    await tx.query(`UPDATE cyber_incident_articles SET incident_id = $2, review_status = 'accepted' WHERE id = $1`, [
       articleId,
       newIncidentId,
     ]);
-    await pool.query(
+    await tx.query(
       `INSERT INTO cyber_incident_merge_log
          (source_incident_id, target_incident_id, action, actor_oid, reason, snapshot)
        VALUES ($1, $2, 'split', $3, $4, $5::jsonb)`,
       [incidentId, newIncidentId, actorOid, reason, JSON.stringify({ articleId, canonicalUrl: art.canonical_url })],
     );
-    await pool.query(`COMMIT`);
+    await tx.query(`COMMIT`);
   } catch (err) {
-    await pool.query(`ROLLBACK`);
+    await tx.query(`ROLLBACK`).catch(() => {});
     throw err;
+  } finally {
+    client?.release();
   }
 
   await recomputeIncidentQualification(pool, incidentId, { reviewerOid: actorOid });

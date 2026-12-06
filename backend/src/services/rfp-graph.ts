@@ -4,9 +4,11 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
+  extractModelTextContent,
   isRfpLlmConfigured,
   modelFor,
   parseGroqJsonObjectPayload,
+  resolveGroqEnrichModels,
   runRfpModelWithFallback,
   stripReasoningBlocks,
 } from "../lib/llm.js";
@@ -1711,14 +1713,15 @@ async function invokeGroqRfpExtractor(input: {
     const validatedData = await runRfpModelWithFallback(
       {
         groqModel: model,
-        groqFallbackModels: ["openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
+        groqFallbackModels: resolveGroqEnrichModels(),
       },
       async (cfg) => {
         const isGemini = cfg.provider === "gemini";
+        const isQwen = cfg.model.toLowerCase().includes("qwen");
         const client = new ChatOpenAI({
           model: cfg.model,
           temperature: 0,
-          maxTokens: isGemini ? 3072 : 900,
+          maxTokens: isGemini ? 3072 : isQwen ? 850 : 950,
           apiKey: cfg.apiKey,
           configuration: { baseURL: cfg.baseURL },
           modelKwargs: { response_format: { type: "json_object" } },
@@ -1737,12 +1740,7 @@ async function invokeGroqRfpExtractor(input: {
           ],
           ["human", prompt],
         ]);
-        const rawText =
-          typeof msg.content === "string"
-            ? msg.content
-            : Array.isArray(msg.content)
-              ? msg.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
-              : String(msg.content ?? "");
+        const rawText = extractModelTextContent(msg.content);
         const stripped = stripReasoningBlocks(rawText);
         const jsonObj = parseGroqJsonObjectPayload(stripped);
         return LlmRfpExtractionSchema.parse(jsonObj);

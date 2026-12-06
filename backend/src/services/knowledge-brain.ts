@@ -3,7 +3,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { Pool } from "pg";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
-import { chatClientConfig, modelFor, parseGroqJsonObjectPayload, stripReasoningBlocks, structuredOutputSchema } from "../lib/llm.js";
+import { chatClientConfig, extractModelTextContent, modelFor, parseGroqJsonObjectPayload, resolveGroqEnrichModels, runWithGroqPool, stripReasoningBlocks, structuredOutputSchema } from "../lib/llm.js";
 import { chunkDocumentText } from "../lib/skills/ingest-document.js";
 import { meshdefendMemoryTemplates } from "../lib/skills/templates.js";
 import { textSearchQuery } from "../lib/agents/retrieval.js";
@@ -1903,17 +1903,6 @@ export async function promoteApprovedEditsToKnowledge(pool: Pool, ownerOid: stri
   }
 
   const isGroq = config.baseURL.includes("api.groq.com");
-  const client = new ChatOpenAI({
-    model,
-    temperature: 0.1,
-    maxTokens: isGroq ? 750 : 1600,
-    apiKey: config.apiKey,
-    configuration: { baseURL: config.baseURL },
-    ...(isGroq ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
-    timeout: 45_000,
-    maxRetries: 1,
-  });
-
   const sysMsg =
     "Analyze before/after human edits of approved LinkedIn drafts. Extract recurring style preferences, phrasing replacements (avoid -> use_instead), phrases to ban, and clean style notes without inventing any new claims or statistics." +
     (isGroq
@@ -1930,13 +1919,37 @@ export async function promoteApprovedEditsToKnowledge(pool: Pool, ownerOid: stri
 
   let raw: unknown;
   if (isGroq) {
-    const res = await client.invoke([
-      ["system", sysMsg],
-      ["human", humanMsg],
-    ]);
-    const text = typeof res.content === "string" ? res.content : JSON.stringify(res.content);
-    raw = parseGroqJsonObjectPayload(text);
+    raw = await runWithGroqPool(
+      { model, fallbackModels: resolveGroqEnrichModels() },
+      async (cfg) => {
+        const groqClient = new ChatOpenAI({
+          model: cfg.model,
+          temperature: 0.1,
+          maxTokens: 750,
+          apiKey: cfg.apiKey,
+          configuration: { baseURL: cfg.baseURL },
+          modelKwargs: { response_format: { type: "json_object" } },
+          timeout: 45_000,
+          maxRetries: 0,
+        });
+        const res = await groqClient.invoke([
+          ["system", sysMsg],
+          ["human", humanMsg],
+        ]);
+        const text = extractModelTextContent(res.content);
+        return parseGroqJsonObjectPayload(text);
+      },
+    );
   } else {
+    const client = new ChatOpenAI({
+      model,
+      temperature: 0.1,
+      maxTokens: 1600,
+      apiKey: config.apiKey,
+      configuration: { baseURL: config.baseURL },
+      timeout: 45_000,
+      maxRetries: 1,
+    });
     const structured = client.withStructuredOutput(
       structuredOutputSchema(ExtractedEditInsightsSchema),
       { name: "extracted_edit_insights", method: "jsonSchema", strict: true },

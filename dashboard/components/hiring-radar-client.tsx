@@ -276,21 +276,45 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
   const petCtx = useWorkspacePetOptional();
   const hasLoadedOnceRef = useRef(false);
+  const feedSeqRef = useRef(0);
   const rowRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const [pendingSelectId, setPendingSelectId] = useState<string | null>(null);
 
   usePetUrlSync((sp) => {
     const qParam = sp.get("q");
     const countryParam = sp.get("country");
+    const sortParam = sp.get("sort");
     const tabParam = sp.get("tab") as HiringTab | null;
     const idParam = sp.get("id");
+    const hlParam = sp.get("highlight");
+    const hasSpotlight = Boolean(idParam || hlParam);
     if (qParam !== null) {
       setQ(qParam);
       setDebouncedQ(qParam.trim());
+    } else if (hasSpotlight) {
+      setQ("");
+      setDebouncedQ("");
     }
     if (countryParam) setCountry(countryParam);
+    else if (hasSpotlight) setCountry("ALL");
+
+    if (sortParam && ["newest", "relevance", "seniority", "multi_platform", "company"].includes(sortParam)) {
+      setSort(sortParam);
+    }
+    if (hasSpotlight) {
+      setPlatform("all");
+      setSignalKind("all");
+      setRoleFamily("all");
+      setSeniority("all");
+      setWorkMode("all");
+      setWindowDays("365");
+      setCompanyKeyFilter("");
+      setOffset(0);
+    }
     if (tabParam && ["feed", "companies", "saved"].includes(tabParam)) {
       setActiveTab(tabParam);
+    } else if (hasSpotlight && !tabParam) {
+      setActiveTab("feed");
     }
     if (idParam) {
       setPendingSelectId(idParam);
@@ -298,13 +322,27 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   });
 
   useEffect(() => {
-    if (!pendingSelectId || signals.length === 0) return;
+    if (!pendingSelectId) return;
     const found = signals.find((s) => s.id === pendingSelectId);
     if (found) {
       setSelectedSignal(found);
       setPendingSelectId(null);
+      return;
     }
-  }, [pendingSelectId, signals]);
+    if (loading) return;
+    let cancelled = false;
+    void apiJson<{ signal: HiringSignal }>(`/api/hiring-radar/${encodeURIComponent(pendingSelectId)}`)
+      .then((res) => {
+        if (cancelled || !res?.signal) return;
+        setSignals((prev) => (prev.some((s) => s.id === res.signal.id) ? prev : [res.signal, ...prev]));
+        setSelectedSignal(res.signal);
+        setPendingSelectId(null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingSelectId, signals, loading]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -316,6 +354,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
   const loadFeed = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const seq = ++feedSeqRef.current;
       if (!opts?.silent) {
         if (!hasLoadedOnceRef.current) setLoading(true);
         else setFiltering(true);
@@ -333,17 +372,30 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         if (sort !== "newest") sp.set("sort", sort);
         if (activeTab === "saved") sp.set("savedOnly", "true");
         if (companyKeyFilter) sp.set("companyKey", companyKeyFilter);
+        if (offset === 0 && typeof window !== "undefined") {
+          const urlSp = new URLSearchParams(window.location.search);
+          const pinIds = Array.from(
+            new Set(
+              [urlSp.get("id") || "", ...(urlSp.get("highlight") || "").split(",")]
+                .map((s) => s.trim())
+                .filter(Boolean),
+            ),
+          ).slice(0, 12);
+          if (pinIds.length > 0) sp.set("pin_ids", pinIds.join(","));
+        }
         sp.set("limit", String(limit));
         sp.set("offset", String(offset));
 
         const data = await apiJson<{ signals: HiringSignal[]; total: number; kpis: HiringKpis }>(
           `/api/hiring-radar?${sp.toString()}`,
         );
+        if (seq !== feedSeqRef.current) return;
         setSignals(data.signals ?? []);
         setTotal(data.total ?? 0);
         setKpis(data.kpis ?? EMPTY_KPIS);
         hasLoadedOnceRef.current = true;
       } catch (err) {
+        if (seq !== feedSeqRef.current) return;
         if (!opts?.silent) {
           setNotice({
             kind: "error",
@@ -351,8 +403,10 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
           });
         }
       } finally {
-        setLoading(false);
-        setFiltering(false);
+        if (seq === feedSeqRef.current) {
+          setLoading(false);
+          setFiltering(false);
+        }
       }
     },
     [
@@ -1114,6 +1168,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="newest">Sort: Newest</option>
+                  <option value="relevance">Sort: Relevance</option>
                   <option value="seniority">Sort: Seniority</option>
                   <option value="multi_platform">Sort: Multi-Platform</option>
                   <option value="company">Sort: Company A–Z</option>
@@ -1155,7 +1210,16 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-                      {signals.map((signal, idx) => {
+                      {(() => {
+                        const hlSet = petCtx?.highlightedIds;
+                        const orderedSignals =
+                          hlSet && hlSet.size > 0
+                            ? [
+                                ...signals.filter((s) => hlSet.has(s.id)),
+                                ...signals.filter((s) => !hlSet.has(s.id)),
+                              ]
+                            : signals;
+                        return orderedSignals.map((signal, idx) => {
                         const isSelected = selectedSignal?.id === signal.id;
                         const platforms = signal.platforms_seen.length
                           ? signal.platforms_seen
@@ -1211,12 +1275,12 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                                 type="button"
                                 onClick={() => setSelectedSignal(signal)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "ArrowDown" && signals[idx + 1]) {
+                                  if (e.key === "ArrowDown" && orderedSignals[idx + 1]) {
                                     e.preventDefault();
-                                    rowRefs.current.get(signals[idx + 1].id)?.focus();
-                                  } else if (e.key === "ArrowUp" && signals[idx - 1]) {
+                                    rowRefs.current.get(orderedSignals[idx + 1].id)?.focus();
+                                  } else if (e.key === "ArrowUp" && orderedSignals[idx - 1]) {
                                     e.preventDefault();
-                                    rowRefs.current.get(signals[idx - 1].id)?.focus();
+                                    rowRefs.current.get(orderedSignals[idx - 1].id)?.focus();
                                   }
                                 }}
                                 className="group block w-full rounded text-left outline-none focus:outline-none focus-visible:outline-none"
@@ -1340,7 +1404,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                             </td>
                           </tr>
                         );
-                      })}
+                      });
+                      })()}
                     </tbody>
                   </table>
               </div>

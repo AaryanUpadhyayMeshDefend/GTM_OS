@@ -528,3 +528,232 @@ test("Team-shared Super Intelligence session allows teammate access and owner PA
   });
   assert.equal(JSON.parse(patchRes.body).session.title, "Updated Brief Title");
 });
+
+test("executeSuperAction claim_outreach_lock enforces 409 teammate lock and immediate cooldown on closed/won", async () => {
+  // 1. Conflict with another owner whose cooldown is active -> ApiError(409)
+  const conflictPool = {
+    query: async (sql: string) => {
+      if (sql.includes("account_outreach_locks")) {
+        return {
+          rows: [
+            {
+              id: "lock-1",
+              normalized_company: "acme corp",
+              company_display: "Acme Corp",
+              claimed_by_oid: "teammate-oid",
+              claimed_by_name: "Teammate",
+              claim_status: "contacted",
+              cooldown_until: new Date(Date.now() + 7 * 86400_000).toISOString(),
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  await assert.rejects(
+    () =>
+      executeSuperAction({
+        pool: conflictPool as any,
+        boss: undefined,
+        ownerOid: "alice",
+        tool: "claim_outreach_lock",
+        args: { company: "Acme Corp", status: "claimed", cooldownDays: 14 },
+      }),
+    (err: any) => err?.status === 409,
+  );
+
+  // 2. Setting status='closed' clears/releases active future cooldown immediately using now()
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const closePool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      if (sql.includes("FROM account_outreach_locks")) {
+        return {
+          rows: [
+            {
+              id: "lock-1",
+              normalized_company: "acme corp",
+              company_display: "Acme Corp",
+              claimed_by_oid: "alice",
+              claimed_by_name: "Alice",
+              claim_status: "claimed",
+              cooldown_until: new Date(Date.now() + 7 * 86400_000).toISOString(),
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return {
+        rows: [{ id: "lock-1", company_display: "Acme Corp", claim_status: "closed", cooldown_until: new Date().toISOString() }],
+        rowCount: 1,
+      };
+    },
+  };
+  const closedRes = await executeSuperAction({
+    pool: closePool as any,
+    boss: undefined,
+    ownerOid: "alice",
+    tool: "claim_outreach_lock",
+    args: { company: "Acme Corp", status: "closed", cooldownDays: 14 },
+  });
+  assert.ok(closedRes.summary.includes("Acme Corp"));
+  const upsertQ = queries.find((q) => q.sql.includes("INSERT INTO account_outreach_locks"));
+  assert.ok(upsertQ);
+  assert.ok(upsertQ.sql.includes("closed") && upsertQ.sql.includes("won") && upsertQ.sql.includes("now()"));
+});
+
+test("executeSuperAction save_workspace_item linkedin reads p.payload and throws 404 when missing", async () => {
+  const missingPool = { query: async () => ({ rows: [], rowCount: 0 }) };
+  await assert.rejects(
+    () =>
+      executeSuperAction({
+        pool: missingPool as any,
+        boss: undefined,
+        ownerOid: "alice",
+        tool: "save_workspace_item",
+        args: { entityType: "linkedin", entityId: "urn:li:missing" },
+      }),
+    (err: any) => err?.status === 404,
+  );
+
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const okPool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      if (sql.toLowerCase().includes("social_linkedin_posts")) {
+        return {
+          rows: [
+            {
+              post_id: "urn:li:post:123",
+              payload: {
+                id: "urn:li:post:123",
+                text: "Cleanroom recovery walkthrough",
+                author: { name: "Jane CISO" },
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.toLowerCase().includes("social_linkedin_saved_posts")) {
+        return { rows: [{ post_id: "urn:li:post:123" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  const saved = await executeSuperAction({
+    pool: okPool as any,
+    boss: undefined,
+    ownerOid: "alice",
+    tool: "save_workspace_item",
+    args: { entityType: "linkedin", entityId: "urn:li:post:123", visibility: "team", notes: "Good hook" },
+  });
+  assert.ok(saved.targetRoute.includes("/social-intelligence"));
+  const selectPostQ = queries.find((q) => q.sql.toLowerCase().includes("social_linkedin_posts"));
+  assert.ok(selectPostQ);
+  assert.ok(selectPostQ.sql.includes("p.payload"));
+  assert.ok(selectPostQ.sql.includes("deleted_at IS NULL"));
+  assert.ok(!selectPostQ.sql.includes("to_jsonb(p.*)"));
+  const insertSavedQ = queries.find((q) => q.sql.includes("INSERT INTO social_linkedin_saved_posts"));
+  assert.ok(insertSavedQ);
+});
+
+test("Super Intelligence validates nullable source metadata, enforces collection visibility 404, and saves corpus posts", async () => {
+  const lockArgs = validateActionArgs("claim_outreach_lock", {
+    company: "Acme Corp",
+    sourceEntityType: null,
+    sourceEntityId: null,
+  });
+  assert.equal(lockArgs.sourceEntityType, undefined);
+  assert.equal(lockArgs.sourceEntityId, undefined);
+
+  let attemptedItemInsert = false;
+  const privateColPool = {
+    query: async (sql: string) => {
+      if (sql.includes("INSERT INTO team_collection_items")) attemptedItemInsert = true;
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  await assert.rejects(
+    () =>
+      executeSuperAction({
+        pool: privateColPool as any,
+        boss: undefined,
+        ownerOid: "bob",
+        tool: "add_to_collection",
+        args: {
+          collectionId: "11111111-1111-4111-8111-111111111111",
+          entityType: "incident",
+          entityId: "inc-1",
+        },
+      }),
+    (err: any) => err?.status === 404,
+  );
+  assert.equal(attemptedItemInsert, false);
+
+  const savedParams: unknown[][] = [];
+  const corpusPool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes("FROM social_linkedin_posts")) return { rows: [], rowCount: 0 };
+      if (sql.includes("FROM linkedin_posts_corpus")) {
+        return {
+          rows: [{
+            id: 42,
+            urn: "urn:li:activity:corpus42",
+            raw_text: "Founder resilience insight",
+            url: "https://www.linkedin.com/posts/tejas-42",
+            posted_at: "2026-11-28T10:00:00Z",
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("INSERT INTO social_linkedin_saved_posts")) {
+        savedParams.push(params);
+        return { rows: [{ post_id: params[1] }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  const saved = await executeSuperAction({
+    pool: corpusPool as any,
+    boss: undefined,
+    ownerOid: "alice",
+    tool: "save_workspace_item",
+    args: { entityType: "linkedin", entityId: "corpus-42", visibility: "team" },
+  });
+  assert.equal(saved.targetRoute, "/social-intelligence");
+  assert.equal(savedParams.length, 1);
+  assert.equal(savedParams[0][1], "corpus-42");
+  assert.match(String(savedParams[0][2]), /Founder resilience insight/);
+
+  const colRaw = buildRawArgsFromProposal({
+    tool: "add_to_collection",
+    title: "Add incident",
+    reason: "High urgency",
+    draftTitle: null,
+    markdownBody: null,
+    subjectLine: null,
+    previewText: null,
+    issueNumber: null,
+    referenceIds: null,
+    promptText: null,
+    variationsCount: null,
+    webResearch: null,
+    fullWindow: null,
+    profileUrl: null,
+    memoryPath: null,
+    memoryAddition: null,
+    docCategory: null,
+    docTrustTier: null,
+    docInjectMode: null,
+    ruleType: null,
+    rulePhrase: null,
+    ruleReplacement: null,
+    entityType: "incidents",
+    entityId: "inc-99",
+    collectionName: "Q4 Targets",
+  });
+  assert.equal(validateActionArgs("add_to_collection", colRaw).entityType, "incident");
+});

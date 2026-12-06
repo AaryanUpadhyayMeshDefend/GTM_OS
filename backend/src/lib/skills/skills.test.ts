@@ -4,7 +4,7 @@ import type {Pool} from "pg";
 import { skillCatalog } from "./catalog.js";
 import { resourcePaths,readResource,loadSkillSources } from "./sources.js";
 import {runBridge,validateIntegration} from "./bridge.js";
-import {saveMemory,privateStoryEvidence} from "./memory.js";
+import {saveMemory,privateStoryEvidence,relevantKnowledge} from "./memory.js";
 import {storedPost} from "./stored-post.js";
 import {enqueueSkillTurn,generateTurn,toolResultMessage} from "./runtime.js";
 import { parseGroqJsonObjectPayload } from "../llm.js";
@@ -116,4 +116,12 @@ test("generateTurn injects role quality directives, keeps prompts within Groq 8K
   assert.ok(sysText.includes("Design a concrete multi-day LinkedIn calendar"));
   assert.ok(!humanText.includes("# LinkedIn Marketing Skills"),"omits redundant bundle README");
   assert.ok(sysText.length+humanText.length<18000,`expected compact prompt (<18k chars), got ${sysText.length+humanText.length}`);
+});
+
+test("relevantKnowledge queries shared workspace brand owner alongside user ownerOid",async()=>{
+  let seenParams:unknown[]=[];
+  const pool={query:async(_sql:string,params:unknown[])=>{seenParams=params;return {rows:[]};}} as unknown as Pool;
+  await relevantKnowledge(pool,"cleanroom recovery",5,"entra:user-123");
+  assert.equal(seenParams[2],"workspace");
+  assert.equal(seenParams[3],"entra:user-123");
 });

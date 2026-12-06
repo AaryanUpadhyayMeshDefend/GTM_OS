@@ -96,6 +96,14 @@ export async function handleHiringRadarRoutes(params: {
     const sort = sp.get("sort") ?? "newest";
     const limit = Math.min(150, Math.max(1, Number(sp.get("limit") ?? 50) || 50));
     const offset = Math.max(0, Number(sp.get("offset") ?? 0) || 0);
+    const pinIds =
+      offset === 0
+        ? (sp.get("pin_ids") ?? "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => UUID_RE.test(s))
+            .slice(0, 12)
+        : [];
 
     const where: string[] = ["hs.deleted_at IS NULL"];
     const args: unknown[] = [ownerOid];
@@ -144,15 +152,23 @@ export async function handleHiringRadarRoutes(params: {
       where.push(`saved.signal_id IS NOT NULL`);
     }
 
-    const orderClause =
-      sort === "seniority"
-        ? `CASE hs.seniority_tier WHEN 'c_suite' THEN 1 WHEN 'vp_head' THEN 2 WHEN 'director_gm' THEN 3 WHEN 'manager_lead' THEN 4 ELSE 5 END ASC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
-        : sort === "multi_platform"
-          ? `cardinality(hs.platforms_seen) DESC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
-          : sort === "company"
-            ? `hs.company_name ASC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
-            : `COALESCE(hs.posted_at, hs.first_seen_at) DESC, hs.first_seen_at DESC`;
+    const baseOrderClause =
+      sort === "relevance"
+        ? `hs.relevance_score DESC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
+        : sort === "seniority"
+          ? `CASE hs.seniority_tier WHEN 'c_suite' THEN 1 WHEN 'vp_head' THEN 2 WHEN 'director_gm' THEN 3 WHEN 'manager_lead' THEN 4 ELSE 5 END ASC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
+          : sort === "multi_platform"
+            ? `cardinality(hs.platforms_seen) DESC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
+            : sort === "company"
+              ? `hs.company_name ASC, COALESCE(hs.posted_at, hs.first_seen_at) DESC`
+              : `COALESCE(hs.posted_at, hs.first_seen_at) DESC, hs.first_seen_at DESC`;
 
+    const orderClause =
+      pinIds.length > 0
+        ? `CASE WHEN hs.id = ANY(${addArg(pinIds)}::uuid[]) THEN 0 ELSE 1 END ASC, ${baseOrderClause}`
+        : baseOrderClause;
+
+    const countArgLength = pinIds.length > 0 ? args.length - 1 : args.length;
     const limitArg = addArg(limit);
     const offsetArg = addArg(offset);
 
@@ -208,7 +224,7 @@ export async function handleHiringRadarRoutes(params: {
               WHERE s.signal_id = hs.id AND (s.owner_oid = $1 OR s.visibility = 'team') LIMIT 1
            ) saved ON TRUE
           WHERE ${where.join(" AND ")}`,
-        args.slice(0, args.length - 2),
+        args.slice(0, countArgLength),
       ),
       db.query<{
         new_24h: number;
@@ -574,6 +590,58 @@ export async function handleHiringRadarRoutes(params: {
         WHERE id = $1::uuid AND deleted_at IS NULL
         RETURNING id::text, triage_status, notes`,
       [signalId, parsed.data.triageStatus ?? null, parsed.data.notes ?? null],
+    );
+    if (!res.rowCount) throw new ApiError(404, "Hiring signal not found.");
+    sendJson(response, 200, { signal: res.rows[0] });
+    return true;
+  }
+
+  // GET /api/hiring-radar/:id — Direct single-signal fetch for deep links
+  const detailMatch = path.match(/^\/api\/hiring-radar\/([^/]+)$/);
+  if (method === "GET" && detailMatch) {
+    const signalId = detailMatch[1];
+    if (!UUID_RE.test(signalId)) throw new ApiError(400, "Invalid hiring signal ID.");
+    const res = await db.query(
+      `SELECT hs.id::text, hs.company_id::text, hs.company_name, hs.company_key, hs.signal_kind,
+              hs.primary_platform, hs.platforms_seen, hs.canonical_url, hs.direct_apply_url,
+              hs.raw_title, hs.matched_role_title, hs.role_family, hs.seniority_tier,
+              hs.location_raw, hs.country_code, hs.work_mode, hs.salary_min, hs.salary_max,
+              hs.salary_currency, hs.salary_interval, hs.salary_text, hs.job_type, hs.experience_range,
+              hs.vacancy_count, left(hs.body_text, 4000) AS body_text, hs.matched_search_term,
+              hs.extracted_emails, hs.tech_stack_tags, hs.gtm_fit_angle, hs.relevance_score,
+              hs.classification_source, hs.hiring_manager_name, hs.hiring_manager_headline,
+              hs.hiring_manager_profile_url, hs.hiring_manager_avatar_url, hs.triage_status, hs.notes,
+              hs.posted_at, hs.first_seen_at, hs.last_seen_at,
+              hc.industry AS company_industry, hc.employee_range AS company_employees,
+              hc.revenue_label AS company_revenue, hc.company_rating, hc.logo_url AS company_logo,
+              hc.ats_provider AS company_ats_provider, hc.is_watched AS company_watched,
+              (saved.signal_id IS NOT NULL) AS is_saved,
+              saved.note AS saved_note, saved.visibility AS saved_visibility, saved.follow_up_at,
+              COALESCE(srcs.sources, '[]'::jsonb) AS sources
+         FROM hiring_signals hs
+         LEFT JOIN hiring_companies hc ON hc.id = hs.company_id
+         LEFT JOIN LATERAL (
+           SELECT s.signal_id, s.note, s.visibility, s.follow_up_at
+             FROM hiring_saved_signals s
+            WHERE s.signal_id = hs.id AND (s.owner_oid = $1 OR s.visibility = 'team')
+            ORDER BY (s.owner_oid = $1) DESC, s.saved_at DESC
+            LIMIT 1
+         ) saved ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT jsonb_agg(
+             jsonb_build_object(
+               'platform', ss.platform,
+               'signalKind', ss.signal_kind,
+               'url', ss.canonical_url,
+               'discoveredAt', ss.discovered_at
+             ) ORDER BY ss.discovered_at DESC
+           ) AS sources
+             FROM hiring_signal_sources ss
+            WHERE ss.signal_id = hs.id
+         ) srcs ON TRUE
+        WHERE hs.id = $2::uuid AND hs.deleted_at IS NULL
+        LIMIT 1`,
+      [ownerOid, signalId],
     );
     if (!res.rowCount) throw new ApiError(404, "Hiring signal not found.");
     sendJson(response, 200, { signal: res.rows[0] });

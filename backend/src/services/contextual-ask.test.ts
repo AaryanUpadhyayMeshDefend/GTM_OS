@@ -7,7 +7,7 @@ import { ApiError } from "../http/json.js";
 import type { ActorContext } from "../lib/team-rbac.js";
 import { handleRfpRoutes } from "../routes/rfps.js";
 import { handleCyberIncidents } from "../routes/cyber-incidents.js";
-import { askIncidentContextualAi, askRfpContextualAi } from "./contextual-ask.js";
+import { askIncidentContextualAi, askRfpContextualAi, runGeneralWebSearch } from "./contextual-ask.js";
 
 function makeReq(method: string, path: string, body?: unknown): { req: IncomingMessage; url: URL } {
   const payload = body !== undefined ? JSON.stringify(body) : "";
@@ -529,4 +529,25 @@ test("Contextual Ask AI runs scoped web search, filters SSRF URLs, skips off-top
   });
   assert.equal(delRes.json().status, 200);
   assert.deepEqual(delRes.json().data.messages, []);
+});
+
+test("runGeneralWebSearch safely unwraps wrapped ?url= destinations containing percent escapes without URIError", async () => {
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss><channel>
+  <item>
+    <title>Cyber Resilience Guide 100%</title>
+    <link>https://www.bing.com/news/apiclick.aspx?url=https%3A%2F%2Fexample.com%2Fdocs%2F100%25-resilience</link>
+    <description>Verified enterprise DR guide.</description>
+  </item>
+</channel></rss>`;
+  const results = await runGeneralWebSearch("cyber resilience", {
+    maxResults: 3,
+    fetchFn: async () =>
+      new Response(rssXml, {
+        status: 200,
+        headers: { "content-type": "application/xml" },
+      }),
+  });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].url, "https://example.com/docs/100%-resilience");
 });

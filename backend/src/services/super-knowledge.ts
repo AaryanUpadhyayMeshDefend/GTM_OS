@@ -3,12 +3,13 @@ import { ChatOpenAI } from "@langchain/openai";
 import { z } from "zod";
 import { textSearchQuery } from "../lib/agents/retrieval.js";
 import {
+  extractModelTextContent,
   isEmbeddingConfigured,
   modelFor,
   parseGroqJsonObjectPayload,
   runWithGroqPool,
 } from "../lib/llm.js";
-import { normalizeCompanyKey } from "../lib/team-outreach.js";
+import { normalizeCompanyKey, sqlNormalizeCompanyKeyExpr } from "../lib/team-outreach.js";
 
 export type KnowledgeDomain =
   | "blogs"
@@ -256,7 +257,7 @@ export async function expandQueryWithGroq(rawQuery: string): Promise<string> {
         const client = new ChatOpenAI({
           model: cfg.model,
           temperature: 0,
-          maxTokens: 140,
+          maxTokens: 320,
           apiKey: cfg.apiKey,
           configuration: { baseURL: cfg.baseURL },
           ...(cfg.baseURL.includes("api.groq.com") ? { modelKwargs: { response_format: { type: "json_object" } } } : {}),
@@ -270,11 +271,7 @@ export async function expandQueryWithGroq(rawQuery: string): Promise<string> {
           ],
           ["human", clean.slice(0, 420)],
         ]);
-        const txt = typeof res.content === "string"
-          ? res.content
-          : Array.isArray(res.content)
-            ? res.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
-            : String(res.content ?? "");
+        const txt = extractModelTextContent(res.content);
         return QueryExpandSchema.parse(parseGroqJsonObjectPayload(txt));
       },
     );
@@ -830,7 +827,7 @@ export async function queryUnifiedKnowledge(
          LIMIT 1
       ) sci ON TRUE
       LEFT JOIN account_outreach_locks aol
-        ON aol.normalized_company = trim(regexp_replace(lower(ci.victim_normalized), '[^a-z0-9]+', ' ', 'g'))
+        ON aol.normalized_company = ${sqlNormalizeCompanyKeyExpr("ci.victim_normalized")}
        AND aol.claim_status NOT IN ('closed', 'won')
        AND aol.cooldown_until > NOW()
       WHERE 'incidents' = ANY(q.scopes)

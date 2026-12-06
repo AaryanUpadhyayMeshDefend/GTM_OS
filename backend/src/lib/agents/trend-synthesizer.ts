@@ -33,7 +33,7 @@ return async (input: LinkedInPipelineState) => {
     const queryText = [input.userPrompt, ...savedPostContext.map(({ authorName, rawText }) => `${authorName}: ${rawText}`)].filter(Boolean).join("\n\n");
     const webResearch = input.webResearch ?? (input.editorialOptions.webResearch && researchTopic ? await researchTopic(pool,input.runId,queryText) : null);
     const rejected = await pool.query<{ feedback: string }>(`SELECT left(audit_feedback, 350) AS feedback FROM generated_drafts
-      WHERE owner_oid=$1 AND status='rejected' AND audit_feedback<>'' ORDER BY created_at DESC LIMIT 3`,[input.ownerOid]);
+      WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND status='rejected' AND audit_feedback<>'' ORDER BY created_at DESC LIMIT 3`,[input.ownerOid]);
     const [contextVector] = queryText && !useTextRetrieval() ? await embedTexts([queryText], { pool, runId: input.runId, agentName: "TrendSynthesizerEmbedding" }, "query") : [null];
     const queryVector = useTextRetrieval() ? null : contextVector ? vectorLiteral(contextVector) : source.rows[0]?.embedding;
     if (!queryVector && !useTextRetrieval()) throw new Error("Select a saved post or enter a writing direction before drafting.");
@@ -73,7 +73,7 @@ return async (input: LinkedInPipelineState) => {
     for (const post of [...source.rows, ...discussions.rows]) if (post.url && !allowedSources.has(post.urn)) allowedSources.set(post.urn, { urn: post.urn, url: post.url });
     for (const post of recentMatches) if (!allowedSources.has(post.urn)) allowedSources.set(post.urn, post);
     const validPosts = [...allowedSources.values()];
-    const prior=await pool.query<{text:string}>("SELECT left(coalesce(edited_text,draft_text),550) AS text FROM generated_drafts WHERE owner_oid=$1 AND status='approved' ORDER BY approved_at DESC LIMIT 3",[input.ownerOid]);
+    const prior=await pool.query<{text:string}>("SELECT left(coalesce(edited_text,draft_text),550) AS text FROM generated_drafts WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND status='approved' ORDER BY approved_at DESC LIMIT 3",[input.ownerOid]);
     const approvedStories=await privateStoryEvidence(pool,input.ownerOid,input.runId,input.authorProfileId);
     const runContext=await getRunContext(pool,input.runId,input.ownerOid);
     const activeBrain = brain ?? (await loadBrandBrain(null, input.ownerOid));

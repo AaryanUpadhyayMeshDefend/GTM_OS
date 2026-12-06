@@ -8,7 +8,26 @@ export type AgentMessage = ["system" | "human", string];
 export type AgentStatus = "success" | "failed" | "retried";
 
 export function stripReasoningBlocks(text: string): string {
-  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/gi, "")
+    .replace(/<\/think>/gi, "")
+    .trim();
+}
+
+export function extractModelTextContent(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part: any) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && typeof part.text === "string") return part.text;
+        return "";
+      })
+      .join("")
+      .trim();
+  }
+  return "";
 }
 
 export function modelFor(agent: "fast" | "draft" | "voice" | "embedding") {
@@ -145,7 +164,7 @@ function formatJsonSchemaHint(schema: Record<string, unknown>): string {
 }
 
 export function parseGroqJsonObjectPayload(rawText: string): unknown {
-  const cleaned = stripReasoningBlocks(rawText)
+  const cleaned = stripReasoningBlocks(rawText.replace(/^[\s\S]*?<\/think>/i, ""))
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
@@ -191,25 +210,31 @@ export async function invokeStructured<T>(input: {
           try {
             if (isGroq && config) {
               // Groq strict json_schema (XGrammar) truncates string fields around ~1,460 chars; json_object + Zod preserves full completions.
-              const useOpenAIResponses = false;
-              void useOpenAIResponses;
-              const groqClient = new ChatOpenAI({
-                model: modelId,
-                temperature: 0,
-                maxTokens: 850,
-                timeout: 120_000,
-                maxRetries: 2,
-                apiKey: config.apiKey,
-                configuration: { baseURL: config.baseURL },
-                modelKwargs: { response_format: { type: "json_object" } },
-              });
-              const rawMsg = await groqClient.invoke(conversation);
-              const rawText =
-                typeof rawMsg.content === "string"
-                  ? rawMsg.content
-                  : Array.isArray(rawMsg.content)
-                    ? rawMsg.content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("")
-                    : String(rawMsg.content ?? "");
+              const invokeGroqCandidate = async (cfg: { apiKey: string; baseURL: string; model: string }) => {
+                const isQwen = cfg.model.toLowerCase().includes("qwen");
+                const groqClient = new ChatOpenAI({
+                  model: cfg.model,
+                  temperature: 0,
+                  maxTokens: isQwen ? 850 : 1600,
+                  timeout: 120_000,
+                  maxRetries: 0,
+                  apiKey: cfg.apiKey,
+                  configuration: { baseURL: cfg.baseURL },
+                  modelKwargs: { response_format: { type: "json_object" } },
+                });
+                return groqClient.invoke(conversation);
+              };
+              const rawMsg =
+                groqApiKeys(process.env).length > 0
+                  ? await runWithGroqPool(
+                      {
+                        model: modelId,
+                        fallbackModels: resolveGroqEnrichModels().filter((m) => m !== modelId),
+                      },
+                      invokeGroqCandidate,
+                    )
+                  : await invokeGroqCandidate({ ...config, model: modelId });
+              const rawText = extractModelTextContent(rawMsg.content);
               let parsedCandidate: unknown = null;
               try {
                 parsedCandidate = parseGroqJsonObjectPayload(rawText);
@@ -550,7 +575,14 @@ export async function runWithGroqPool<T>(
 
   const now = Date.now();
   const ready = lanes.filter((l) => (groqLaneCooldowns.get(laneCooldownKey(l.apiKey, l.model)) ?? 0) <= now);
-  const ordered = ready.length > 0 ? ready : lanes;
+  const ordered =
+    ready.length > 0
+      ? ready
+      : [...lanes].sort(
+          (a, b) =>
+            (groqLaneCooldowns.get(laneCooldownKey(a.apiKey, a.model)) ?? 0) -
+            (groqLaneCooldowns.get(laneCooldownKey(b.apiKey, b.model)) ?? 0),
+        );
 
   let lastErr: unknown = null;
   for (const lane of ordered) {
@@ -710,13 +742,14 @@ export function stripThinkingStreamChunk(
   flushFinal = false,
 ): string {
   const combined = `${state.carry}${chunk}`;
+  const combinedLower = combined.toLowerCase();
   state.carry = "";
   let out = "";
   let idx = 0;
 
   while (idx < combined.length) {
     if (state.inThink) {
-      const closeIdx = combined.indexOf("</think>", idx);
+      const closeIdx = combinedLower.indexOf("</think>", idx);
       if (closeIdx === -1) {
         if (!flushFinal && combined.length - idx > 8) {
           state.carry = combined.slice(-8);
@@ -730,11 +763,11 @@ export function stripThinkingStreamChunk(
       continue;
     }
 
-    const openIdx = combined.indexOf("<think>", idx);
+    const openIdx = combinedLower.indexOf("<think>", idx);
     if (openIdx === -1) {
       if (!flushFinal) {
-        const partialPos = combined.lastIndexOf("<");
-        if (partialPos >= idx && "<think>".startsWith(combined.slice(partialPos))) {
+        const partialPos = combinedLower.lastIndexOf("<");
+        if (partialPos >= idx && "<think>".startsWith(combinedLower.slice(partialPos))) {
           out += combined.slice(idx, partialPos);
           state.carry = combined.slice(partialPos);
           break;

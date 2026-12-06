@@ -2,8 +2,10 @@ import {
   isChatModelConfigured,
   modelFor,
   chatClientConfig,
-  invokeWithGroqCooldown,
+  extractModelTextContent,
   normalizeChatRateLimitError,
+  resolveGroqEnrichModels,
+  runWithGroqPool,
   stripReasoningBlocks,
   trimChatHistoryForBudget,
 } from "../lib/llm.js";
@@ -71,22 +73,31 @@ Output format: Markdown with a strong H1 title, clean H2/H3 section headers, pra
       const model = modelFor("draft");
       const config = chatClientConfig(process.env, model);
       if (config) {
-        const client = new ChatOpenAI({
-          model,
-          temperature: 0.7,
-          maxTokens: config.baseURL.includes("api.groq.com") ? 850 : undefined,
-          apiKey: config.apiKey,
-          configuration: { baseURL: config.baseURL },
-          timeout: 60_000,
-        });
+        const isGroq = config.baseURL.includes("api.groq.com");
+        const runDraftCall = async (cfg: { apiKey: string; baseURL: string; model: string }) => {
+          const client = new ChatOpenAI({
+            model: cfg.model,
+            temperature: 0.7,
+            maxTokens: cfg.baseURL.includes("api.groq.com") ? 850 : undefined,
+            apiKey: cfg.apiKey,
+            configuration: { baseURL: cfg.baseURL },
+            timeout: 60_000,
+          });
+          const res = await client.invoke([
+            ["system", systemPrompt],
+            ["human", userMessage],
+          ]);
+          const rawText = extractModelTextContent(res.content);
+          const text = stripReasoningBlocks(rawText);
+          if (!text) {
+            throw new Error("Blog generation model returned empty output.");
+          }
+          return text;
+        };
 
-        const res = await client.invoke([
-          ["system", systemPrompt],
-          ["human", userMessage],
-        ]);
-
-        const rawText = typeof res.content === "string" ? res.content : JSON.stringify(res.content);
-        const text = stripReasoningBlocks(rawText) || rawText;
+        const text = isGroq
+          ? await runWithGroqPool({ model, fallbackModels: resolveGroqEnrichModels() }, runDraftCall)
+          : await runDraftCall({ ...config, model });
         const titleMatch = text.match(/^#\s+(.+)$/m);
         const title = titleMatch ? titleMatch[1].trim() : "Continuous Cyber Resilience Architecture";
 
@@ -235,27 +246,29 @@ ${extraGuidance ? `Guidelines: ${extraGuidance}\n` : ""}${brainSection}=== SAVED
   ).slice(0, maxSystemChars);
 
   const isGroq = config.baseURL.includes("api.groq.com");
-  const client = new ChatOpenAI({
-    model,
-    temperature: 0.3,
-    maxTokens: isGroq ? 750 : 1100,
-    apiKey: config.apiKey,
-    configuration: { baseURL: config.baseURL },
-    timeout: 45_000,
-    maxRetries: 1,
-  });
-
-  try {
-    const response = isGroq
-      ? await invokeWithGroqCooldown(() => client.invoke([["system", systemPrompt], ...langchainMessages]))
-      : await client.invoke([["system", systemPrompt], ...langchainMessages]);
-    const rawReply = typeof response.content === "string" ? response.content : JSON.stringify(response.content);
+  const invokeAssistant = async (cfg: { apiKey: string; baseURL: string; model: string }) => {
+    const client = new ChatOpenAI({
+      model: cfg.model,
+      temperature: 0.3,
+      maxTokens: cfg.baseURL.includes("api.groq.com") ? 750 : 1100,
+      apiKey: cfg.apiKey,
+      configuration: { baseURL: cfg.baseURL },
+      timeout: 45_000,
+      maxRetries: cfg.baseURL.includes("api.groq.com") ? 0 : 1,
+    });
+    const response = await client.invoke([["system", systemPrompt], ...langchainMessages]);
+    const rawReply = extractModelTextContent(response.content);
     const reply = stripReasoningBlocks(rawReply);
-
     return {
       reply: reply || "I could not generate a response for that question. Try rephrasing.",
-      model,
+      model: cfg.model,
     };
+  };
+
+  try {
+    return isGroq
+      ? await runWithGroqPool({ model, fallbackModels: resolveGroqEnrichModels() }, invokeAssistant)
+      : await invokeAssistant({ ...config, model });
   } catch (err) {
     throw normalizeChatRateLimitError(err);
   }
@@ -388,12 +401,16 @@ export function generateNewsletterEmailHtml(input: {
     ? brandConfig!.newsletterAccentHex!
     : "#0f172a";
 
+  const safeSubject = escapeEmailHtml(subjectLine || "What The Resilience Newsletter");
+  const safePreview = escapeEmailHtml(previewText || "");
+  const safeLeadTitle = escapeEmailHtml(leadArticle?.title || "Featured Article");
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${subjectLine}</title>
+  <title>${safeSubject}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #0f172a; margin: 0; padding: 0; }
     .wrapper { max-width: 600px; margin: 24px auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
@@ -414,7 +431,7 @@ export function generateNewsletterEmailHtml(input: {
 </head>
 <body>
   <div style="display:none;font-size:1px;color:#f8fafc;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">
-    ${previewText}
+    ${safePreview}
   </div>
   <div class="wrapper">
     <div class="header">
@@ -423,7 +440,7 @@ export function generateNewsletterEmailHtml(input: {
     </div>
     <div class="body">
       <div class="lead-box">
-        <h2>${leadArticle.title}</h2>
+        <h2>${safeLeadTitle}</h2>
         <p>${tagline}</p>
       </div>
 
@@ -432,9 +449,9 @@ export function generateNewsletterEmailHtml(input: {
         .map(
           (s) => `
         <div class="signal-card">
-          <span class="signal-domain">${s.domain}</span>
-          <div class="signal-title">${s.headline}</div>
-          <p class="signal-desc">${s.takeaway}</p>
+          <span class="signal-domain">${escapeEmailHtml(s.domain)}</span>
+          <div class="signal-title">${escapeEmailHtml(s.headline)}</div>
+          <p class="signal-desc">${escapeEmailHtml(s.takeaway)}</p>
         </div>`
         )
         .join("")}

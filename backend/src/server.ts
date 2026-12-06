@@ -130,7 +130,9 @@ async function enforceRbacAndQuota(
   if (
     (pathname.startsWith("/api/knowledge-brain") && pathname !== "/api/knowledge-brain/test-retrieval") ||
     pathname === "/api/linkedin-skills/memory" ||
+    pathname.startsWith("/api/linkedin-skills/memory/") ||
     pathname === "/api/linkedin-skills/knowledge-docs" ||
+    pathname.startsWith("/api/linkedin-skills/knowledge-docs/") ||
     pathname === "/api/cyber-incidents/config" ||
     pathname.startsWith("/api/cyber-incidents/capabilities")
   ) {
@@ -169,14 +171,16 @@ async function enforceRbacAndQuota(
     } else if (
       /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat)$/.test(pathname) ||
       /^\/api\/founder-hub\/(drafts\/generate|chat)$/.test(pathname) ||
+      pathname === "/api/knowledge-brain/promote-edits" ||
+      /^\/api\/linkedin-skills\/sessions\/[^/]+\/messages$/i.test(pathname) ||
       /^\/api\/super-intelligence\/sessions\/[^/]+\/messages(\/stream)?$/i.test(pathname) ||
       pathname === "/api/super-intelligence/pet/turn" ||
       /^\/api\/(rfps|cyber-incidents)\/[^/]+\/ask-ai$/i.test(pathname)
     ) {
       await consumeUserQuota(db, actor.oid, "ai_generate", Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50));
     } else if (
-      /^\/api\/rfps\/(harvest|track-url|import\.xlsx)$/.test(pathname) ||
-      /^\/api\/rfps\/[^/]+\/(reverify|draft-brief|upload-pdf)$/.test(pathname)
+      /^\/api\/rfps\/(harvest|track-url|import\.xlsx|rescore|re-read-all)$/.test(pathname) ||
+      /^\/api\/rfps\/[^/]+\/(reverify|draft-brief|upload-pdf|analyze-proposal)$/.test(pathname)
     ) {
       await consumeUserQuota(db, actor.oid, "rfp_ops", Number(process.env.QUOTA_RFP_OPS_HOURLY ?? 40));
     } else if (pathname === "/api/hiring-radar/sync") {
@@ -363,7 +367,12 @@ function errorResponse(error: unknown) {
 }
 
 async function handle(request: IncomingMessage, response: ServerResponse) {
-  const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`);
+  let url: URL;
+  try {
+    url = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`);
+  } catch {
+    return sendJson(response, 400, { error: "Malformed request URL or Host header." });
+  }
   if (request.method === "GET" && url.pathname === "/health") {
     return sendJson(response, 200, {
       status: "ok",
@@ -438,7 +447,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       return;
     }
     if (url.pathname.startsWith("/api/founder-hub/")) {
-      await handleFounderHub(request, response, url, ownerOid, pool, boss);
+      await handleFounderHub(request, response, url, ownerOid, pool, boss, actor);
       maybeAuditAction(actor, reqMethod, url.pathname);
       return;
     }

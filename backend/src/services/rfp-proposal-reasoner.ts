@@ -3,6 +3,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {
+  extractModelTextContent,
   isRfpLlmConfigured,
   modelFor,
   parseGroqJsonObjectPayload,
@@ -846,10 +847,12 @@ async function invokeGroqClauseBatch(input: {
       { groqModel: mdl, groqFallbackModels: fallbackModels },
       async (cfg) => {
         const isGemini = cfg.provider === "gemini";
+        const activeModel = cfg.model || mdl;
+        const isQwen = activeModel.toLowerCase().includes("qwen");
         const llm = new ChatOpenAI({
-          model: cfg.model || mdl,
+          model: activeModel,
           temperature: 0,
-          maxTokens: isGemini ? 4096 : 2200,
+          maxTokens: isGemini ? 4096 : isQwen ? 850 : 2200,
           timeout: 70_000,
           maxRetries: isGemini ? 0 : 1,
           modelKwargs: { response_format: { type: "json_object" } },
@@ -860,7 +863,7 @@ async function invokeGroqClauseBatch(input: {
           { role: "system", content: input.systemPrompt },
           { role: "human", content: userPrompt },
         ]);
-        const rawText = typeof resp.content === "string" ? resp.content : JSON.stringify(resp.content);
+        const rawText = extractModelTextContent(resp.content);
         const cleaned = stripReasoningBlocks(rawText);
         const obj = parseGroqJsonObjectPayload(cleaned);
         return LlmClauseBatchSchema.parse(obj);

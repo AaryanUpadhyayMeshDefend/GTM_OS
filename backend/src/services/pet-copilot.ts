@@ -12,7 +12,7 @@ import {
   runWithGroqPool,
   stripReasoningBlocks,
 } from "../lib/llm.js";
-import { normalizeCompanyKey } from "../lib/team-outreach.js";
+import { normalizeCompanyKey, sqlNormalizeCompanyKeyExpr } from "../lib/team-outreach.js";
 import { recordAuditEvent, type ActorContext } from "../lib/team-rbac.js";
 import { runGeneralWebSearch, type ContextualWebSource } from "./contextual-ask.js";
 import { buildBudgetedBrainContext } from "./knowledge-brain.js";
@@ -175,6 +175,7 @@ const PlannedIntentSchema = z.object({
   country: z.enum(["ALL", "US", "IN", "ID", "UK", "AU", "SG", "EU"]).default("ALL"),
   company: z.string().max(120).default(""),
   unclaimedOnly: z.boolean().default(false),
+  severityFilter: z.enum(["critical", "high", "medium", "low"]).optional(),
   minFit: z.number().int().min(0).max(100).default(0),
   navigateUser: z.boolean().default(true),
   wantsOutreachDraft: z.boolean().default(false),
@@ -561,8 +562,16 @@ export function classifyPetIntentDeterministic(
     };
   }
 
-  // Draft comment or warm DM
-  if (/\b(comment|dm|message|reply|outreach\s+copy|pitch\s+likh|kya\s+likhu|kya\s+bheju|draft\s+(?:a\s+)?(?:dm|comment|reply))\b/i.test(lower)) {
+  // Draft comment or warm DM (avoid hijacking informational questions containing bare words like "message" or "reply")
+  if (
+    /^\/?dm\b/i.test(lower) ||
+    /\b(?:warm\s+dm|expert\s+comment|outreach\s+copy|pitch\s+likh|kya\s+likhu|kya\s+bheju)\b/i.test(lower) ||
+    /\b(?:draft|write|generate|suggest|give|compose|make|likho|banao|bheju|likhu)\b.{0,32}\b(?:comment|dm|message|reply|outreach|pitch)\b/i.test(
+      lower,
+    ) ||
+    /\b(?:comment|dm|reply)\s+(?:for|on|to)\s+#?\d+/i.test(lower) ||
+    (lastTurnWasLinkedinOrSocial(context?.recentMessages) && /\b(?:comment|dm|reply)\b/i.test(lower) && !/\b(?:explain|what|why|error|warning|how\s+does)\b/i.test(lower))
+  ) {
     return {
       tool: "draft_outreach",
       dateWindow: "all",
@@ -733,13 +742,23 @@ export function classifyPetIntentDeterministic(
     /\b(incident|incidents|breach|breaches|ransomware|victim|victims|resoc|deep\s+brief|unclaimed)\b/i.test(lower) &&
     !referencesOpenEntity(msg, context?.entityContext)
   ) {
+    const severityFilter = /\bcritical\b/i.test(lower)
+      ? ("critical" as const)
+      : /\bhigh(?:\s+severity|\s+risk)?\b/i.test(lower)
+        ? ("high" as const)
+        : undefined;
+    const cleanIncidentQuery = stripConversationalFiller(msg)
+      .replace(/\b(?:critical|high|medium|low|severity)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
     return {
       tool: "incidents_search",
       dateWindow: dateWindow === "all" ? "14d" as any : dateWindow,
-      query: stripConversationalFiller(msg),
+      query: cleanIncidentQuery,
       country,
       company: "",
       unclaimedOnly: /\bunclaimed\b/i.test(lower),
+      ...(severityFilter ? { severityFilter } : {}),
       minFit: 0,
       navigateUser: wantsNav,
       wantsOutreachDraft: false,
@@ -1005,10 +1024,11 @@ async function generateGroundedNoteWithGroq(input: {
     const out = await runWithGroqPool(
       { model: fastModel, fallbackModels: resolveGroqEnrichModels() },
       async (cfg) => {
+        const activeModel = cfg.model || fastModel;
         const client = new ChatOpenAI({
-          model: cfg.model || fastModel,
+          model: activeModel,
           temperature: 0.25,
-          maxTokens: 1600,
+          maxTokens: activeModel.toLowerCase().includes("qwen") ? 850 : 1600,
           timeout: 22_000,
           maxRetries: 0,
           apiKey: cfg.apiKey,
@@ -1026,7 +1046,7 @@ Return strict JSON: {"title":"...","content":"plain multi-line text with bullets
           { role: "system", content: sys },
           {
             role: "human",
-            content: `Request: ${input.question}\n\nContext:\n${contextPayload || input.question}`,
+            content: `Request: ${input.question.slice(0, 600)}\n\nContext:\n${(contextPayload || input.question).slice(0, 3200)}`,
           },
         ]);
         const parsed = schema.parse(parseGroqJsonObjectPayload(extractTextContent(resp.content)));
@@ -1148,7 +1168,7 @@ export async function getPetMorningDigest(
         `SELECT count(*)::text AS cnt
            FROM cyber_incidents ci
            LEFT JOIN account_outreach_locks aol
-             ON aol.normalized_company = trim(regexp_replace(lower(ci.victim_normalized), '[^a-z0-9]+', ' ', 'g'))
+             ON aol.normalized_company = ${sqlNormalizeCompanyKeyExpr("ci.victim_normalized")}
             AND aol.claim_status NOT IN ('closed', 'won')
             AND aol.cooldown_until > NOW()
           WHERE ci.triage_status NOT IN ('archived', 'dismissed')
@@ -1186,12 +1206,12 @@ export async function getPetMorningDigest(
     pool
       .query<{ cnt: string }>(
         `WITH overlap AS (
-           SELECT trim(regexp_replace(lower(ci.victim_normalized), '[^a-z0-9]+', ' ', 'g')) AS k
+           SELECT ${sqlNormalizeCompanyKeyExpr("ci.victim_normalized")} AS k
              FROM cyber_incidents ci
             WHERE ci.reported_date >= CURRENT_DATE - 90
               AND length(trim(ci.victim_normalized)) >= 3
            INTERSECT
-           SELECT trim(regexp_replace(lower(hs.company_key), '[^a-z0-9]+', ' ', 'g')) AS k
+           SELECT ${sqlNormalizeCompanyKeyExpr("hs.company_key")} AS k
              FROM hiring_signals hs
             WHERE hs.deleted_at IS NULL AND hs.first_seen_at >= NOW() - INTERVAL '90 days'
               AND length(trim(hs.company_key)) >= 3
@@ -1261,10 +1281,11 @@ async function generateGroundedOutreachDraft(
     const out = await runWithGroqPool(
       { model: fastModel, fallbackModels: resolveGroqEnrichModels() },
       async (cfg) => {
+        const activeModel = cfg.model || fastModel;
         const client = new ChatOpenAI({
-          model: cfg.model || fastModel,
+          model: activeModel,
           temperature: 0.35,
-          maxTokens: 1400,
+          maxTokens: activeModel.toLowerCase().includes("qwen") ? 850 : 1400,
           timeout: 22_000,
           maxRetries: 0,
           apiKey: cfg.apiKey,
@@ -1592,6 +1613,11 @@ export async function runPetCopilotTurn(input: {
       if (plan.unclaimedOnly) {
         conds.push(`aol.normalized_company IS NULL`);
       }
+      if (plan.severityFilter === "critical") {
+        conds.push(`ci.severity = 'critical'`);
+      } else if (plan.severityFilter === "high") {
+        conds.push(`ci.severity IN ('critical', 'high')`);
+      }
       if (queryStr) {
         const orQ = toOrTsQueryText(queryStr);
         const qP = `$${params.push(orQ || queryStr)}`;
@@ -1622,7 +1648,7 @@ export async function runPetCopilotTurn(input: {
                 aol.claim_status
            FROM cyber_incidents ci
            LEFT JOIN account_outreach_locks aol
-             ON aol.normalized_company = trim(regexp_replace(lower(ci.victim_normalized), '[^a-z0-9]+', ' ', 'g'))
+             ON aol.normalized_company = ${sqlNormalizeCompanyKeyExpr("ci.victim_normalized")}
             AND aol.claim_status NOT IN ('closed', 'won')
             AND aol.cooldown_until > NOW()
            LEFT JOIN app_users u ON u.entra_oid = aol.claimed_by_oid
@@ -1680,6 +1706,10 @@ export async function runPetCopilotTurn(input: {
         highlight: ids.join(","),
       });
       if (plan.country !== "ALL") qp.set("country", plan.country);
+      if (plan.unclaimedOnly) qp.set("owner", "UNCLAIMED");
+      if (plan.dateWindow === "24h" || plan.dateWindow === "today") qp.set("time", "24h");
+      else if (plan.dateWindow === "7d") qp.set("time", "7d");
+      else if (plan.dateWindow === "30d") qp.set("time", "30d");
       if (rows[0]) qp.set("id", rows[0].id);
       uiCommands = buildNavCommand(
         `/cyber-incidents?${qp.toString()}`,
@@ -1721,7 +1751,12 @@ export async function runPetCopilotTurn(input: {
   } else if (plan.tool === "rfps_search" && pool) {
     const runRfpQuery = async (queryStr: string, minFitScore: number) => {
       const params: unknown[] = [minFitScore];
-      const conds = [`archived_at IS NULL`, `fit_score >= $1`, `portal_status IN ('open', 'unknown')`];
+      const conds = [
+        `archived_at IS NULL`,
+        `fit_score >= $1`,
+        `portal_status IN ('open', 'unknown')`,
+        `(bid_deadline_utc IS NULL OR bid_deadline_utc >= NOW())`,
+      ];
       if (plan.country !== "ALL") {
         params.push(plan.country);
         conds.push(`country = $${params.length}`);
@@ -2073,7 +2108,7 @@ export async function runPetCopilotTurn(input: {
       if (b && !b.rfp) b.rfp = { id: r.id, title: r.title, fit_score: r.fit_score };
     }
     for (const r of socRows.rows) {
-      const resolvedCompany = guessCompanyFromPost(r.author_headline, r.author_company, r.post_text) || r.author_company || "";
+      const resolvedCompany = guessCompanyFromPost(r.author_company, r.author_headline, r.author) || r.author_company || "";
       const b = ensure(resolvedCompany);
       if (b && !b.social) b.social = { id: r.post_id, snippet: r.post_text.slice(0, 120) };
     }
@@ -2750,7 +2785,7 @@ If the user spoke Hinglish, reply in clear Hinglish; otherwise clear English. Ne
               },
               {
                 role: "human",
-                content: `Question: ${question}\n\n${evidenceText || "No direct workspace records matched; answer from verified GTM OS capabilities and suggest useful slash commands (/today, /linkedin, /unclaimed, /rfps, /cross, /tour)."}`,
+                content: `Question: ${question.slice(0, 1000)}\n\n${evidenceText.slice(0, 4200) || "No direct workspace records matched; answer from verified GTM OS capabilities and suggest useful slash commands (/today, /linkedin, /unclaimed, /rfps, /cross, /tour)."}`,
               },
             ]);
             modelUsed = cfg.model || fastModel;
@@ -2831,8 +2866,8 @@ export async function executePetProposedAction(input: {
             company,
             status: "claimed",
             cooldownDays: 14,
-            sourceEntityType: args.sourceEntityType ?? null,
-            sourceEntityId: args.sourceEntityId ?? null,
+            ...(args.sourceEntityType ? { sourceEntityType: String(args.sourceEntityType) } : {}),
+            ...(args.sourceEntityId ? { sourceEntityId: String(args.sourceEntityId) } : {}),
             note: String(args.note ?? "Claimed via MeshDefend Pet Copilot"),
           },
         });
@@ -2873,7 +2908,8 @@ export async function executePetProposedAction(input: {
       const title = String(args.title ?? "Follow-up").trim().slice(0, 200);
       const company = String(args.company ?? "").trim().slice(0, 160);
       const note = String(args.note ?? "").trim().slice(0, 1000);
-      const dueInDays = Math.max(0, Math.min(365, Number(args.dueInDays ?? 2) || 2));
+      const parsedDueDays = Number(args.dueInDays);
+      const dueInDays = Number.isFinite(parsedDueDays) ? Math.max(0, Math.min(365, Math.round(parsedDueDays))) : 2;
       const existing = await pool.query<{ id: string }>(
         `SELECT id::text
            FROM personal_follow_ups

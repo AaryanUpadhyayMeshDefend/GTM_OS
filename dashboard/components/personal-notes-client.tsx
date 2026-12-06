@@ -261,7 +261,7 @@ export function PersonalNotesClient() {
       if (!targetNoteId && typeof window !== "undefined") {
         targetNoteId = new URLSearchParams(window.location.search).get("noteId") || undefined;
       }
-      void loadList({ selectId: targetNoteId, silent: true });
+      void flushPendingSave().then(() => loadList({ selectId: targetNoteId, silent: true }));
     };
 
     window.addEventListener("meshdefend:personal-notes-refresh", onPetRefresh);

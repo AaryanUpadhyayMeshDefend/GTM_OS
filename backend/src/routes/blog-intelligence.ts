@@ -187,7 +187,13 @@ export async function handleBlogIntelligence(
     const filter = url.searchParams.get("filter") || "all";
     const savedScope = url.searchParams.get("savedScope")?.trim().toLowerCase() === "my" ? "my" : "team";
     const summaryOnly = url.searchParams.get("summaryOnly") === "1";
-    const limit = Math.min(Number.parseInt(url.searchParams.get("limit") || "2000", 10), 5000);
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") || "2000", 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(parsedLimit, 5000)) : 2000;
+    const pinIds = (url.searchParams.get("pin_ids") || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 12);
 
     if (pool) {
       try {
@@ -221,8 +227,13 @@ export async function handleBlogIntelligence(
         const params: any[] = [lookbackDays, ownerOid];
         const conditions: string[] = [];
 
-        // Dynamic lookback window configured in Knowledge Brain
-        conditions.push(`a.published_at >= NOW() - make_interval(days => $1::int)`);
+        // Dynamic lookback window configured in Knowledge Brain (pinned articles bypass window clip)
+        if (pinIds.length > 0) {
+          params.push(pinIds);
+          conditions.push(`(a.published_at >= NOW() - make_interval(days => $1::int) OR a.id = ANY($${params.length}::text[]))`);
+        } else {
+          conditions.push(`a.published_at >= NOW() - make_interval(days => $1::int)`);
+        }
 
         if (filter === "saved") {
           if (savedScope === "my") {
@@ -246,7 +257,11 @@ export async function handleBlogIntelligence(
           query += ` WHERE ` + conditions.join(" AND ");
         }
 
-        query += ` ORDER BY a.published_at DESC LIMIT ${limit}`;
+        const pinOrder = pinIds.length > 0
+          ? `CASE WHEN a.id = ANY($${params.push(pinIds)}::text[]) THEN 0 ELSE 1 END ASC, `
+          : "";
+        params.push(limit);
+        query += ` ORDER BY ${pinOrder}a.published_at DESC LIMIT $${params.length}::int`;
         const result = await pool.query(query, params);
         return sendJson(response, 200, {
           savedScope,
@@ -960,7 +975,11 @@ export async function handleBlogIntelligence(
     if (pool && draftIds.length > 0) {
       try {
         const draftRes = await pool.query(
-          `SELECT title, markdown_content, updated_at FROM blog_drafts WHERE id = ANY($1) AND author_oid = $2 ORDER BY updated_at DESC`,
+          `SELECT title, markdown_content, updated_at
+             FROM blog_drafts
+            WHERE id = ANY($1)
+              AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')
+            ORDER BY updated_at DESC`,
           [draftIds, ownerOid]
         );
         for (const row of draftRes.rows) {
@@ -1045,7 +1064,11 @@ export async function handleBlogIntelligence(
     if (pool && selectedDraftIds.length > 0) {
       try {
         const dRes = await pool.query(
-          `SELECT id, title, markdown_content FROM blog_drafts WHERE id = ANY($1) AND author_oid = $2 ORDER BY updated_at DESC`,
+          `SELECT id, title, markdown_content
+             FROM blog_drafts
+            WHERE id = ANY($1)
+              AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')
+            ORDER BY updated_at DESC`,
           [selectedDraftIds, ownerOid]
         );
         for (const row of dRes.rows) {

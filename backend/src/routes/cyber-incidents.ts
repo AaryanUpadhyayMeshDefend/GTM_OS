@@ -605,6 +605,18 @@ export async function handleCyberIncidents(
       maxLimit: 500,
       defaultLimit: 120,
     });
+    const pinIds =
+      offset === 0
+        ? (url.searchParams.get("pin_ids") || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 12)
+        : [];
+    const pinOrderPrefix =
+      pinIds.length > 0
+        ? `CASE WHEN ci.id = ANY($${params.push(pinIds)}::text[]) THEN 0 ELSE 1 END ASC, `
+        : "";
     params.push(limit, offset);
     const limitIdx = params.length - 1;
     const offsetIdx = params.length;
@@ -613,7 +625,7 @@ export async function handleCyberIncidents(
       `SELECT ${INCIDENT_SELECT_FIELDS}, count(*) OVER()::int AS _total_count
        FROM cyber_incidents ci
        WHERE ${conditions.join(" AND ")}
-       ORDER BY ${resolveOrderByClause()}
+       ORDER BY ${pinOrderPrefix}${resolveOrderByClause()}
        LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
       params,
     );

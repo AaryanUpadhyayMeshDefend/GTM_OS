@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
 import { ApiError, readJson, sendJson } from "../http/json.js";
+import { assertRole, type ActorContext } from "../lib/team-rbac.js";
 import { getTejasDraftReadiness } from "../lib/agents/draft-readiness.js";
 import { modelFor } from "../lib/llm.js";
 import { buildTejasFineTuneJsonl } from "../lib/training/finetune-pipeline.js";
@@ -25,7 +26,15 @@ const draftReviewSchema = z.object({
 });
 
 
-export async function handleFounderHub(request: IncomingMessage, response: ServerResponse, url: URL, ownerOid: string, pool: Pool | undefined, boss: PgBoss | undefined) {
+export async function handleFounderHub(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  ownerOid: string,
+  pool: Pool | undefined,
+  boss: PgBoss | undefined,
+  actor?: ActorContext,
+) {
  const founderHubBase = "/api/founder-hub";
     if (request.method === "POST" && url.pathname === `${founderHubBase}/sync`) {
       if (!pool || !boss) throw new ApiError(503, "PostgreSQL, Apify, and the LinkedIn worker must be configured before starting a corpus sync.");
@@ -103,7 +112,7 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
         knowledgeChunks: draftReadiness.knowledgeChunks,
         voiceRuleChunks: draftReadiness.voiceRuleChunks,
         voiceModel: modelFor("voice"),
-        approvedStyleEdits: Number((await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM generated_drafts WHERE owner_oid=$1 AND status='approved' AND use_as_style=true AND edited_text IS NOT NULL", [ownerOid])).rows[0]?.count ?? 0),
+        approvedStyleEdits: Number((await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM generated_drafts WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND status='approved' AND use_as_style=true AND edited_text IS NOT NULL", [ownerOid])).rows[0]?.count ?? 0),
         learningMode: "retrieval",
         indexing: (await pool.query("SELECT count(*)::int AS pending,count(*) FILTER(WHERE last_error IS NOT NULL)::int AS retrying FROM linkedin_corpus_index_queue")).rows[0],
         embeddingConfigured: draftReadiness.embeddingConfigured,
@@ -280,6 +289,9 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
       }
 
       const data = parsed.data;
+      if (data.approve && actor) {
+        assertRole(actor, ["admin", "approver"], "Only admins or approvers can approve LinkedIn drafts directly.");
+      }
       const nextStatus = data.approve ? "approved" : "pending_review";
       const nextTitle = data.title.trim() || data.text.split(/\r?\n/)[0]?.trim().slice(0, 120) || "LinkedIn Draft";
       const sourceUrns = Array.from(new Set(data.sourceUrns ?? []));
@@ -477,9 +489,10 @@ export async function handleFounderHub(request: IncomingMessage, response: Serve
             note: string;
             post_payload: Record<string, unknown> | null;
           }>(
-            `SELECT post_id, note, post_payload
+            `SELECT DISTINCT ON (post_id) post_id, note, post_payload
              FROM social_linkedin_saved_posts
-             WHERE owner_oid = $1 AND post_id = ANY($2::text[])`,
+             WHERE (owner_oid = $1 OR COALESCE(visibility, 'team') = 'team') AND post_id = ANY($2::text[])
+             ORDER BY post_id, (owner_oid = $1) DESC, saved_at DESC`,
             [ownerOid, referencePostIds],
           );
           for (const row of savedRows.rows) {

@@ -1,9 +1,11 @@
 import { ChatOpenAI } from "@langchain/openai";
 import {
   chatClientConfig,
-  invokeWithGroqCooldown,
+  extractModelTextContent,
   modelFor,
   normalizeChatRateLimitError,
+  resolveGroqEnrichModels,
+  runWithGroqPool,
   stripReasoningBlocks,
   trimChatHistoryForBudget,
 } from "../lib/llm.js";
@@ -153,32 +155,29 @@ Text (${rawPad.length} chars):
 ${draftText}`.slice(0, Math.max(3_200, MAX_TOTAL_INPUT_CHARS - historyChars));
 
   const isGroq = config.baseURL.includes("api.groq.com");
-  const client = new ChatOpenAI({
-    model,
-    temperature: 0.25,
-    maxTokens: isGroq ? 750 : 900,
-    apiKey: config.apiKey,
-    configuration: { baseURL: config.baseURL },
-    timeout: 45_000,
-    maxRetries: 1,
-  });
-
-  try {
-    const response = isGroq
-      ? await invokeWithGroqCooldown(() => client.invoke([["system", systemPrompt], ...langchainHistory]))
-      : await client.invoke([["system", systemPrompt], ...langchainHistory]);
-
-    const rawReply =
-      typeof response.content === "string"
-        ? response.content
-        : Array.isArray(response.content)
-          ? response.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
-          : String(response.content ?? "");
-
+  const invokeAssistant = async (cfg: { apiKey: string; baseURL: string; model: string }) => {
+    const isQwen = cfg.model.toLowerCase().includes("qwen");
+    const client = new ChatOpenAI({
+      model: cfg.model,
+      temperature: 0.25,
+      maxTokens: cfg.baseURL.includes("api.groq.com") ? (isQwen ? 750 : 900) : 900,
+      apiKey: cfg.apiKey,
+      configuration: { baseURL: cfg.baseURL },
+      timeout: 45_000,
+      maxRetries: cfg.baseURL.includes("api.groq.com") ? 0 : 1,
+    });
+    const response = await client.invoke([["system", systemPrompt], ...langchainHistory]);
+    const rawReply = extractModelTextContent(response.content);
     return {
       reply: stripReasoningBlocks(rawReply) || "I could not generate a reply for that question. Try rephrasing.",
-      model,
+      model: cfg.model,
     };
+  };
+
+  try {
+    return isGroq
+      ? await runWithGroqPool({ model, fallbackModels: resolveGroqEnrichModels() }, invokeAssistant)
+      : await invokeAssistant({ ...config, model });
   } catch (err) {
     throw normalizeChatRateLimitError(err);
   }

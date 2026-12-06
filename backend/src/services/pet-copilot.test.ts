@@ -6,7 +6,7 @@ import {
   scoreLinkedinApproachability,
   type ApproachableLinkedinHit,
 } from "./pet-approachability.js";
-import { classifyPetIntentDeterministic, normalizePetText, sanitizeNavigatePath } from "./pet-copilot.js";
+import { classifyPetIntentDeterministic, executePetProposedAction, normalizePetText, sanitizeNavigatePath } from "./pet-copilot.js";
 
 test("scoreLinkedinApproachability prioritizes buyer recovery pain over competitor webinars", () => {
   const buyerPain = scoreLinkedinApproachability({
@@ -332,4 +332,72 @@ test("classifyPetIntentDeterministic respects active open entityContext for 'thi
   assert.ok(incExplain);
   assert.equal(incExplain.tool, "general_rag");
   assert.equal(incExplain.company, "Metro Transit Authority");
+});
+
+test("Pet Copilot extracts severityFilter cleanly, avoids hijacking informational message queries, and keeps dueInDays=0 / nullable claim lock fields", async () => {
+  const critInc = classifyPetIntentDeterministic("show critical ransomware incidents in US", "/");
+  assert.ok(critInc);
+  assert.equal(critInc.tool, "incidents_search");
+  assert.equal(critInc.severityFilter, "critical");
+  assert.equal(critInc.country, "US");
+  assert.equal(critInc.query, "ransomware");
+
+  const infoQuestion = classifyPetIntentDeterministic("explain the warning message", "/cyber-incidents");
+  assert.equal(infoQuestion, null);
+
+  const incWarningQuestion = classifyPetIntentDeterministic("explain the warning message in this incident", "/cyber-incidents");
+  assert.notEqual(incWarningQuestion?.tool, "draft_outreach");
+
+  const dmIntent = classifyPetIntentDeterministic("Draft comment & DM for #1", "/social-intelligence");
+  assert.ok(dmIntent);
+  assert.equal(dmIntent.tool, "draft_outreach");
+
+  const fuQueries: Array<{ sql: string; params: unknown[] }> = [];
+  const mockPool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      fuQueries.push({ sql, params });
+      if (sql.includes("FROM account_outreach_locks")) return { rows: [], rowCount: 0 };
+      if (sql.includes("INSERT INTO account_outreach_locks")) {
+        return {
+          rows: [{ id: "lock-1", normalized_company: "acme", cooldown_until: "2026-12-20T00:00:00Z" }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("FROM personal_follow_ups")) return { rows: [], rowCount: 0 };
+      if (sql.includes("INSERT INTO personal_follow_ups")) {
+        return { rows: [{ id: "fu-0" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  const actor = {
+    oid: "rep-1",
+    name: "Rep",
+    email: "rep@meshdefend.ai",
+    department: "GTM",
+    roles: ["member" as const],
+  };
+
+  const claimed = await executePetProposedAction({
+    pool: mockPool as any,
+    boss: undefined,
+    actor,
+    kind: "claim_outreach_lock",
+    args: { company: "Acme Corp", sourceEntityType: null, sourceEntityId: null },
+  });
+  assert.match(claimed.summary, /Acme Corp/i);
+
+  await executePetProposedAction({
+    pool: mockPool as any,
+    boss: undefined,
+    actor,
+    kind: "create_personal_followup",
+    args: { title: "Call today", company: "Acme Corp", dueInDays: 0 },
+  });
+  const insFu = fuQueries.find((q) => q.sql.includes("INSERT INTO personal_follow_ups"));
+  assert.ok(insFu);
+  const dueIso = String(insFu.params[insFu.params.length - 1]);
+  const deltaHours = Math.abs(new Date(dueIso).getTime() - Date.now()) / 3600_000;
+  assert.ok(deltaHours < 1, `Expected dueInDays=0 to schedule immediately, got deltaHours=${deltaHours}`);
 });

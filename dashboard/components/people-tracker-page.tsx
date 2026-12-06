@@ -236,7 +236,16 @@ export function PeopleTrackerPage({ user }: { user: CurrentUser }) {
     if (excluded.trim()) params.set("exclude", excluded.trim());
     const rawPins =
       pinIdsParam ??
-      (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("highlight") || "" : "");
+      (typeof window !== "undefined"
+        ? (() => {
+            const sp = new URLSearchParams(window.location.search);
+            return Array.from(
+              new Set([sp.get("postId") || "", ...(sp.get("highlight") || "").split(",")].map((s) => s.trim()).filter(Boolean)),
+            )
+              .slice(0, 12)
+              .join(",");
+          })()
+        : "");
     if (rawPins.trim() && offset === 0) params.set("pin_ids", rawPins.trim());
     return `posts?${params.toString()}`;
   }
@@ -298,33 +307,37 @@ export function PeopleTrackerPage({ user }: { user: CurrentUser }) {
 
   usePetUrlSync((sp) => {
     const q = (sp.get("q") || "").trim();
+    const postIdParam = (sp.get("postId") || "").trim();
     const hl = (sp.get("highlight") || "").trim();
+    const pinList = Array.from(
+      new Set([postIdParam, ...hl.split(",")].map((s) => s.trim()).filter(Boolean)),
+    ).slice(0, 12);
     if (q) {
       setKeyword(q);
-    } else if (hl) {
+    } else if (pinList.length > 0) {
       setKeyword("");
       setFromDate("");
       setToDate("");
       setSelectedTargetIds(null);
+      setExcludeKeyword("");
+      setAppliedExcludeKeyword("");
     }
-    if (hl) {
-      const hlIds = hl.split(",").map((s) => s.trim()).filter(Boolean);
+    if (pinList.length > 0) {
       setCurrentPage(1);
-      if (hlIds.length > 0) {
-        setExpandedIds((prev) => new Set([...prev, hlIds[0]]));
-        const missing = hlIds.some((id) => !allActivities.some((a) => a.id === id));
-        if (missing && allActivities.length > 0) {
-          void trackerRequest<{ posts: TrackedActivity[]; nextOffset: number; total: number; hasMore: boolean }>(
-            postsPath(0, appliedExcludeKeyword, hl),
-          )
-            .then((postData) => {
-              setAllActivities(postData.posts);
-              setNextPostOffset(postData.nextOffset);
-              setTotalStoredPosts(postData.total);
-              setHasMorePosts(postData.hasMore);
-            })
-            .catch(() => {});
-        }
+      const expandTarget = postIdParam || pinList[0];
+      setExpandedIds((prev) => new Set([...prev, expandTarget]));
+      const missing = pinList.some((id) => !allActivities.some((a) => a.id === id));
+      if (missing) {
+        void trackerRequest<{ posts: TrackedActivity[]; nextOffset: number; total: number; hasMore: boolean }>(
+          postsPath(0, "", pinList.join(",")),
+        )
+          .then((postData) => {
+            setAllActivities(postData.posts);
+            setNextPostOffset(postData.nextOffset);
+            setTotalStoredPosts(postData.total);
+            setHasMorePosts(postData.hasMore);
+          })
+          .catch(() => {});
       }
     }
   });

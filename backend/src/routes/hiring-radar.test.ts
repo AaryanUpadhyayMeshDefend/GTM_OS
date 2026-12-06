@@ -201,3 +201,77 @@ test("GET /api/hiring-radar?signalKind=active_openings filters out historical ex
   assert.ok(feedQ);
   assert.ok(feedQ.sql.includes("hs.signal_kind IN ('job_listing', 'career_page_job', 'linkedin_hiring_post', 'x_hiring_post')"));
 });
+
+test("GET /api/hiring-radar supports sort=relevance and pin_ids ordering at offset 0", async () => {
+  const { pool, queries } = makeMockPool();
+  const pinId = "11111111-1111-1111-1111-111111111111";
+  const { req, url } = makeReq("GET", `/api/hiring-radar?sort=relevance&pin_ids=${pinId}&offset=0`);
+  const { res, getStatus } = makeRes();
+
+  await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+  assert.equal(getStatus(), 200);
+  const feedQ = queries.find((q) => q.sql.includes("FROM hiring_signals hs"));
+  assert.ok(feedQ);
+  assert.ok(feedQ.sql.includes("hs.relevance_score DESC"));
+  assert.ok(feedQ.sql.includes("CASE WHEN hs.id = ANY("));
+  assert.ok(feedQ.params.some((p) => Array.isArray(p) && p.includes(pinId)));
+});
+
+test("GET /api/hiring-radar/:id handles 200 match, 400 invalid UUID, and 404 missing", async () => {
+  const captureRes = () => {
+    let body = "";
+    const headers: Record<string, string> = {};
+    const res: any = {
+      statusCode: 200,
+      writeHead(status: number, hdrs?: Record<string, string>) {
+        res.statusCode = status;
+        if (hdrs) Object.assign(headers, hdrs);
+      },
+      setHeader(k: string, v: string) {
+        headers[k.toLowerCase()] = String(v);
+      },
+      end(chunk?: string) {
+        if (chunk) body += chunk;
+      },
+    };
+    return { res, getStatus: () => res.statusCode, getJson: () => (body ? JSON.parse(body) : null) };
+  };
+
+  // 200 on matching signal
+  {
+    const { pool } = makeMockPool();
+    const { req, url } = makeReq("GET", "/api/hiring-radar/11111111-1111-1111-1111-111111111111");
+    const { res, getStatus, getJson } = captureRes();
+    await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+    assert.equal(getStatus(), 200);
+    assert.equal(getJson()?.signal?.id, "11111111-1111-1111-1111-111111111111");
+  }
+
+  // 400 on invalid UUID
+  {
+    const { pool } = makeMockPool();
+    const { req, url } = makeReq("GET", "/api/hiring-radar/not-a-uuid");
+    const { res, getStatus } = captureRes();
+    let caughtStatus: number | undefined;
+    try {
+      await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+    } catch (err: any) {
+      caughtStatus = err?.status;
+    }
+    assert.equal(caughtStatus ?? getStatus(), 400);
+  }
+
+  // 404 when no row exists
+  {
+    const emptyPool = { query: async () => ({ rows: [], rowCount: 0 }) } as any;
+    const { req, url } = makeReq("GET", "/api/hiring-radar/22222222-2222-2222-2222-222222222222");
+    const { res, getStatus } = captureRes();
+    let caughtStatus: number | undefined;
+    try {
+      await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool: emptyPool });
+    } catch (err: any) {
+      caughtStatus = err?.status;
+    }
+    assert.equal(caughtStatus ?? getStatus(), 404);
+  }
+});

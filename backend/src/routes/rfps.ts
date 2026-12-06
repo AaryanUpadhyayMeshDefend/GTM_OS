@@ -882,17 +882,31 @@ export async function handleRfpRoutes(input: {
     await seedSourcesFn(db).catch(() => {});
 
     const { conditions, params, limit, offset, deadline } = buildListFilters(url, { defaultLimit: 100, maxLimit: 500 });
+    const pinIds =
+      offset === 0
+        ? (url.searchParams.get("pin_ids") ?? "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => UUID_RE.test(s))
+            .slice(0, 12)
+        : [];
+    const pinOrderSql =
+      pinIds.length > 0
+        ? `CASE WHEN o.id = ANY($${params.push(pinIds)}::uuid[]) THEN 0 ELSE 1 END ASC,`
+        : "";
     params.push(limit, offset);
     const limitIdx = params.length - 1;
     const offsetIdx = params.length;
 
     const orderByClause =
       deadline === "3D" || deadline === "7D" || deadline === "14D" || deadline === "30D"
-        ? `CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
+        ? `${pinOrderSql}
+           CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
            o.bid_deadline_utc ASC NULLS LAST,
            o.fit_score DESC,
            o.updated_at DESC`
-        : `CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
+        : `${pinOrderSql}
+           CASE WHEN ${effectivePortalStatusSql("o")} = 'deadline_passed' OR o.portal_status = 'cancelled' THEN 1 ELSE 0 END ASC,
            o.fit_score DESC,
            o.bid_deadline_utc ASC NULLS LAST,
            o.updated_at DESC`;

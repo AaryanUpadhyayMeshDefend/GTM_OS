@@ -240,8 +240,15 @@ export function CyberIncidentsClient() {
       petUrlSkipFirstRef.current = false;
       if (!sp.get("highlight") && !sp.get("id")) return;
     }
+    const hlParam = sp.get("highlight");
+    const idParam = sp.get("id");
+    const hasSpotlight = Boolean(hlParam || idParam);
     const t = sp.get("tab") as ActiveSubTab | null;
-    if (t && ["incidents", "saved", "vulns", "reports", "sources"].includes(t)) setSubTab(t);
+    if (t && ["incidents", "saved", "vulns", "reports", "sources"].includes(t)) {
+      setSubTab(t);
+    } else if (hasSpotlight && !t) {
+      setSubTab("incidents");
+    }
     const v = sp.get("view") as QueueView | null;
     if (v && ["qualified", "outreach_ready", "research", "monitor_deferred", "recent_updates", "all", "archived"].includes(v)) {
       setQueueView(v);
@@ -249,12 +256,66 @@ export function CyberIncidentsClient() {
     if (sp.get("q") !== null) {
       setSearchQuery(sp.get("q") || "");
       setDebouncedSearch(sp.get("q") || "");
-    } else if (sp.get("highlight")) {
+    } else if (hasSpotlight) {
       setSearchQuery("");
       setDebouncedSearch("");
     }
-    if (sp.get("country")) setCountry(sp.get("country")!);
-    if (sp.get("id")) setSelectedId(sp.get("id")!);
+    const cParam = sp.get("country");
+    const relParam = sp.get("relevance");
+    const recParam = sp.get("recovery");
+    const indParam = sp.get("industry");
+    const impParam = sp.get("impact");
+    const prioParam = sp.get("priority");
+    const actParam = sp.get("action");
+    const ownParam = sp.get("owner");
+    const tmParam = sp.get("time") as "all" | "24h" | "7d" | "30d" | "30-90" | "90-180" | "180+" | "custom" | null;
+    const fromParam = sp.get("from");
+    const toParam = sp.get("to");
+    const sortParam = sp.get("sort");
+
+    if (cParam) setCountry(cParam);
+    else if (hasSpotlight) setCountry("ALL");
+
+    if (relParam) setRelevanceFilter(relParam);
+    else if (hasSpotlight) setRelevanceFilter("ALL");
+
+    if (recParam) setRecoveryFilter(recParam);
+    else if (hasSpotlight) setRecoveryFilter("ALL");
+
+    if (indParam) setIndustryFilter(indParam);
+    else if (hasSpotlight) setIndustryFilter("all");
+
+    if (impParam) setImpactFilter(impParam);
+    else if (hasSpotlight) setImpactFilter("ALL");
+
+    if (prioParam) setPriorityFilter(prioParam);
+    else if (hasSpotlight) setPriorityFilter("ALL");
+
+    if (actParam) setActionFilter(actParam);
+    else if (hasSpotlight) setActionFilter("ALL");
+
+    if (ownParam) setOwnerFilter(ownParam);
+    else if (hasSpotlight) setOwnerFilter("ALL");
+
+    if (tmParam && ["all", "24h", "7d", "30d", "30-90", "90-180", "180+", "custom"].includes(tmParam)) {
+      setTimeMode(tmParam);
+    } else if (hasSpotlight) {
+      setTimeMode("all");
+    }
+
+    if (fromParam !== null) setFromDate(fromParam);
+    else if (hasSpotlight) setFromDate("");
+
+    if (toParam !== null) setToDate(toParam);
+    else if (hasSpotlight) setToDate("");
+
+    if (sortParam) setSortOrder(sortParam);
+    if (hasSpotlight) {
+      setEventFilter("ALL");
+      setCurrentPage(1);
+      setPageJumpInput("1");
+    }
+    if (idParam) setSelectedId(idParam);
   });
 
   const toggleAutoRefreshBrief = useCallback(() => {
@@ -437,6 +498,17 @@ export function CyberIncidentsClient() {
     if (ownerFilter !== "ALL") qs.set("owner", ownerFilter);
     if (eventFilter !== "ALL") qs.set("event", eventFilter);
     if (debouncedSearch) qs.set("q", debouncedSearch);
+    if (currentPage === 1 && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const pinIds = Array.from(
+        new Set(
+          [sp.get("id") || "", ...(sp.get("highlight") || "").split(",")]
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      ).slice(0, 12);
+      if (pinIds.length > 0) qs.set("pin_ids", pinIds.join(","));
+    }
     return qs;
   }, [
     currentPage,
@@ -461,9 +533,11 @@ export function CyberIncidentsClient() {
   ]);
 
   const hasLoadedOnceRef = useRef(false);
+  const loadSeqRef = useRef(0);
   const [filtering, setFiltering] = useState(false);
 
   const loadData = useCallback(async (opts?: { silent?: boolean }) => {
+    const seq = ++loadSeqRef.current;
     if (!opts?.silent) {
       if (!hasLoadedOnceRef.current) setLoading(true);
       else setFiltering(true);
@@ -475,6 +549,7 @@ export function CyberIncidentsClient() {
           apiFetch<{ sources: RegistrySource[] }>("/api/cyber-incidents/sources"),
           apiFetch<{ runs: PipelineRun[] }>("/api/cyber-incidents/runs"),
         ]);
+        if (seq !== loadSeqRef.current) return;
         setSources(srcRes.sources ?? []);
         setRuns(runsRes.runs ?? []);
         hasLoadedOnceRef.current = true;
@@ -487,17 +562,21 @@ export function CyberIncidentsClient() {
         totalCount: number;
         telemetry: IncidentTelemetry;
       }>(`/api/cyber-incidents?${qs.toString()}`);
+      if (seq !== loadSeqRef.current) return;
       setIncidents(feedRes.incidents ?? []);
       setTotalCount(feedRes.totalCount ?? 0);
       setTelemetry(feedRes.telemetry);
       hasLoadedOnceRef.current = true;
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       if (!opts?.silent) {
         setLoadError(err instanceof Error ? err.message : "Failed to load Cyber Incidents.");
       }
     } finally {
-      setLoading(false);
-      setFiltering(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setFiltering(false);
+      }
     }
   }, [subTab, buildFeedParams]);
 
@@ -1542,7 +1621,16 @@ export function CyberIncidentsClient() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-                      {incidents.map((inc, idx) => {
+                      {(() => {
+                        const hlSet = petCtx?.highlightedIds;
+                        const orderedIncidents =
+                          hlSet && hlSet.size > 0
+                            ? [
+                                ...incidents.filter((i) => hlSet.has(i.id)),
+                                ...incidents.filter((i) => !hlSet.has(i.id)),
+                              ]
+                            : incidents;
+                        return orderedIncidents.map((inc, idx) => {
                         const isSelected = selectedId === inc.id;
                         const actionKey = (inc.recommended_next_action || "UNCLASSIFIED") as keyof typeof ACTION_META;
                         const actionMeta = ACTION_META[actionKey] ?? ACTION_META.INVESTIGATE;
@@ -1634,12 +1722,12 @@ export function CyberIncidentsClient() {
                                 type="button"
                                 onClick={() => openIncident(inc.id)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "ArrowDown" && incidents[idx + 1]) {
+                                  if (e.key === "ArrowDown" && orderedIncidents[idx + 1]) {
                                     e.preventDefault();
-                                    rowRefs.current.get(incidents[idx + 1].id)?.focus();
-                                  } else if (e.key === "ArrowUp" && incidents[idx - 1]) {
+                                    rowRefs.current.get(orderedIncidents[idx + 1].id)?.focus();
+                                  } else if (e.key === "ArrowUp" && orderedIncidents[idx - 1]) {
                                     e.preventDefault();
-                                    rowRefs.current.get(incidents[idx - 1].id)?.focus();
+                                    rowRefs.current.get(orderedIncidents[idx - 1].id)?.focus();
                                   }
                                 }}
                                 className="group block w-full rounded text-left outline-none focus:outline-none focus-visible:outline-none"
@@ -1746,7 +1834,8 @@ export function CyberIncidentsClient() {
                             </td>
                           </tr>
                         );
-                      })}
+                      });
+                      })()}
                     </tbody>
                   </table>
               </div>

@@ -11,6 +11,7 @@ import {
   type HiringSeniorityTier,
 } from "../lib/hiring-taxonomy.js";
 import {
+  extractModelTextContent,
   isChatModelConfigured,
   modelFor,
   parseGroqJsonObjectPayload,
@@ -322,7 +323,7 @@ async function defaultLlmVerifyBatch(
           ],
           ["human", JSON.stringify({ items: chunk })],
         ]);
-        const text = typeof msg.content === "string" ? msg.content : String(msg.content ?? "");
+        const text = extractModelTextContent(msg.content);
         return LlmBatchSchema.parse(parseGroqJsonObjectPayload(text));
       });
 

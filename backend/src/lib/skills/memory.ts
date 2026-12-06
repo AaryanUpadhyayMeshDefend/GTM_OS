@@ -41,14 +41,14 @@ export async function privateStoryEvidence(pool:Pool,owner:string,runId?:string,
     : await pool.query<{ slug: string; title: string; category: string; trust_tier: string; content_markdown: string; version: number }>(
         `SELECT slug, title, category, trust_tier, content_markdown, version
            FROM workspace_knowledge_docs
-          WHERE owner_oid = $1
+          WHERE (owner_oid = $1 OR owner_oid = $3)
             AND is_active = true
             AND slug <> 'story-bank'
             AND category IN ('founder_story', 'case_study', 'approved_claims', 'company_product')
             AND ($2::uuid IS NULL OR author_profile_id IS NULL OR author_profile_id = $2::uuid)
-          ORDER BY updated_at DESC
+          ORDER BY (owner_oid = $1) DESC, updated_at DESC
           LIMIT 12`,
-        [owner, authorProfileId ?? null],
+        [brandOwner, authorProfileId ?? null, owner],
       )
       .then((r) => r.rows.filter((row) => typeof row.slug === "string" && typeof row.content_markdown === "string"))
       .catch(() => []);
@@ -80,5 +80,6 @@ export async function privateStoryEvidence(pool:Pool,owner:string,runId?:string,
 
 export async function relevantKnowledge(pool:Pool,query:string,limit=8,ownerOid?:string) {
   if (!query.trim()) return [];
-  return (await pool.query("SELECT id::text,source_file,claim_type,left(content,1600) AS content,metadata FROM tejas_knowledge_base WHERE claim_type<>'voice_rule' AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' = COALESCE($3, metadata->>'owner_oid')) ORDER BY ts_rank(to_tsvector('english',content),"+textSearchQuery("$1")+") DESC,updated_at DESC LIMIT $2",[query,limit,ownerOid ?? null])).rows;
+  const brandOwner = ownerOid ? resolveSharedBrandOwner(ownerOid) : null;
+  return (await pool.query("SELECT id::text,source_file,claim_type,left(content,1600) AS content,metadata FROM tejas_knowledge_base WHERE claim_type<>'voice_rule' AND ($3::text IS NULL OR metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' IN ($3, $4)) ORDER BY ts_rank(to_tsvector('english',content),"+textSearchQuery("$1")+") DESC,updated_at DESC LIMIT $2",[query,limit,brandOwner,ownerOid ?? null])).rows;
 }

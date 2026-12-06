@@ -226,3 +226,92 @@ test("POST /api/founder-hub/chat validates messages and chatWithLinkedInAssistan
     if (prevKey !== undefined) process.env.GROQ_API_KEY = prevKey;
   }
 });
+
+test("POST /api/founder-hub/manual-drafts blocks member self-approval and chat loads team-visible saved posts", async () => {
+  const memberActor = {
+    oid: "member-1",
+    name: "Member",
+    email: "member@meshdefend.ai",
+    department: "GTM",
+    roles: ["member" as const],
+  };
+  const approverActor = {
+    ...memberActor,
+    oid: "approver-1",
+    roles: ["approver" as const],
+  };
+  const fakePool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes("INSERT INTO generated_drafts")) {
+        return {
+          rowCount: 1,
+          rows: [{
+            id: params[0],
+            run_id: params[1],
+            user_prompt: params[7],
+            edited_text: params[2],
+            draft_text: params[2],
+            status: params[3],
+            use_as_style: params[8],
+            author_profile_id: params[9],
+            source_urns: params[5],
+            source_urls: params[6],
+            created_at: new Date(),
+            approved_at: new Date(),
+          }],
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as any;
+
+  await assert.rejects(
+    handleFounderHub(
+      mockRequest("POST", "/api/founder-hub/manual-drafts", { text: "Direct self approve", approve: true }),
+      mockResponse(),
+      new URL("http://127.0.0.1:4100/api/founder-hub/manual-drafts"),
+      "member-1",
+      fakePool,
+      undefined,
+      memberActor,
+    ),
+    (err: unknown) => err instanceof ApiError && err.status === 403,
+  );
+
+  const okRes = mockResponse();
+  await handleFounderHub(
+    mockRequest("POST", "/api/founder-hub/manual-drafts", { text: "Approver direct approve", approve: true }),
+    okRes,
+    new URL("http://127.0.0.1:4100/api/founder-hub/manual-drafts"),
+    "approver-1",
+    fakePool,
+    undefined,
+    approverActor,
+  );
+  assert.equal(okRes.statusCode, 201);
+  assert.equal(JSON.parse(okRes.body).draft.status, "approved");
+
+  const chatQueries: string[] = [];
+  const chatPool = {
+    query: async (sql: string) => {
+      chatQueries.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+  } as any;
+  await assert.rejects(
+    handleFounderHub(
+      mockRequest("POST", "/api/founder-hub/chat", {
+        messages: [{ role: "user", content: "Draft angle" }],
+        referencePostIds: ["post-team-1"],
+      }),
+      mockResponse(),
+      new URL("http://127.0.0.1:4100/api/founder-hub/chat"),
+      "teammate-2",
+      chatPool,
+      undefined,
+    ),
+  );
+  const savedSql = chatQueries.find((q) => q.includes("FROM social_linkedin_saved_posts"));
+  assert.ok(savedSql);
+  assert.match(savedSql, /COALESCE\(visibility,\s*'team'\)\s*=\s*'team'/i);
+});

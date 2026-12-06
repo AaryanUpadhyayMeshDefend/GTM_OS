@@ -912,7 +912,12 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
               model: fallbackModel,
             },
           ];
-    const orderedLanes = readyLanes.length > 0 ? readyLanes : groqLanes;
+    const orderedLanes =
+      readyLanes.length > 0
+        ? readyLanes
+        : [...groqLanes].sort(
+            (a, b) => (groqDeepLaneBlockedUntil.get(a.laneId) ?? 0) - (groqDeepLaneBlockedUntil.get(b.laneId) ?? 0),
+          );
 
     const invokeLane = async (
       lane: { apiKey: string; baseURL: string; model: string },
@@ -930,7 +935,7 @@ ${budgetedExcerpts.map((ex, i) => `<<<UNTRUSTED_ARTICLE idx=${i} source="${ex.so
       const client = new ChatOpenAI({
         model: lane.model,
         temperature: 0,
-        maxTokens: isGroq ? 1450 : 2200,
+        maxTokens: isGroq ? (isGptOss ? 1450 : 850) : 2200,
         apiKey: lane.apiKey,
         configuration: { baseURL: lane.baseURL },
         ...(modelKwargs ? { modelKwargs } : {}),

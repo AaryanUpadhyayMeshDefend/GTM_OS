@@ -3,6 +3,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { Pool } from "pg";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
+import { ApiError } from "../http/json.js";
 import {
   chatClientConfig,
   modelFor,
@@ -188,6 +189,25 @@ export function parseSuperIntelJsonResponse(rawText: string): z.infer<typeof Sup
   });
 }
 
+function normalizeActionEntityType(
+  raw: string | null | undefined,
+  allowed: readonly string[],
+  fallback: string,
+): string {
+  const clean = String(raw ?? "").trim().toLowerCase();
+  const mapped =
+    clean === "incidents" || clean === "cyber_incident" || clean === "cyber_incidents"
+      ? "incident"
+      : clean === "blogs" || clean === "blog_article" || clean === "blog_articles"
+        ? "blog"
+        : clean === "created_blogs" || clean === "blog_draft" || clean === "blog_drafts"
+          ? "created_blog"
+          : clean === "linkedin_posts" || clean === "social" || clean === "people"
+            ? "linkedin"
+            : clean;
+  return allowed.includes(mapped) ? mapped : fallback;
+}
+
 /** Maps a flat LLM action proposal into strongly typed tool execution arguments. */
 export function buildRawArgsFromProposal(
   act: z.infer<typeof SuperIntelActionProposalSchema>,
@@ -256,13 +276,13 @@ export function buildRawArgsFromProposal(
     case "add_to_collection":
       return {
         collectionName: (act.collectionName ?? act.draftTitle ?? act.title).trim(),
-        entityType: act.entityType ?? "incident",
+        entityType: normalizeActionEntityType(act.entityType, ["incident", "blog", "linkedin", "created_blog"], "incident"),
         entityId: (act.entityId ?? act.incidentId ?? act.referenceIds?.[0] ?? "").trim(),
         note: (act.memoryAddition ?? act.reason ?? "").trim(),
       };
     case "save_workspace_item":
       return {
-        entityType: act.entityType ?? "incident",
+        entityType: normalizeActionEntityType(act.entityType, ["incident", "blog", "linkedin"], "incident"),
         entityId: (act.entityId ?? act.incidentId ?? act.referenceIds?.[0] ?? "").trim(),
         visibility: act.visibility === "private" ? "private" : "team",
         followUpDays: act.followUpDays ?? undefined,
@@ -376,8 +396,8 @@ export function validateActionArgs(tool: SuperToolName, rawArgs: unknown): Recor
         status: z.enum(["claimed", "contacted", "replied", "won", "closed"]).default("claimed"),
         cooldownDays: z.coerce.number().int().min(1).max(90).default(14),
         note: z.string().trim().max(600).optional().default(""),
-        sourceEntityType: z.string().trim().max(50).optional(),
-        sourceEntityId: z.string().trim().max(200).optional(),
+        sourceEntityType: z.string().trim().max(50).nullish().transform((v) => v ?? undefined),
+        sourceEntityId: z.string().trim().max(200).nullish().transform((v) => v ?? undefined),
       }).parse(rawArgs);
     }
     case "generate_incident_deep_brief": {
@@ -562,6 +582,7 @@ ${contextBlock}${hydratedSection}`;
 
   let usedModel = baseModel;
   let rawAnswer = "";
+  let emittedAnyDelta = false;
   await runWithGroqPool(
     {
       model: baseModel,
@@ -569,30 +590,46 @@ ${contextBlock}${hydratedSection}`;
     },
     async (cfg) => {
       usedModel = cfg.model;
+      const isGroq = cfg.baseURL.includes("api.groq.com");
+      const isQwen = cfg.model.toLowerCase().includes("qwen");
       const client = new ChatOpenAI({
         model: cfg.model,
         temperature: 0.2,
-        maxTokens: cfg.baseURL.includes("api.groq.com") ? 1700 : 2800,
+        maxTokens: isGroq ? (isQwen ? 850 : 1700) : 2800,
         apiKey: cfg.apiKey,
         configuration: { baseURL: cfg.baseURL },
         timeout: 45_000,
-        maxRetries: 1,
+        maxRetries: isGroq ? 0 : 1,
       });
 
       if (hooks?.onDelta) {
         const thinkState = { inThink: false, carry: "" };
         let accumulated = "";
-        const stream = await client.stream(messages);
-        for await (const chunk of stream) {
-          const piece = extractTextContent(chunk);
-          if (!piece) continue;
-          accumulated += piece;
-          const visible = stripThinkingStreamChunk(piece, thinkState, false);
-          if (visible) hooks.onDelta(visible);
+        try {
+          const stream = await client.stream(messages);
+          for await (const chunk of stream) {
+            const piece = extractTextContent(chunk);
+            if (!piece) continue;
+            accumulated += piece;
+            const visible = stripThinkingStreamChunk(piece, thinkState, false);
+            if (visible) {
+              emittedAnyDelta = true;
+              hooks.onDelta(visible);
+            }
+          }
+          const flushed = stripThinkingStreamChunk("", thinkState, true);
+          if (flushed) {
+            emittedAnyDelta = true;
+            hooks.onDelta(flushed);
+          }
+          rawAnswer = stripReasoningBlocks(accumulated);
+        } catch (streamErr) {
+          if (emittedAnyDelta) {
+            // Do not restart failover onto an already partially streamed SSE turn
+            throw new ApiError(502, streamErr instanceof Error ? streamErr.message : "Streaming interrupted mid-response.");
+          }
+          throw streamErr;
         }
-        const flushed = stripThinkingStreamChunk("", thinkState, true);
-        if (flushed) hooks.onDelta(flushed);
-        rawAnswer = stripReasoningBlocks(accumulated);
       } else {
         const resMsg = await client.invoke(messages);
         rawAnswer = stripReasoningBlocks(extractTextContent(resMsg));
@@ -971,15 +1008,21 @@ export async function executeSuperAction(input: {
       );
       const existing = existingRes.rows[0];
       if (existing && existing.claimed_by_oid !== ownerOid && isCooldownActive(existing.cooldown_until, existing.claim_status)) {
-        throw new Error(
+        throw new ApiError(
+          409,
           `${company} is already claimed by ${existing.claimed_by_name || "a teammate"} (${existing.claim_status}) until ${new Date(existing.cooldown_until).toLocaleDateString()}.`,
         );
       }
       const cooldownDays = Number(validated.cooldownDays || 14);
+      const claimStatus = String(validated.status || "claimed");
       const up = await pool.query<{ id: string; cooldown_until: string }>(
         `INSERT INTO account_outreach_locks (
            normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note
-         ) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5), $6, $7, $8)
+         ) VALUES (
+           $1, $2, $3, $4,
+           CASE WHEN $4 IN ('closed', 'won') THEN now() ELSE now() + make_interval(days => $5) END,
+           $6, $7, $8
+         )
          ON CONFLICT (normalized_company) DO UPDATE
            SET company_display = EXCLUDED.company_display,
                claimed_by_oid = EXCLUDED.claimed_by_oid,
@@ -994,7 +1037,7 @@ export async function executeSuperAction(input: {
           key,
           company,
           ownerOid,
-          String(validated.status || "claimed"),
+          claimStatus,
           cooldownDays,
           validated.sourceEntityType ?? null,
           validated.sourceEntityId ?? null,
@@ -1030,7 +1073,19 @@ export async function executeSuperAction(input: {
       if (!pool) throw new Error("PostgreSQL is required to update Campaign Collections.");
       let collectionId = validated.collectionId ? String(validated.collectionId) : "";
       let collectionTitle = String(validated.collectionName || "GTM Campaign");
-      if (!collectionId) {
+      if (collectionId) {
+        const foundById = await pool.query<{ id: string; name: string }>(
+          `SELECT id::text, name FROM team_collections
+            WHERE id = $1::uuid AND (visibility = 'team' OR owner_oid = $2)
+            LIMIT 1`,
+          [collectionId, ownerOid],
+        );
+        if (!foundById.rowCount) {
+          throw new ApiError(404, "Target campaign collection not found or access denied.");
+        }
+        collectionId = foundById.rows[0].id;
+        collectionTitle = foundById.rows[0].name;
+      } else {
         const found = await pool.query<{ id: string; name: string }>(
           `SELECT id::text, name FROM team_collections
             WHERE lower(name) = lower($1) AND (visibility = 'team' OR owner_oid = $2)
@@ -1112,15 +1167,54 @@ export async function executeSuperAction(input: {
           data: { entityType, entityId, visibility },
         };
       }
+      let resolvedPayload: Record<string, unknown> | null = null;
+      const postRes = await pool.query<{ payload: unknown }>(
+        `SELECT p.payload FROM social_linkedin_posts p WHERE p.post_id = $1 AND p.deleted_at IS NULL LIMIT 1`,
+        [entityId],
+      );
+      if (postRes.rowCount) {
+        resolvedPayload = (postRes.rows[0].payload ?? {}) as Record<string, unknown>;
+      } else if (entityId.startsWith("corpus-")) {
+        const corpusRes = await pool.query<{
+          id: number | string;
+          urn: string;
+          raw_text: string;
+          url: string | null;
+          posted_at: string | Date | null;
+        }>(
+          `SELECT id, urn, raw_text, url, posted_at
+             FROM linkedin_posts_corpus
+            WHERE ('corpus-' || id::text) = $1
+            LIMIT 1`,
+          [entityId],
+        );
+        if (corpusRes.rowCount) {
+          const row = corpusRes.rows[0];
+          resolvedPayload = {
+            id: entityId,
+            urn: row.urn,
+            author: "Tejas Pandit",
+            authorHeadline: "MeshDefend Founder Corpus",
+            text: row.raw_text,
+            postUrl: row.url || "",
+            postedAt: row.posted_at ? new Date(row.posted_at).toISOString() : undefined,
+            source: "linkedin_posts_corpus",
+          };
+        }
+      }
+      if (!resolvedPayload) {
+        throw new ApiError(404, "This LinkedIn post was not found or has been removed.");
+      }
       await pool.query(
         `INSERT INTO social_linkedin_saved_posts (owner_oid, post_id, post_payload, note, visibility, follow_up_at)
-         VALUES ($1, $2, COALESCE((SELECT to_jsonb(p.*) FROM social_linkedin_posts p WHERE p.post_id = $2 LIMIT 1), '{}'::jsonb), $3, $4, $5::timestamptz)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6::timestamptz)
          ON CONFLICT (owner_oid, post_id) DO UPDATE
-           SET note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE social_linkedin_saved_posts.note END,
+           SET post_payload = EXCLUDED.post_payload,
+               note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE social_linkedin_saved_posts.note END,
                visibility = EXCLUDED.visibility,
                follow_up_at = COALESCE(EXCLUDED.follow_up_at, social_linkedin_saved_posts.follow_up_at),
                updated_at = NOW()`,
-        [ownerOid, entityId, notes, visibility, followUpAt],
+        [ownerOid, entityId, JSON.stringify(resolvedPayload), notes, visibility, followUpAt],
       );
       return {
         summary: `Saved LinkedIn post (${visibility}${followUpAt ? `, follow-up in ${validated.followUpDays}d` : ""}).`,

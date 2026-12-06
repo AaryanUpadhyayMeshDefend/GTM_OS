@@ -36,7 +36,7 @@ return async (input: LinkedInPipelineState) => {
     }
     const approved = await pool.query<{ raw_text: string }>(
       `SELECT left(coalesce(edited_text,draft_text), 650) AS raw_text FROM generated_drafts
-       WHERE owner_oid=$1 AND status='approved' AND run_id<>$2::uuid
+       WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND status='approved' AND run_id<>$2::uuid
          AND ($4::uuid IS NULL OR author_profile_id IS NULL OR author_profile_id = $4::uuid)
        ORDER BY ts_rank_cd(to_tsvector('english',coalesce(edited_text,draft_text)),plainto_tsquery('english',$3)) DESC,
          approved_at DESC LIMIT 4`,

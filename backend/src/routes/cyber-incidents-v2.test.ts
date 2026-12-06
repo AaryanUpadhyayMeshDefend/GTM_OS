@@ -632,3 +632,89 @@ test("Admin can create and delete capabilities in the registry with RBAC, 409 du
     (err: any) => err instanceof ApiError && err.status === 400,
   );
 });
+
+test("POST /api/cyber-incidents/:id/claim uses single pooled tx client and releases on conflict and commit", async () => {
+  const poolSqls: string[] = [];
+  const clientSqls: string[] = [];
+  let releaseCount = 0;
+  let simulateConflict = true;
+
+  const mockPool = {
+    async query(sql: string) {
+      poolSqls.push(sql);
+      if (sql.includes("FROM cyber_incidents ci") && sql.includes("WHERE ci.id = $1")) {
+        return {
+          rows: [{
+            id: "inc-tx-1",
+            company_id: "comp-tx-1",
+            victim: "Global Logistics Inc",
+            victim_normalized: "global-logistics",
+            normalized_name: "global logistics",
+            entity_resolution_status: "resolved",
+          }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    async connect() {
+      return {
+        async query(sql: string) {
+          clientSqls.push(sql.trim());
+          if (sql.includes("FROM account_outreach_locks l") && sql.includes("FOR UPDATE")) {
+            return simulateConflict
+              ? {
+                  rows: [{
+                    id: "lock-x",
+                    claimed_by_oid: "rep-other",
+                    claimed_by_name: "Other Rep",
+                    claim_status: "claimed",
+                    cooldown_until: "2026-12-25T00:00:00.000Z",
+                  }],
+                  rowCount: 1,
+                }
+              : { rows: [], rowCount: 0 };
+          }
+          if (sql.includes("INSERT INTO account_outreach_locks")) {
+            return {
+              rows: [{
+                id: "lock-new",
+                normalized_company: "global logistics",
+                company_display: "Global Logistics Inc",
+                claimed_by_oid: "rep-1",
+                claim_status: "claimed",
+                cooldown_until: "2026-12-25T00:00:00.000Z",
+              }],
+              rowCount: 1,
+            };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        release() {
+          releaseCount += 1;
+        },
+      };
+    },
+  } as unknown as Pool;
+
+  // 1. Conflict path: BEGIN + FOR UPDATE + ROLLBACK on client, released
+  const conflictReq = makeReq("POST", "/api/cyber-incidents/inc-tx-1/claim", { action: "claim" });
+  const conflictRes = makeRes();
+  await handleCyberIncidents(conflictReq.req, conflictRes.res, conflictReq.url, "rep-1", mockPool, { actor: MEMBER_ACTOR });
+  assert.equal(conflictRes.json().status, 409);
+  assert.equal(releaseCount, 1);
+  assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.includes("ROLLBACK"));
+  assert.ok(!poolSqls.some((s) => s === "BEGIN" || s === "COMMIT" || s === "ROLLBACK"));
+
+  // 2. Success path: BEGIN + INSERT + COMMIT on client, released
+  simulateConflict = false;
+  clientSqls.length = 0;
+  const okReq = makeReq("POST", "/api/cyber-incidents/inc-tx-1/claim", { action: "claim" });
+  const okRes = makeRes();
+  await handleCyberIncidents(okReq.req, okRes.res, okReq.url, "rep-1", mockPool, { actor: MEMBER_ACTOR });
+  assert.equal(okRes.json().status, 200);
+  assert.equal(releaseCount, 2);
+  assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.includes("COMMIT"));
+});

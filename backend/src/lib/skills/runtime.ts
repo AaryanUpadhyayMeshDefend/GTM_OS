@@ -215,12 +215,13 @@ export async function generateTurn(pool:Pool,job:SkillJob,messages:Message[],ski
 async function executeAction(pool:Pool,job:SkillJob) {
   const result=await pool.query("SELECT * FROM linkedin_skill_actions WHERE id=$1 AND session_id=$2 AND owner_oid=$3 AND status='executing' AND EXISTS(SELECT 1 FROM linkedin_skill_sessions s WHERE s.id=session_id AND s.active_job_id=$4)",[job.actionId,job.sessionId,job.owner,job.executionId]);
   const action=result.rows[0]; if(!action) throw new Error("Action is unavailable or has already executed.");
+  const sharedBrandOwner = resolveSharedBrandOwner(job.owner);
   try {
     let output:unknown;
     if(action.tool==="save_memory") {
-      output=await saveMemory(pool,job.owner,action.args);
+      output=await saveMemory(pool,sharedBrandOwner,action.args);
       if (action.args?.path === "references/company-knowledge.md" && typeof action.args?.content === "string") {
-        await upsertWorkspaceKnowledgeDoc(pool, job.owner, {
+        await upsertWorkspaceKnowledgeDoc(pool, sharedBrandOwner, {
           slug: "company-knowledge",
           title: "Company & Product Knowledge",
           category: "company_product",
@@ -238,17 +239,29 @@ async function executeAction(pool:Pool,job:SkillJob) {
         injectMode: z.enum(injectModes).default("rag_search"),
         contentMarkdown: z.string().trim().min(4).max(30000),
       }).parse(action.args);
-      output = await upsertWorkspaceKnowledgeDoc(pool, job.owner, { ...parsedDoc, isActive: true });
+      output = await upsertWorkspaceKnowledgeDoc(pool, sharedBrandOwner, { ...parsedDoc, isActive: true });
     } else if(action.tool==="add_writing_rule") {
       const parsedRule = z.object({
         ruleType: z.enum(["banned_phrase", "preferred_term", "editorial_note"]).default("banned_phrase"),
         phraseOrAvoid: z.string().trim().min(1).max(80),
         useInstead: z.string().trim().max(120).optional().default(""),
       }).parse(action.args);
-      output = await addSingleWritingRule(pool, job.owner, parsedRule);
+      output = await addSingleWritingRule(pool, sharedBrandOwner, parsedRule);
     } else if(action.tool==="load_saved_posts") {
       const args=z.object({offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(50).default(20)}).strict().parse(action.args);
-      const posts=await pool.query("SELECT post_payload,note,count(*) OVER()::int AS total FROM social_linkedin_saved_posts WHERE owner_oid=$1 ORDER BY saved_at DESC,post_id LIMIT $2 OFFSET $3",[job.owner,args.limit,args.offset]);
+      const posts=await pool.query(
+        `WITH dedup AS (
+           SELECT DISTINCT ON (post_id) post_id, post_payload, note, saved_at
+             FROM social_linkedin_saved_posts
+            WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team')
+            ORDER BY post_id, (owner_oid=$1) DESC, saved_at DESC
+         )
+         SELECT post_payload, note, count(*) OVER()::int AS total
+           FROM dedup
+          ORDER BY saved_at DESC, post_id
+          LIMIT $2 OFFSET $3`,
+        [job.owner,args.limit,args.offset],
+      );
       output={posts:posts.rows,total:posts.rows[0]?.total??0,offset:args.offset,nextOffset:posts.rows.length===args.limit?args.offset+args.limit:null};
     } else if(action.tool==="load_tejas_context") {
       const session=(await pool.query("SELECT messages FROM linkedin_skill_sessions WHERE id=$1 AND owner_oid=$2",[job.sessionId,job.owner])).rows[0];
@@ -259,7 +272,7 @@ async function executeAction(pool:Pool,job:SkillJob) {
       const args={...action.args};
       if(action.tool==="publish" && args.kind==="post") {
         const draftId=z.string().uuid().parse(args.draftId);
-        const draft=(await pool.query("SELECT coalesce(edited_text,draft_text) AS text FROM generated_drafts WHERE id=$1 AND owner_oid=$2 AND status='approved'",[draftId,job.owner])).rows[0];
+        const draft=(await pool.query("SELECT coalesce(edited_text,draft_text) AS text FROM generated_drafts WHERE id=$1 AND (owner_oid=$2 OR COALESCE(visibility, 'team')='team') AND status='approved'",[draftId,job.owner])).rows[0];
         if(!draft || draft.text!==args.draft_text)throw new Error("Publishing requires the exact approved copy from the shared draft inbox. Return to Studio to approve or update it first.");
         delete args.draftId;
       }

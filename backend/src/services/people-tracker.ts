@@ -158,7 +158,7 @@ async function storeTrackerPosts(target: TrackerTarget, posts: TrackerPost[], te
   const inWindow = posts.filter((post) => {
     if (!post.postedAt) return false;
     const timestamp = Date.parse(post.postedAt);
-    return Number.isFinite(timestamp) && (!cutoff || timestamp >= cutoff.getTime()) && timestamp <= Date.now();
+    return Number.isFinite(timestamp) && (!cutoff || timestamp >= cutoff.getTime()) && timestamp <= Date.now() + 5 * 60_000;
   });
   if (!inWindow.length) return { saved: 0, ignored: 0, warning: "" };
   const corpusPosts = parseProfilePage(inWindow.map((post) => post.payload),target.username).posts;
@@ -211,8 +211,8 @@ async function storeTrackerPosts(target: TrackerTarget, posts: TrackerPost[], te
       ignored += inserted.rowCount ? 0 : 1;
     }
     await queueCorpusPosts(client,corpusPosts,corpusPosts.flatMap((post) => {
-      const source = inWindow.find((item) => item.postUrl === post.url);
-      const classification = source ? classifications.get(source.id) : undefined;
+      const source = inWindow.find((item) => item.id === post.urn || (post.url && item.postUrl === post.url));
+      const classification = classifications.get(post.urn) ?? (source ? classifications.get(source.id) : undefined);
       return classification ? [{ urn:post.urn,is_relevant:classification.relevant,topic_cluster:classification.topic,reason:classification.reason }] : [];
     }));
     await client.query("COMMIT");

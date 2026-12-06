@@ -136,10 +136,18 @@ export async function handleSuperIntelligence(input: {
     const message = typeof body.message === "string" ? body.message : "";
     const currentPath = typeof body.currentPath === "string" ? body.currentPath : "/";
     const useWebSearch = Boolean(body.useWebSearch);
-    const entityContext =
-      body.entityContext && typeof body.entityContext === "object"
-        ? (body.entityContext as { scope?: string; entityId?: string; title?: string; subtitle?: string })
+    const rawEc =
+      body.entityContext && typeof body.entityContext === "object" && !Array.isArray(body.entityContext)
+        ? (body.entityContext as Record<string, unknown>)
         : null;
+    const entityContext = rawEc
+      ? {
+          scope: typeof rawEc.scope === "string" ? rawEc.scope.slice(0, 40) : undefined,
+          entityId: typeof rawEc.entityId === "string" ? rawEc.entityId.slice(0, 120) : undefined,
+          title: typeof rawEc.title === "string" ? rawEc.title.slice(0, 300) : undefined,
+          subtitle: typeof rawEc.subtitle === "string" ? rawEc.subtitle.slice(0, 300) : undefined,
+        }
+      : null;
     const result = await runPetCopilotTurn({
       pool,
       actor: actor ?? { oid: ownerOid, name: "Member", email: "", department: "GTM", roles: ["member"] },
@@ -555,7 +563,7 @@ export async function handleSuperIntelligence(input: {
       }
       await client.query("COMMIT");
     } catch (err) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       if (isStream) {
         sendSseEvent(response, "error", { error: err instanceof Error ? err.message : "Failed to save response." });
         response.end();

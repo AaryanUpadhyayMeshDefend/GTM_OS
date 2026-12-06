@@ -302,15 +302,17 @@ export async function enqueueTejasStudioDraft(jobBoss: PgBoss, database: Pool, o
   if (!readiness.draftingConfigured) throw new Error(`Tejas drafting is fail-closed: ${readiness.draftingBlockers.join("; ")}.`);
   const ids = parsed.selectedSavedPostIds;
   if (ids.length) {
+    const uniqueIds = Array.from(new Set(ids));
     const saved = await database.query<{ post_id: string }>(
-      "SELECT post_id FROM social_linkedin_saved_posts WHERE owner_oid=$1 AND post_id=ANY($2::text[])", [ownerOid, ids],
+      "SELECT DISTINCT post_id FROM social_linkedin_saved_posts WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND post_id=ANY($2::text[])",
+      [ownerOid, uniqueIds],
     );
-    if (saved.rowCount !== ids.length) throw new Error("One or more selected saved posts are no longer available.");
+    if (saved.rowCount !== uniqueIds.length) throw new Error("One or more selected saved posts are no longer available.");
   }
   if (parsed.contextPostId) {
     const context = await database.query(
       `SELECT 1 FROM social_linkedin_posts WHERE post_id=$1
-       UNION ALL SELECT 1 FROM social_linkedin_saved_posts WHERE owner_oid=$2 AND post_id=$1 LIMIT 1`, [parsed.contextPostId, ownerOid],
+       UNION ALL SELECT 1 FROM social_linkedin_saved_posts WHERE (owner_oid=$2 OR COALESCE(visibility, 'team')='team') AND post_id=$1 LIMIT 1`, [parsed.contextPostId, ownerOid],
     );
     if (!context.rowCount) throw new Error("The selected feed post is no longer available.");
   }
@@ -499,13 +501,17 @@ async function runTejasStudioDraft(pool: Pool, job: z.infer<typeof studioDraftJo
   if(frozen){await runLinkedInPipeline(pool,{runId:job.runId,ownerOid:job.ownerOid,authorProfileId:job.authorProfileId ?? null,trigger:"draft",sourceUrn:"",selectedSavedPosts:frozen.selectedSavedPosts,userPrompt:job.userPrompt,editorialOptions:job.editorialOptions,formulaSelectionRequired:job.formulaSelectionRequired,selectedHookFormulaId:job.selectedHookFormulaId,handoffSessionId:job.handoffSessionId});return;}
   const posts: Array<{ urn: string; authorName: string; rawText: string; url: string }> = [];
   if (job.selectedSavedPostIds.length) {
+    const uniqueIds = Array.from(new Set(job.selectedSavedPostIds));
     const saved = await pool.query<{ post_id: string; source_post_id: string | null; post_payload: unknown }>(
-      `SELECT post_id, source_post_id, post_payload FROM social_linkedin_saved_posts
-       WHERE owner_oid=$1 AND post_id=ANY($2::text[])`, [job.ownerOid, job.selectedSavedPostIds],
+      `SELECT DISTINCT ON (post_id) post_id, source_post_id, post_payload
+         FROM social_linkedin_saved_posts
+        WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND post_id=ANY($2::text[])
+        ORDER BY post_id, (owner_oid=$1) DESC, saved_at DESC`,
+      [job.ownerOid, uniqueIds],
     );
-    if (saved.rowCount !== job.selectedSavedPostIds.length) throw new Error("One or more selected saved posts are no longer available.");
+    if (saved.rowCount !== uniqueIds.length) throw new Error("One or more selected saved posts are no longer available.");
     const byId = new Map(saved.rows.map((row) => [row.post_id, row]));
-    for (const postId of job.selectedSavedPostIds) {
+    for (const postId of uniqueIds) {
       const row = byId.get(postId);
       if (!row) throw new Error("A selected saved post could not be loaded.");
       const payload = record(row.post_payload);
@@ -522,7 +528,8 @@ async function runTejasStudioDraft(pool: Pool, job: z.infer<typeof studioDraftJo
       "SELECT post_id, payload FROM social_linkedin_posts WHERE post_id=$1", [job.contextPostId],
     );
     if (!context.rows[0]) context = await pool.query<{ post_id: string; payload: unknown; source_post_id?: string | null }>(
-      "SELECT post_id, post_payload AS payload, source_post_id FROM social_linkedin_saved_posts WHERE owner_oid=$1 AND post_id=$2", [job.ownerOid, job.contextPostId],
+      "SELECT post_id, post_payload AS payload, source_post_id FROM social_linkedin_saved_posts WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND post_id=$2 ORDER BY (owner_oid=$1) DESC, saved_at DESC LIMIT 1",
+      [job.ownerOid, job.contextPostId],
     );
     if (!context.rows[0]) throw new Error("The selected feed post is no longer available.");
     const payload = record(context.rows[0].payload);

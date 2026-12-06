@@ -471,6 +471,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
   const [expandedQuotes, setExpandedQuotes] = useState<Record<string, boolean>>({});
 
   const hasLoadedOnceRef = useRef(false);
+  const loadSeqRef = useRef(0);
   const xlsxInputRef = useRef<HTMLInputElement | null>(null);
   const proposalFileInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
@@ -556,6 +557,17 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       if (includePaging) {
         qs.set("limit", String(PAGE_LIMIT));
         qs.set("offset", String(pageOffset));
+        if (pageOffset === 0 && typeof window !== "undefined") {
+          const sp = new URLSearchParams(window.location.search);
+          const pinIds = Array.from(
+            new Set(
+              [sp.get("id") || "", ...(sp.get("highlight") || "").split(",")]
+                .map((s) => s.trim())
+                .filter(Boolean),
+            ),
+          ).slice(0, 12);
+          if (pinIds.length > 0) qs.set("pin_ids", pinIds.join(","));
+        }
       }
       return qs;
     },
@@ -564,6 +576,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
 
   const loadOpportunities = useCallback(
     async (pageOffset = offset, opts?: { silent?: boolean }) => {
+      const seq = ++loadSeqRef.current;
       if (!opts?.silent) {
         if (!hasLoadedOnceRef.current) setLoading(true);
         else setFiltering(true);
@@ -571,11 +584,13 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       try {
         const qs = buildFilterParams(true, pageOffset);
         const data = await apiFetch<RfpListResponse>(`/api/rfps?${qs.toString()}`);
+        if (seq !== loadSeqRef.current) return;
         setOpportunities(data.opportunities ?? []);
         setTotalCount(data.totalCount ?? 0);
         if (data.kpis) setKpis(data.kpis);
         hasLoadedOnceRef.current = true;
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
         if (!opts?.silent) {
           setNotice({
             kind: "error",
@@ -583,8 +598,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           });
         }
       } finally {
-        setLoading(false);
-        setFiltering(false);
+        if (seq === loadSeqRef.current) {
+          setLoading(false);
+          setFiltering(false);
+        }
       }
     },
     [buildFilterParams, offset],
@@ -2990,7 +3007,16 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
-                      {opportunities.map((opp, idx) => {
+                      {(() => {
+                        const hlSet = petCtx?.highlightedIds;
+                        const orderedOpps =
+                          hlSet && hlSet.size > 0
+                            ? [
+                                ...opportunities.filter((o) => hlSet.has(o.id)),
+                                ...opportunities.filter((o) => !hlSet.has(o.id)),
+                              ]
+                            : opportunities;
+                        return orderedOpps.map((opp, idx) => {
                         const isSelected = drawerOpen && selectedId === opp.id;
                         const deadline = computeDeadlineBadge(opp, nowMs);
                         const fit = fitStyle(opp);
@@ -3039,12 +3065,12 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                 type="button"
                                 onClick={() => openOpportunityDrawer(opp)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "ArrowDown" && opportunities[idx + 1]) {
+                                  if (e.key === "ArrowDown" && orderedOpps[idx + 1]) {
                                     e.preventDefault();
-                                    rowRefs.current.get(opportunities[idx + 1].id)?.focus();
-                                  } else if (e.key === "ArrowUp" && opportunities[idx - 1]) {
+                                    rowRefs.current.get(orderedOpps[idx + 1].id)?.focus();
+                                  } else if (e.key === "ArrowUp" && orderedOpps[idx - 1]) {
                                     e.preventDefault();
-                                    rowRefs.current.get(opportunities[idx - 1].id)?.focus();
+                                    rowRefs.current.get(orderedOpps[idx - 1].id)?.focus();
                                   }
                                 }}
                                 className="group block w-full rounded text-left outline-none focus:outline-none focus-visible:outline-none"
@@ -3164,7 +3190,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                             </td>
                           </tr>
                         );
-                      })}
+                      });
+                      })()}
                     </tbody>
                   </table>
               </div>

@@ -39,9 +39,10 @@ return async (input: LinkedInPipelineState) => {
       const context = [input.userPrompt, input.angleBrief.core_tension, ...input.selectedSavedPosts.map(({ rawText }) => rawText.slice(0,2400))].join("\n\n");
       const [vector] = useTextRetrieval() ? [null] : await embedTexts([context], { pool, runId: input.runId, agentName: "TejasVoiceContextEmbedding" }, "query");
       if (!vector && !useTextRetrieval()) throw new Error("Writing context could not be embedded.");
+      const brandOwner = resolveSharedBrandOwner(input.ownerOid);
       const [examples, rules] = await Promise.all([
         getTejasStyleExamples(pool, vector ? vectorLiteral(vector) : null, input.ownerOid, input.userPrompt || input.angleBrief.core_tension, authorSlug, brain?.activeAuthor.id),
-        frozen?Promise.resolve({rows:frozen.knowledge.filter(row=>row.claim_type==="voice_rule")}):pool.query<{ content: string }>("SELECT content FROM tejas_knowledge_base WHERE claim_type='voice_rule' AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' = $1) ORDER BY chunk_index LIMIT 20", [input.ownerOid]),
+        frozen?Promise.resolve({rows:frozen.knowledge.filter(row=>row.claim_type==="voice_rule")}):pool.query<{ content: string }>("SELECT content FROM tejas_knowledge_base WHERE claim_type='voice_rule' AND (metadata->>'owner_oid' IS NULL OR metadata->>'owner_oid' IN ($1, $2)) ORDER BY chunk_index LIMIT 20", [brandOwner, input.ownerOid]),
       ]);
       founderExamples = examples.founder.slice(0, 2).map(({ raw_text }) => raw_text.slice(0, 400));
       approvedExamples = examples.approved.slice(0, 2).map(({ edited_text }) => edited_text.slice(0, 400));
@@ -51,7 +52,7 @@ return async (input: LinkedInPipelineState) => {
     }
     const editMemory = await pool.query<{ draft_text: string; edited_text: string }>(
       `SELECT left(draft_text,400) AS draft_text, left(edited_text,400) AS edited_text FROM generated_drafts
-       WHERE owner_oid=$1 AND status='approved' AND use_as_style=true AND edited_text IS NOT NULL AND edited_text<>draft_text
+       WHERE (owner_oid=$1 OR COALESCE(visibility, 'team')='team') AND status='approved' AND use_as_style=true AND edited_text IS NOT NULL AND edited_text<>draft_text
          AND ($2::uuid IS NULL OR author_profile_id IS NULL OR author_profile_id = $2::uuid)
        ORDER BY approved_at DESC LIMIT 2`, [input.ownerOid, brain?.activeAuthor.id ?? null],
     );

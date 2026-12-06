@@ -73,7 +73,13 @@ export type AnalyzeOpportunityProposalResult = {
 function filenameFromUrl(urlStr: string, contentDisposition?: string | null): string {
   if (contentDisposition) {
     const m = /filename\*?=(?:UTF-8''|["']?)([^"';\n]+)/i.exec(contentDisposition);
-    if (m?.[1]) return decodeURIComponent(m[1].trim()).slice(0, 180);
+    if (m?.[1]) {
+      try {
+        return decodeURIComponent(m[1].trim()).slice(0, 180);
+      } catch {
+        return m[1].trim().slice(0, 180);
+      }
+    }
   }
   try {
     const u = new URL(urlStr);

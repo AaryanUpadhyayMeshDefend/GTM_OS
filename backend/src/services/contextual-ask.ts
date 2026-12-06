@@ -233,7 +233,12 @@ function pushValidWebSource(
   try {
     const parsed = validatePublicHttpsUrl(candidate.url);
     const wrapped = parsed.searchParams.get("url");
-    const finalUrl = wrapped ? validatePublicHttpsUrl(decodeURIComponent(wrapped)).href : parsed.href;
+    const target = wrapped
+      ? /^https?:\/\//i.test(wrapped)
+        ? wrapped
+        : decodeURIComponent(wrapped)
+      : parsed.href;
+    const finalUrl = validatePublicHttpsUrl(target).href;
     if (seenUrls.has(finalUrl)) return;
     seenUrls.add(finalUrl);
     list.push({
@@ -789,7 +794,7 @@ export async function askRfpContextualAi(input: {
 
   const webBlock = formatWebSearchBlock("rfp", webOutcome.query, webOutcome.sources, 2_800);
 
-  const systemPrompt = `You are MeshDefend's RFP Opportunity Assistant. You are strictly scoped to ONE RFP opportunity:
+  const headerRules = `You are MeshDefend's RFP Opportunity Assistant. You are strictly scoped to ONE RFP opportunity:
 Buyer: ${opp.buyer_org}
 Opportunity: ${opp.opportunity_title} (Notice ID: ${opp.stable_notice_id})
 
@@ -804,7 +809,9 @@ STRICT RULES:
 === VERIFIED MESHDEFEND KNOWLEDGE & CAPABILITIES ===
 ${MESHDEFEND_RFP_KNOWLEDGE_CORE}
 
-${capabilityBlock}
+${capabilityBlock}`;
+
+  const systemPrompt = `${headerRules}
 
 <<<UNTRUSTED_RFP_DATA>>>
 ${rfpRecordBlock}
@@ -848,6 +855,26 @@ ${rfpRecordBlock}
         },
         async (cfg) => {
           const isGemini = cfg.provider === "gemini";
+          let activeSystemPrompt = systemPrompt;
+          let activeHistory = trimmedHistory;
+          if (!isGemini) {
+            const groqHistory = trimChatHistoryForBudget(messages, {
+              maxHistoryChars: 2_000,
+              latestCap: 900,
+            });
+            const groqHistoryChars = groqHistory.reduce((sum, [, txt]) => sum + txt.length, 0);
+            const groqWebBlock = formatWebSearchBlock("rfp", webOutcome.query, webOutcome.sources, 1_400);
+            const groqHeader = headerRules.length > 3_800 ? headerRules.slice(0, 3_800) : headerRules;
+            const maxDataBudget = Math.max(
+              2_200,
+              9_500 - groqHeader.length - groqHistoryChars - groqWebBlock.length - 120,
+            );
+            activeSystemPrompt = `${groqHeader}\n\n<<<UNTRUSTED_RFP_DATA>>>\n${rfpRecordBlock.slice(0, maxDataBudget)}\n<<</UNTRUSTED_RFP_DATA>>>${groqWebBlock}`;
+            activeHistory = groqHistory.map(([role, text]) => ({
+              role: role === "human" ? ("user" as const) : ("assistant" as const),
+              content: text,
+            }));
+          }
           const client = new ChatOpenAI({
             model: cfg.model || groqFallback,
             temperature: 0.2,
@@ -858,8 +885,8 @@ ${rfpRecordBlock}
             configuration: { baseURL: cfg.baseURL },
           });
           const resp = await client.invoke([
-            { role: "system", content: systemPrompt },
-            ...trimmedHistory,
+            { role: "system", content: activeSystemPrompt },
+            ...activeHistory,
           ]);
           const cleaned = stripReasoningBlocks(extractTextContent(resp.content));
           return {

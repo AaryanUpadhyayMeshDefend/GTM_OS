@@ -3,15 +3,20 @@ import { test } from "node:test";
 import { z } from "zod";
 import {
   chatClientConfig,
+  extractModelTextContent,
   groqApiKeys,
   groqClientConfigs,
   invokeWithGroqCooldown,
   isRfpLlmConfigured,
   normalizeChatRateLimitError,
+  parseGroqJsonObjectPayload,
   resetRfpGeminiCooldownForTest,
   resolveRfpGeminiConfig,
   rfpGeminiApiKeys,
   runRfpModelWithFallback,
+  runWithGroqPool,
+  stripReasoningBlocks,
+  stripThinkingStreamChunk,
   structuredOutputSchema,
   trimChatHistoryForBudget,
 } from "./llm.js";
@@ -194,4 +199,55 @@ test("RFP LLM uses gemini-3.5-flash-lite first with Groq fallback without affect
   assert.deepEqual(failoverSequence, ["gemini:gem-key-1", "gemini:gem-key-2", "gemini:gem-key-3"]);
   assert.equal(multiRes.used, "gem-key-3");
   resetRfpGeminiCooldownForTest();
+});
+
+test("LLM parsers handle truncated <think> blocks, multimodal arrays, and shortest cooldown failover", async () => {
+  assert.equal(stripReasoningBlocks("<think>unclosed internal reasoning"), "");
+  assert.equal(stripReasoningBlocks("</think>Final answer"), "Final answer");
+  assert.equal(
+    extractModelTextContent([
+      { type: "text", text: "Hello " },
+      { type: "text", text: "world" },
+      "!",
+    ]),
+    "Hello world!",
+  );
+  assert.deepEqual(
+    parseGroqJsonObjectPayload("reasoning leak </think>\n```json\n{\"ok\":true,\"count\":2}\n```"),
+    { ok: true, count: 2 },
+  );
+
+  const env: NodeJS.ProcessEnv = {
+    LLM_CHAT_PROVIDER: "groq",
+    GROQ_API_KEY: "pool-key-long",
+    GROQ_API_KEY_2: "pool-key-short",
+  };
+  await assert.rejects(
+    runWithGroqPool(
+      { model: "qwen/qwen3.8-27b", offset: 0, env },
+      async (cfg) => {
+        if (cfg.apiKey === "pool-key-long") {
+          throw new Error("429 Rate limit reached: try again in 45s");
+        }
+        throw new Error("429 Rate limit reached: try again in 2s");
+      },
+    ),
+  );
+  const triedOrder: string[] = [];
+  const recovered = await runWithGroqPool(
+    { model: "qwen/qwen3.8-27b", offset: 0, env },
+    async (cfg) => {
+      triedOrder.push(cfg.apiKey);
+      return cfg.apiKey;
+    },
+  );
+  assert.equal(triedOrder[0], "pool-key-short");
+  assert.equal(recovered, "pool-key-short");
+
+  const streamState = { inThink: false, carry: "" };
+  const s1 = stripThinkingStreamChunk("Visible <TH", streamState, false);
+  const s2 = stripThinkingStreamChunk("INK>hidden</thi", streamState, false);
+  const s3 = stripThinkingStreamChunk("nk> answer", streamState, false);
+  const s4 = stripThinkingStreamChunk("", streamState, true);
+  assert.equal(`${s1}${s2}${s3}${s4}`, "Visible  answer");
 });
