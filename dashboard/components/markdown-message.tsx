@@ -114,7 +114,11 @@ export function MarkdownMessage({
 
           case "ol":
             return (
-              <ol key={idx} className="list-decimal space-y-1.5 pl-5 marker:font-semibold marker:text-slate-500 dark:marker:text-zinc-400">
+              <ol
+                key={idx}
+                start={block.start}
+                className="list-decimal space-y-1.5 pl-5 marker:font-semibold marker:text-slate-500 dark:marker:text-zinc-400"
+              >
                 {block.items.map((item, i) => (
                   <li key={i} className="pl-1 leading-[1.6]">
                     {renderInline(item)}

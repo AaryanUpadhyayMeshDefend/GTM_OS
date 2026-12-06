@@ -2,6 +2,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useAppShell } from "@/components/app-shell";
+import { usePetUrlSync } from "@/components/workspace-pet-context";
 import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { DraftClaimChecks } from "@/components/draft-claim-checks";
 import { FounderHubPage } from "@/components/founder-hub-page";
@@ -611,9 +612,17 @@ export function CreatePostStudio({
     void loadMetrics();
   }, [loadBrain, loadPostsLibrary, loadDrafts, loadMetrics]);
 
-  // Handle ?brief=<sessionId> handoff from Content Workspace
+  // Handle ?brief=<sessionId> or ?prompt=... handoff from Content Workspace / Pet Copilot
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const promptParam = params.get("prompt")?.trim();
+    const titleParam = params.get("title")?.trim();
+    if (promptParam) {
+      setPipelinePrompt((prev) => prev || promptParam);
+    }
+    if (titleParam) {
+      setPadTitle((prev) => prev || titleParam);
+    }
     const briefId = params.get("brief");
     if (!briefId) return;
     void api<{ session: { title?: string; writing_brief?: string | null } }>(
@@ -629,6 +638,17 @@ export function CreatePostStudio({
       })
       .catch(() => {});
   }, []);
+
+  usePetUrlSync((params) => {
+    const promptParam = params.get("prompt")?.trim();
+    const titleParam = params.get("title")?.trim();
+    if (promptParam) {
+      setPipelinePrompt(promptParam);
+    }
+    if (titleParam) {
+      setPadTitle((prev) => (!padText.trim() ? titleParam : prev || titleParam));
+    }
+  });
 
   // Poll Guided AI Pipeline trace when activeRunId is running or awaiting selection
   const pipelineBusy = isRunningStatus(trace.status);

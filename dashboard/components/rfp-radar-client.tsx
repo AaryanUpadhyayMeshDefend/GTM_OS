@@ -43,7 +43,12 @@ import {
   OutreachLockBadge,
   useOutreachLocksMap,
 } from "@/components/outreach-lock-badge";
-import { MeshDefendAiPet } from "@/components/meshdefend-ai-pet";
+import {
+  PET_SPOTLIGHT_RING_CLASS,
+  usePetUrlSync,
+  useRegisterPetEntity,
+  useWorkspacePetOptional,
+} from "@/components/workspace-pet-context";
 import { triggerNotificationRefresh } from "@/components/notification-bell";
 import {
   RFP_COUNTRY_LABELS,
@@ -477,14 +482,57 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+  const petCtx = useWorkspacePetOptional();
+  const activeDrawerOpp = useMemo(
+    () => detail?.opportunity ?? pinnedOpp ?? opportunities.find((o) => o.id === selectedId) ?? null,
+    [detail?.opportunity, pinnedOpp, opportunities, selectedId],
+  );
+  useRegisterPetEntity(
+    drawerOpen && activeDrawerOpp
+      ? {
+          scope: "rfp",
+          entityId: activeDrawerOpp.id,
+          title: activeDrawerOpp.opportunity_title,
+          subtitle: `${activeDrawerOpp.buyer_org} · ${activeDrawerOpp.stable_notice_id}`,
+        }
+      : null,
+  );
+
+  usePetUrlSync((params) => {
     const idParam = params.get("id");
     if (idParam) {
       setSelectedId(idParam);
       setDrawerOpen(true);
     }
-  }, []);
+    const qParam = params.get("q");
+    const countryParam = params.get("country") as FiltersState["country"] | null;
+    const routeParam = params.get("route") as FiltersState["route"] | null;
+    const goodFitsParam = params.get("goodFitsOnly");
+    const highlightParam = params.get("highlight");
+    const tabParam = params.get("tab");
+    if (tabParam === "saved" || tabParam === "opportunities") {
+      setSubTab(tabParam);
+    } else if (highlightParam && !tabParam) {
+      setSubTab("opportunities");
+    }
+    if (qParam !== null || countryParam || routeParam || goodFitsParam !== null) {
+      setOffset(0);
+      setFilters((prev) => ({
+        ...prev,
+        ...(qParam !== null ? { q: qParam } : {}),
+        ...(countryParam && ["ALL", "US", "IN", "ID"].includes(countryParam) ? { country: countryParam } : {}),
+        ...(routeParam &&
+        ["ALL", "DIRECT_BID", "MSP_PARTNER_COSELL", "RESELLER_ADJACENCY", "ARCHIVED_NO_FIT"].includes(routeParam)
+          ? { route: routeParam }
+          : {}),
+        ...(goodFitsParam === "true" ? { goodFitsOnly: true } : goodFitsParam === "false" ? { goodFitsOnly: false } : {}),
+      }));
+    } else if (highlightParam) {
+      setOffset(0);
+      setFilters(DEFAULT_FILTERS);
+      setDebouncedQ("");
+    }
+  });
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -2478,13 +2526,6 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
             )}
           </div>
         </div>
-
-        <MeshDefendAiPet
-          scope="rfp"
-          entityId={opp.id}
-          title={opp.opportunity_title}
-          subtitle={`${opp.buyer_org} · ${opp.stable_notice_id}`}
-        />
       </div>
     );
   };
@@ -2957,18 +2998,22 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                           safeExternalUrl(opp.official_source_url) ?? safeExternalUrl(opp.aggregator_url);
                         const tags = Array.isArray(opp.tech_tags) ? opp.tech_tags.slice(0, 3) : [];
 
+                        const isSpotlighted = Boolean(petCtx?.highlightedIds.has(opp.id));
                         return (
                           <tr
                             key={opp.id}
+                            data-pet-entity-id={opp.id}
                             onClick={(e) => {
                               const target = e.target as HTMLElement | null;
                               if (target?.closest("button,a,input,select")) return;
                               openOpportunityDrawer(opp);
                             }}
                             className={`cursor-pointer transition-colors duration-150 ${
-                              isSelected
-                                ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
-                                : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
+                              isSpotlighted
+                                ? `bg-orange-50/60 dark:bg-orange-950/25 ${PET_SPOTLIGHT_RING_CLASS}`
+                                : isSelected
+                                  ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                  : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
                             <td className="px-2.5 py-3 align-top text-center">

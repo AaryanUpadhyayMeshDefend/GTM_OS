@@ -14,6 +14,7 @@ import {
   useOutreachLocksMap,
 } from "@/components/outreach-lock-badge";
 import { matchesKeywords, type MatchMode } from "@/lib/social-search";
+import { PET_SPOTLIGHT_RING_CLASS, usePetUrlSync, useWorkspacePetOptional } from "@/components/workspace-pet-context";
 import type { CurrentUser } from "@/lib/types";
 
 type PostType = "regular" | "quote" | "article" | "document";
@@ -145,12 +146,21 @@ function TrackedPostCard({ activity, targetUrl, saved, expanded, locksMap, onTog
   const mediaRecord = objectRecord(activity.media);
   const mediaUrl = typeof mediaRecord.url === "string" && /^https:\/\//i.test(mediaRecord.url) ? mediaRecord.url : "";
   const mediaType = typeof mediaRecord.type === "string" ? mediaRecord.type.toLowerCase() : "";
-  return <article className="group flex flex-col gap-2 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3 transition-colors hover:border-slate-300 dark:hover:border-zinc-700">
+  const petCtx = useWorkspacePetOptional();
+  const isSpotlighted = Boolean(petCtx?.highlightedIds.has(activity.id));
+  return <article data-pet-entity-id={activity.id} className={`group flex flex-col gap-2 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3 transition-colors hover:border-slate-300 dark:hover:border-zinc-700 ${isSpotlighted ? PET_SPOTLIGHT_RING_CLASS : ""}`}>
     <header className="flex items-start gap-3">
       <TrackerAvatar name={activity.authorName} src={activity.authorAvatar} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">{targetUrl ? <a href={targetUrl} target="_blank" rel="noopener noreferrer" className={`rounded-sm hover:underline ${focusClass}`}>{activity.authorName}</a> : activity.authorName}</div>
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-zinc-100">
+            <span className="truncate">{targetUrl ? <a href={targetUrl} target="_blank" rel="noopener noreferrer" className={`rounded-sm hover:underline ${focusClass}`}>{activity.authorName}</a> : activity.authorName}</span>
+            {isSpotlighted && (
+              <span className="shrink-0 rounded-full bg-[#f2562d] px-1.5 py-0.5 text-[9.5px] font-bold text-white shadow-xs">
+                Pet Pick
+              </span>
+            )}
+          </div>
           <span className="flex items-center gap-1.5 text-xs"><span className="inline-flex items-center gap-1 rounded-full border border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 px-2 py-1 font-medium text-blue-800 dark:text-sky-300"><Linkedin size={13} aria-hidden="true" />LinkedIn</span><time className="text-slate-500 dark:text-zinc-400" dateTime={activity.postedAt}>{formatPostedAt(activity.postedAt)}</time><Badge className={`capitalize ${typeTone[activity.postType]}`}>{activity.postType}</Badge></span>
         </div>
         <p className="mt-1 truncate text-xs text-slate-600 dark:text-zinc-400">{activity.authorHeadline}</p>
@@ -221,9 +231,13 @@ export function PeopleTrackerPage({ user }: { user: CurrentUser }) {
   const [savingPost, setSavingPost] = useState(false);
 
   useEffect(() => setUser(user), [setUser, user]);
-  function postsPath(offset: number, excluded = appliedExcludeKeyword) {
+  function postsPath(offset: number, excluded = appliedExcludeKeyword, pinIdsParam?: string) {
     const params = new URLSearchParams({ limit: "200", offset: String(offset) });
     if (excluded.trim()) params.set("exclude", excluded.trim());
+    const rawPins =
+      pinIdsParam ??
+      (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("highlight") || "" : "");
+    if (rawPins.trim() && offset === 0) params.set("pin_ids", rawPins.trim());
     return `posts?${params.toString()}`;
   }
   async function loadTrackerData(excluded = appliedExcludeKeyword) {
@@ -279,14 +293,57 @@ export function PeopleTrackerPage({ user }: { user: CurrentUser }) {
     };
   }, [targetFilterOpen]);
 
-  const activities = useMemo(() => allActivities.filter((activity) => {
-    const day = activity.postedAt.slice(0, 10);
-    const targetIds = selectedTargetIds ?? targets.map((item) => item.id);
-    return targetIds.includes(activity.targetUrl)
-      && (!fromDate || day >= fromDate)
-      && (!toDate || day <= toDate)
-      && matchesKeywords(activity.text, keyword, matchMode);
-  }), [allActivities, fromDate, keyword, matchMode, selectedTargetIds, targets, toDate]);
+  const petCtx = useWorkspacePetOptional();
+  const highlightedIdsSet = petCtx?.highlightedIds;
+
+  usePetUrlSync((sp) => {
+    const q = (sp.get("q") || "").trim();
+    const hl = (sp.get("highlight") || "").trim();
+    if (q) {
+      setKeyword(q);
+    } else if (hl) {
+      setKeyword("");
+      setFromDate("");
+      setToDate("");
+      setSelectedTargetIds(null);
+    }
+    if (hl) {
+      const hlIds = hl.split(",").map((s) => s.trim()).filter(Boolean);
+      setCurrentPage(1);
+      if (hlIds.length > 0) {
+        setExpandedIds((prev) => new Set([...prev, hlIds[0]]));
+        const missing = hlIds.some((id) => !allActivities.some((a) => a.id === id));
+        if (missing && allActivities.length > 0) {
+          void trackerRequest<{ posts: TrackedActivity[]; nextOffset: number; total: number; hasMore: boolean }>(
+            postsPath(0, appliedExcludeKeyword, hl),
+          )
+            .then((postData) => {
+              setAllActivities(postData.posts);
+              setNextPostOffset(postData.nextOffset);
+              setTotalStoredPosts(postData.total);
+              setHasMorePosts(postData.hasMore);
+            })
+            .catch(() => {});
+        }
+      }
+    }
+  });
+
+  const activities = useMemo(() => {
+    const base = allActivities.filter((activity) => {
+      const day = activity.postedAt.slice(0, 10);
+      const targetIds = selectedTargetIds ?? targets.map((item) => item.id);
+      return targetIds.includes(activity.targetUrl)
+        && (!fromDate || day >= fromDate)
+        && (!toDate || day <= toDate)
+        && matchesKeywords(activity.text, keyword, matchMode);
+    });
+    if (!highlightedIdsSet || highlightedIdsSet.size === 0) return base;
+    return [
+      ...base.filter((a) => highlightedIdsSet.has(a.id)),
+      ...base.filter((a) => !highlightedIdsSet.has(a.id)),
+    ];
+  }, [allActivities, fromDate, keyword, matchMode, selectedTargetIds, targets, toDate, highlightedIdsSet]);
   const pageCount = Math.max(1, Math.ceil(activities.length / postsPerPage));
   const visibleActivities = activities.slice((currentPage - 1) * postsPerPage, currentPage * postsPerPage);
   useEffect(() => setCurrentPage(1), [fromDate, keyword, matchMode, selectedTargetIds, targets, toDate]);

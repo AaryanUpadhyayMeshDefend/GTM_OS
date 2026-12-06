@@ -30,7 +30,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { OutreachLockBadge } from "@/components/outreach-lock-badge";
-import { MeshDefendAiPet } from "@/components/meshdefend-ai-pet";
+import { useRegisterPetEntity } from "@/components/workspace-pet-context";
 import { TeamCollabPanel } from "@/components/team-collab-panel";
 import { Button } from "@/components/ui/button";
 import {
@@ -300,6 +300,13 @@ export function IncidentDetailDrawer({
   const [dossierLoading, setDossierLoading] = useState(false);
   const [dossierError, setDossierError] = useState("");
   const [dossier, setDossier] = useState<any>(null);
+
+  useRegisterPetEntity({
+    scope: "incident",
+    entityId: incident.id,
+    title: dossier?.victim || incident.victim,
+    subtitle: dossier?.title || incident.title,
+  });
 
   const [saveVisibility, setSaveVisibility] = useState<"team" | "private">(
     incident.team_saved === false ? "private" : "team",
@@ -1943,13 +1950,6 @@ export function IncidentDetailDrawer({
           )}
         </div>
       </div>
-
-      <MeshDefendAiPet
-        scope="incident"
-        entityId={inc.id}
-        title={inc.victim}
-        subtitle={inc.title}
-      />
     </div>
   );
 }

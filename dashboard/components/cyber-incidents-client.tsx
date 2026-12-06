@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PET_SPOTLIGHT_RING_CLASS, usePetUrlSync, useWorkspacePetOptional } from "@/components/workspace-pet-context";
 import { ConfigRegistryModal } from "./cyber-incidents/config-registry-modal";
 import { IncidentDetailDrawer } from "./cyber-incidents/incident-detail-drawer";
 import {
@@ -110,6 +111,8 @@ function buildPageNumbers(current: number, total: number): Array<number | "ellip
 }
 
 export function CyberIncidentsClient() {
+  const petCtx = useWorkspacePetOptional();
+  const petUrlSkipFirstRef = useRef(true);
   // Navigation & queue state (initialized from URL on mount for sharing / back nav)
   const [subTab, setSubTab] = useState<ActiveSubTab>("incidents");
   const [queueView, setQueueView] = useState<QueueView>("qualified");
@@ -232,6 +235,28 @@ export function CyberIncidentsClient() {
     setAutoBriefReady(true);
   }, []);
 
+  usePetUrlSync((sp) => {
+    if (petUrlSkipFirstRef.current) {
+      petUrlSkipFirstRef.current = false;
+      if (!sp.get("highlight") && !sp.get("id")) return;
+    }
+    const t = sp.get("tab") as ActiveSubTab | null;
+    if (t && ["incidents", "saved", "vulns", "reports", "sources"].includes(t)) setSubTab(t);
+    const v = sp.get("view") as QueueView | null;
+    if (v && ["qualified", "outreach_ready", "research", "monitor_deferred", "recent_updates", "all", "archived"].includes(v)) {
+      setQueueView(v);
+    }
+    if (sp.get("q") !== null) {
+      setSearchQuery(sp.get("q") || "");
+      setDebouncedSearch(sp.get("q") || "");
+    } else if (sp.get("highlight")) {
+      setSearchQuery("");
+      setDebouncedSearch("");
+    }
+    if (sp.get("country")) setCountry(sp.get("country")!);
+    if (sp.get("id")) setSelectedId(sp.get("id")!);
+  });
+
   const toggleAutoRefreshBrief = useCallback(() => {
     setAutoRefreshBrief((prev) => {
       const next = !prev;
@@ -272,6 +297,8 @@ export function CyberIncidentsClient() {
     if (sortOrder !== "priority") sp.set("sort", sortOrder);
     if (currentPage > 1) sp.set("page", String(currentPage));
     if (selectedId) sp.set("id", selectedId);
+    const existingHighlight = new URLSearchParams(window.location.search).get("highlight");
+    if (existingHighlight) sp.set("highlight", existingHighlight);
     const qs = sp.toString();
     const targetUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, "", targetUrl);
@@ -1552,18 +1579,22 @@ export function CyberIncidentsClient() {
                         const isNew24h = Date.now() - Date.parse(inc.first_seen_at) <= 24 * 3600_000;
                         const hasMaterialUpdate = (inc.material_update_count ?? 0) > 0;
 
+                        const isSpotlighted = Boolean(petCtx?.highlightedIds.has(inc.id));
                         return (
                           <tr
                             key={inc.id}
+                            data-pet-entity-id={inc.id}
                             onClick={(e) => {
                               const target = e.target as HTMLElement | null;
                               if (target?.closest("input,button,a,select")) return;
                               openIncident(inc.id);
                             }}
                             className={`cursor-pointer transition-colors duration-150 ${
-                              isSelected
-                                ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
-                                : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
+                              isSpotlighted
+                                ? `bg-orange-50/60 dark:bg-orange-950/25 ${PET_SPOTLIGHT_RING_CLASS}`
+                                : isSelected
+                                  ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                  : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
                             <td className="px-2.5 py-3 align-top">

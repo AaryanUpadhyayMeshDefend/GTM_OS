@@ -170,6 +170,7 @@ async function enforceRbacAndQuota(
       /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat)$/.test(pathname) ||
       /^\/api\/founder-hub\/(drafts\/generate|chat)$/.test(pathname) ||
       /^\/api\/super-intelligence\/sessions\/[^/]+\/messages(\/stream)?$/i.test(pathname) ||
+      pathname === "/api/super-intelligence/pet/turn" ||
       /^\/api\/(rfps|cyber-incidents)\/[^/]+\/ask-ai$/i.test(pathname)
     ) {
       await consumeUserQuota(db, actor.oid, "ai_generate", Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50));
@@ -309,6 +310,7 @@ async function initialize() {
     ["034_personal_notes", "../db/034_personal_notes.sql"],
     ["035_rfp_fit_clarity", "../db/035_rfp_fit_clarity.sql"],
     ["036_contextual_ask_threads", "../db/036_contextual_ask_threads.sql"],
+    ["037_global_pet_copilot", "../db/037_global_pet_copilot.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

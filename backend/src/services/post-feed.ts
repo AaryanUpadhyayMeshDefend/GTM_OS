@@ -8,24 +8,49 @@ async function getTrackerPosts(searchParams: URLSearchParams) {
   const limit = Math.max(1, Math.min(200, Number.parseInt(searchParams.get("limit") ?? "200", 10) || 200));
   const offset = Math.max(0, Math.min(1_000_000, Number.parseInt(searchParams.get("offset") ?? "0", 10) || 0));
   const excluded = parseExcludedTerms(searchParams.get("exclude") ?? "");
+  const pinIds = (searchParams.get("pin_ids") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s.length <= 512)
+    .slice(0, 12);
   const values: unknown[] = [];
   const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
   const where = ["target.active = true"];
   for (const term of excluded) where.push(`NOT (to_tsvector('simple', coalesce(post.text, '')) @@ phraseto_tsquery('simple', ${add(term)}))`);
   const whereClause = `WHERE ${where.join(" AND ")}`;
-  const [result, count] = await Promise.all([pool.query(
-    `SELECT post_id AS id, profile_url AS \"targetUrl\", post_url AS url, author_name AS \"authorName\",
-       author_headline AS \"authorHeadline\", author_profile_url AS \"authorProfileUrl\",
-       author_avatar_url AS \"authorAvatar\", post_type AS \"postType\", posted_at AS \"postedAt\",
-       text, stats, media, article, document, reshared_post AS \"resharedPost\",
-       matched_terms AS \"matchedTerms\", topic, relevance_reason AS \"relevanceReason\",
-       target.display_name AS \"targetName\"
-     FROM people_tracker_posts post JOIN people_tracker_targets target USING (profile_url)
-     ${whereClause} ORDER BY posted_at DESC NULLS LAST LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]),
+  const selectCols = `SELECT post_id AS id, profile_url AS "targetUrl", post_url AS url, author_name AS "authorName",
+       author_headline AS "authorHeadline", author_profile_url AS "authorProfileUrl",
+       author_avatar_url AS "authorAvatar", post_type AS "postType", posted_at AS "postedAt",
+       text, stats, media, article, document, reshared_post AS "resharedPost",
+       matched_terms AS "matchedTerms", topic, relevance_reason AS "relevanceReason",
+       target.display_name AS "targetName"`;
+  const [result, count, pinnedRes] = await Promise.all([
+    pool.query(
+      `${selectCols}
+       FROM people_tracker_posts post JOIN people_tracker_targets target USING (profile_url)
+       ${whereClause} ORDER BY posted_at DESC NULLS LAST LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, limit, offset],
+    ),
     pool.query<{ total: string }>(`SELECT count(*)::text AS total FROM people_tracker_posts post JOIN people_tracker_targets target USING (profile_url) ${whereClause}`, values),
+    pinIds.length > 0 && offset === 0
+      ? pool.query(
+          `${selectCols}
+           FROM people_tracker_posts post JOIN people_tracker_targets target USING (profile_url)
+          WHERE target.active = true AND post.post_id = ANY($1::text[])
+          ORDER BY posted_at DESC NULLS LAST`,
+          [pinIds],
+        )
+      : Promise.resolve({ rows: [] as any[] }),
   ]);
+  const merged = [...pinnedRes.rows, ...result.rows];
+  const seen = new Set<string>();
+  const deduped = merged.filter((r) => {
+    if (seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
   const total = Number(count.rows[0]?.total ?? 0);
-  return { posts: result.rows, offset, nextOffset: offset + result.rows.length, total, hasMore: offset + result.rows.length < total };
+  return { posts: deduped, offset, nextOffset: offset + result.rows.length, total, hasMore: offset + result.rows.length < total };
 }
 
 function parseExcludedTerms(input: string) {
@@ -92,12 +117,32 @@ async function getSocialPosts(parameters: URLSearchParams) {
   if (latestPostDate && ((fromDate && fromDate > latestPostDate) || (toDate && toDate > latestPostDate))) {
     throw new ApiError(400, `Dates must be on or before the latest collected post date (${latestPostDate}).`);
   }
+  const pinIds = (parameters.get("pin_ids") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s.length <= 512)
+    .slice(0, 12);
   const totalCount = Number(countResult.rows[0]?.count ?? 0);
-  const rows = await pool.query<{ payload: LinkedInPost }>(
-    `SELECT payload FROM social_linkedin_posts post ${where} ORDER BY ${order} LIMIT ${add(limitValue)}`,
-    values,
-  );
-  return { posts: rows.rows.map(({ payload }) => payload), resultCount: totalCount, fetchedCount: rows.rowCount ?? 0, requestedCount: limitValue, earliestPostDate, latestPostDate };
+  const [rows, pinnedRows] = await Promise.all([
+    pool.query<{ payload: LinkedInPost }>(
+      `SELECT payload FROM social_linkedin_posts post ${where} ORDER BY ${order} LIMIT ${add(limitValue)}`,
+      values,
+    ),
+    pinIds.length > 0
+      ? pool.query<{ payload: LinkedInPost }>(
+          `SELECT payload FROM social_linkedin_posts WHERE deleted_at IS NULL AND post_id = ANY($1::text[])`,
+          [pinIds],
+        )
+      : Promise.resolve({ rows: [] as Array<{ payload: LinkedInPost }> }),
+  ]);
+  const merged = [...pinnedRows.rows, ...rows.rows].map(({ payload }) => payload);
+  const seen = new Set<string>();
+  const deduped = merged.filter((p) => {
+    if (seen.has(p.id)) return false;
+    seen.add(p.id);
+    return true;
+  });
+  return { posts: deduped, resultCount: totalCount, fetchedCount: rows.rowCount ?? 0, requestedCount: limitValue, earliestPostDate, latestPostDate };
 }
 
 

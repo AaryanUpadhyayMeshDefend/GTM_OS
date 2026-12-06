@@ -20,6 +20,7 @@ import {
   ArrowDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PET_SPOTLIGHT_RING_CLASS, useWorkspacePetOptional } from "@/components/workspace-pet-context";
 import type { BlogArticle } from "@/lib/blog-types";
 
 type BlogArticlesTableProps = {
@@ -42,6 +43,7 @@ export function BlogArticlesTable({
   selectedIds,
   onSelectionChange,
 }: BlogArticlesTableProps) {
+  const petCtx = useWorkspacePetOptional();
   const [searchTerm, setSearchTerm] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [dateFilter, setDateFilter] = useState<"all" | "past-month" | "past-week" | "today">("all");
@@ -545,12 +547,15 @@ export function BlogArticlesTable({
                 </td>
               </tr>
             ) : (
-              table.getRowModel().rows.map((row) => (
+              table.getRowModel().rows.map((row) => {
+                const isSpotlighted = Boolean(petCtx?.highlightedIds.has(row.original.id));
+                return (
                 <tr
                   key={row.id}
+                  data-pet-entity-id={row.original.id}
                   className={`hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors ${
                     selectedIds.has(row.original.id) ? "bg-[#EEF2FF]/60 dark:bg-indigo-500/15" : ""
-                  }`}
+                  } ${isSpotlighted ? PET_SPOTLIGHT_RING_CLASS : ""}`}
                 >
                   {row.getAllCells().map((cell) => (
                     <td
@@ -561,7 +566,8 @@ export function BlogArticlesTable({
                     </td>
                   ))}
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

@@ -210,7 +210,14 @@ export function PersonalFollowUpsClient() {
 
   useEffect(() => {
     void loadFollowUps();
-    return () => abortRef.current?.abort();
+    const onPetRefresh = () => {
+      void loadFollowUps({ silent: true });
+    };
+    window.addEventListener("meshdefend:personal-followups-refresh", onPetRefresh);
+    return () => {
+      window.removeEventListener("meshdefend:personal-followups-refresh", onPetRefresh);
+      abortRef.current?.abort();
+    };
   }, [loadFollowUps]);
 
   useEffect(() => {

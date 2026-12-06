@@ -31,6 +31,7 @@ import {
   useOutreachLocksMap,
 } from "@/components/outreach-lock-badge";
 import { TeamCollabPanel } from "@/components/team-collab-panel";
+import { PET_SPOTLIGHT_RING_CLASS, usePetUrlSync, useWorkspacePetOptional } from "@/components/workspace-pet-context";
 import {
   PLATFORM_LABELS,
   ROLE_FAMILY_LABELS,
@@ -273,8 +274,37 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   const [watchCountry, setWatchCountry] = useState("US");
   const [watchBusy, setWatchBusy] = useState(false);
 
+  const petCtx = useWorkspacePetOptional();
   const hasLoadedOnceRef = useRef(false);
   const rowRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const [pendingSelectId, setPendingSelectId] = useState<string | null>(null);
+
+  usePetUrlSync((sp) => {
+    const qParam = sp.get("q");
+    const countryParam = sp.get("country");
+    const tabParam = sp.get("tab") as HiringTab | null;
+    const idParam = sp.get("id");
+    if (qParam !== null) {
+      setQ(qParam);
+      setDebouncedQ(qParam.trim());
+    }
+    if (countryParam) setCountry(countryParam);
+    if (tabParam && ["feed", "companies", "saved"].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+    if (idParam) {
+      setPendingSelectId(idParam);
+    }
+  });
+
+  useEffect(() => {
+    if (!pendingSelectId || signals.length === 0) return;
+    const found = signals.find((s) => s.id === pendingSelectId);
+    if (found) {
+      setSelectedSignal(found);
+      setPendingSelectId(null);
+    }
+  }, [pendingSelectId, signals]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -1141,18 +1171,22 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                           .filter(Boolean)
                           .join(" · ");
 
+                        const isSpotlighted = Boolean(petCtx?.highlightedIds.has(signal.id));
                         return (
                           <tr
                             key={signal.id}
+                            data-pet-entity-id={signal.id}
                             onClick={(e) => {
                               const target = e.target as HTMLElement | null;
                               if (target?.closest("button,a,input,select")) return;
                               setSelectedSignal(signal);
                             }}
                             className={`cursor-pointer transition-colors duration-150 ${
-                              isSelected
-                                ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
-                                : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
+                              isSpotlighted
+                                ? `bg-orange-50/60 dark:bg-orange-950/25 ${PET_SPOTLIGHT_RING_CLASS}`
+                                : isSelected
+                                  ? "bg-indigo-50/55 dark:bg-indigo-500/12 shadow-[inset_3px_0_0_0_#4f46e5]"
+                                  : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
                             <td className="px-2.5 py-3 align-top text-center">

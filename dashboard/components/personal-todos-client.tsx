@@ -208,7 +208,14 @@ export function PersonalTodosClient() {
 
   useEffect(() => {
     void loadTodos();
-    return () => abortRef.current?.abort();
+    const onPetRefresh = () => {
+      void loadTodos({ silent: true });
+    };
+    window.addEventListener("meshdefend:personal-todos-refresh", onPetRefresh);
+    return () => {
+      window.removeEventListener("meshdefend:personal-todos-refresh", onPetRefresh);
+      abortRef.current?.abort();
+    };
   }, [loadTodos]);
 
   useEffect(() => {

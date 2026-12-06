@@ -601,6 +601,19 @@ body::-webkit-scrollbar,
   animation: meshdefend-pet-sweat 1.5s ease-in infinite;
 }
 
+@keyframes meshdefend-pet-spotlight-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(242, 86, 45, 0.72), 0 0 22px rgba(242, 86, 45, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(242, 86, 45, 0.95), 0 0 32px rgba(242, 86, 45, 0.45);
+  }
+}
+
+.meshdefend-pet-spotlight {
+  animation: meshdefend-pet-spotlight-pulse 1.35s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .login-reveal-1,
   .login-reveal-2,

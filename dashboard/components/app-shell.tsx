@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Suspense, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -21,7 +21,8 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { SuperIntelDrawer } from "@/components/super-intelligence-client";
+import { GlobalMeshDefendPet } from "@/components/meshdefend-ai-pet";
+import { WorkspacePetProvider, useWorkspacePetOptional } from "@/components/workspace-pet-context";
 import { NotificationBell } from "@/components/notification-bell";
 import { ThemeToggle } from "@/components/theme-provider";
 import type { LucideIcon } from "lucide-react";
@@ -147,14 +148,14 @@ function initials(name: string) {
   );
 }
 
-export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
+function AppShellInner({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
   const router = useRouter();
+  const petCtx = useWorkspacePetOptional();
   const [view, setView] = useState<DashboardView>("social");
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [copilotOpen, setCopilotOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [brandName, setBrandName] = useState("MeshDefend");
@@ -291,12 +292,12 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCopilotOpen((prev) => !prev);
+        petCtx?.setCopilotOpen((prev) => !prev);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [petCtx]);
 
   if (pathname === "/login") {
     return <ShellContext.Provider value={context}>{children}</ShellContext.Provider>;
@@ -603,7 +604,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 <ThemeToggle compact className="size-8" />
                 <button
                   type="button"
-                  onClick={() => setCopilotOpen(true)}
+                  onClick={() => petCtx?.setCopilotOpen(true)}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
                   <Sparkles className="size-3 text-emerald-600 dark:text-emerald-400" />
@@ -621,7 +622,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         </div>
       </div>
 
-      <SuperIntelDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} userName={user?.name} />
+      <Suspense fallback={null}>
+        <GlobalMeshDefendPet />
+      </Suspense>
 
       {profileOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs dark:bg-black/70">
@@ -719,5 +722,13 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         </div>
       )}
     </ShellContext.Provider>
+  );
+}
+
+export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <WorkspacePetProvider>
+      <AppShellInner>{children}</AppShellInner>
+    </WorkspacePetProvider>
   );
 }

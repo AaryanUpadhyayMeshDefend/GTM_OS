@@ -399,6 +399,50 @@ async function performScopedWebSearch(input: {
   };
 }
 
+/** Runs general Serper Web + News search (with Bing RSS fallback) for workspace-wide Pet Copilot queries. */
+export async function runGeneralWebSearch(
+  rawQuery: string,
+  opts?: { maxResults?: number; country?: string | null; includeNews?: boolean; fetchFn?: typeof fetch },
+): Promise<ContextualWebSource[]> {
+  const query = compactText(rawQuery, 160);
+  if (!query) return [];
+  const maxResults = Math.max(1, Math.min(8, opts?.maxResults ?? 4));
+  const fetchImpl = opts?.fetchFn ?? fetch;
+  const serperKey = process.env.SERPER_API_KEY?.trim();
+  const gl = glFromCountry(opts?.country);
+  const collected: ContextualWebSource[] = [];
+  const seen = new Set<string>();
+
+  if (serperKey) {
+    try {
+      const searchHits = await querySerperEndpoint(
+        "https://google.serper.dev/search",
+        serperKey,
+        { q: query, num: maxResults + 1, ...(gl ? { gl } : {}) },
+        fetchImpl,
+      );
+      for (const h of searchHits) pushValidWebSource(collected, seen, h);
+      if (opts?.includeNews && collected.length < maxResults) {
+        const newsHits = await querySerperEndpoint(
+          "https://google.serper.dev/news",
+          serperKey,
+          { q: query, num: 4, ...(gl ? { gl } : {}) },
+          fetchImpl,
+        );
+        for (const h of newsHits) pushValidWebSource(collected, seen, h);
+      }
+    } catch {
+      // Fall back to RSS cleanly
+    }
+  }
+
+  if (collected.length === 0) {
+    const rssHits = await queryBingNewsRssFallback(query, fetchImpl);
+    for (const h of rssHits) pushValidWebSource(collected, seen, h);
+  }
+  return collected.slice(0, maxResults);
+}
+
 /** Loads persisted chat thread messages for a specific RFP or Incident scoped to the current user. */
 export async function loadContextualAskHistory(
   pool: Pool,

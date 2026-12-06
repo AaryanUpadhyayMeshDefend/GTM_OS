@@ -8,6 +8,7 @@ import { MeshDefendLoader } from "@/components/meshdefend-loader";
 import { BlogArticlesTable } from "@/components/blog-intelligence/blog-articles-table";
 import { ArticleReaderSheet } from "@/components/blog-intelligence/article-reader-sheet";
 import { SourceRegistryDialog } from "@/components/blog-intelligence/source-registry-dialog";
+import { usePetUrlSync } from "@/components/workspace-pet-context";
 import type { BlogArticle, BlogSource } from "@/lib/blog-types";
 import { useRouter } from "next/navigation";
 
@@ -19,7 +20,22 @@ export default function BlogIntelligencePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeArticle, setActiveArticle] = useState<BlogArticle | null>(null);
+  const [pendingArticleId, setPendingArticleId] = useState<string | null>(null);
   const [sourceDialogOpen, setSourceDialogOpen] = useState(false);
+
+  usePetUrlSync((sp) => {
+    const aid = sp.get("articleId")?.trim();
+    if (aid) setPendingArticleId(aid);
+  });
+
+  useEffect(() => {
+    if (!pendingArticleId || articles.length === 0) return;
+    const found = articles.find((a) => a.id === pendingArticleId);
+    if (found) {
+      setActiveArticle(found);
+      setPendingArticleId(null);
+    }
+  }, [pendingArticleId, articles]);
   const [dialogTab, setDialogTab] = useState<"sources" | "add">("sources");
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ type: "info" | "success" | "error"; text: string } | null>(null);

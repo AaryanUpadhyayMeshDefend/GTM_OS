@@ -2,7 +2,7 @@ export type MarkdownBlock =
   | { type: "heading"; level: 1 | 2 | 3 | 4; text: string }
   | { type: "paragraph"; text: string }
   | { type: "ul"; items: Array<{ text: string; indent: number }> }
-  | { type: "ol"; items: string[] }
+  | { type: "ol"; start: number; items: string[] }
   | { type: "blockquote"; lines: string[] }
   | { type: "code"; lang: string; code: string }
   | { type: "table"; headers: string[]; rows: string[][] }
@@ -180,7 +180,9 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
     }
 
     // Ordered list (`1. `, `2) `)
-    if (/^\s*\d+[.)]\s+(.+)$/.test(line)) {
+    const firstOlMatch = /^\s*(\d+)[.)]\s+(.+)$/.exec(line);
+    if (firstOlMatch) {
+      const start = Math.max(1, Number.parseInt(firstOlMatch[1], 10) || 1);
       const items: string[] = [];
       while (i < lines.length) {
         const m = /^\s*\d+[.)]\s+(.+)$/.exec(lines[i]);
@@ -188,7 +190,7 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
         items.push(m[1].trim());
         i += 1;
       }
-      blocks.push({ type: "ol", items });
+      blocks.push({ type: "ol", start, items });
       continue;
     }
 

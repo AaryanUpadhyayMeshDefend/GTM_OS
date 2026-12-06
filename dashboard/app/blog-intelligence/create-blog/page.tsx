@@ -11,6 +11,7 @@ import {
 import Link from "next/link";
 import { CreatePublishBackLink } from "@/components/create-publish-back-link";
 import { triggerNotificationRefresh } from "@/components/notification-bell";
+import { usePetUrlSync } from "@/components/workspace-pet-context";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -148,6 +149,8 @@ function CreateBlogWorkspaceContent() {
   const searchParams = useSearchParams();
   const refParam = searchParams.get("ref") || "";
   const urlDraftId = searchParams.get("draft") || "";
+  const urlPrompt = searchParams.get("prompt")?.trim() || "";
+  const urlTitle = searchParams.get("title")?.trim() || "";
   const urlRefIds = useMemo(
     () =>
       refParam
@@ -192,7 +195,7 @@ function CreateBlogWorkspaceContent() {
   const [copiedPad, setCopiedPad] = useState(false);
 
   // Side Panel State (Saved Blogs Reader + Groq AI Chat + Saved Drafts)
-  const [sideTab, setSideTab] = useState<SideTab>("saved");
+  const [sideTab, setSideTab] = useState<SideTab>(urlPrompt ? "chat" : "saved");
   const [articleScope, setArticleScope] = useState<ArticleScope>(
     urlRefIds.length > 0 ? "attached" : "saved",
   );
@@ -263,6 +266,41 @@ function CreateBlogWorkspaceContent() {
       setArticleScope((prev) => (prev === "saved" ? "attached" : prev));
     }
   }, [urlRefIds]);
+
+  // Pre-fill AI writing brief and draft title from URL (?prompt=&title=) and Pet handoffs
+  useEffect(() => {
+    if (urlTitle) {
+      setDraftTitle((prev) => prev || urlTitle);
+    }
+    if (urlPrompt) {
+      setChatInput((prev) => prev || urlPrompt);
+      setSideTab("chat");
+    }
+  }, [urlPrompt, urlTitle]);
+
+  usePetUrlSync((params) => {
+    const promptParam = params.get("prompt")?.trim();
+    const titleParam = params.get("title")?.trim();
+    const refRaw = params.get("ref")?.trim();
+    if (titleParam) {
+      setDraftTitle((prev) => (dirty && prev ? prev : titleParam));
+    }
+    if (promptParam) {
+      setChatInput(promptParam);
+      setSideTab("chat");
+    }
+    if (refRaw) {
+      const nextRefs = refRaw
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (nextRefs.length > 0) {
+        setAttachedArticleIds((prev) => Array.from(new Set([...prev, ...nextRefs])));
+        setInspectArticleId(nextRefs[0]);
+        setArticleScope("attached");
+      }
+    }
+  });
 
   const loadWorkspaceData = useCallback(async () => {
     setLoadingData(true);

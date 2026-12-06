@@ -243,8 +243,30 @@ export function PersonalNotesClient() {
   );
 
   useEffect(() => {
-    void loadList();
+    const initialNoteId =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("noteId") || undefined
+        : undefined;
+    void loadList(initialNoteId ? { selectId: initialNoteId } : undefined);
+
+    const onPetRefresh = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ targetRoute?: string; noteId?: string }>).detail;
+      let targetNoteId = detail?.noteId;
+      if (!targetNoteId && detail?.targetRoute) {
+        const qIdx = detail.targetRoute.indexOf("?");
+        if (qIdx >= 0) {
+          targetNoteId = new URLSearchParams(detail.targetRoute.slice(qIdx + 1)).get("noteId") || undefined;
+        }
+      }
+      if (!targetNoteId && typeof window !== "undefined") {
+        targetNoteId = new URLSearchParams(window.location.search).get("noteId") || undefined;
+      }
+      void loadList({ selectId: targetNoteId, silent: true });
+    };
+
+    window.addEventListener("meshdefend:personal-notes-refresh", onPetRefresh);
     return () => {
+      window.removeEventListener("meshdefend:personal-notes-refresh", onPetRefresh);
       void flushPendingSave(true);
     };
   }, [loadList, flushPendingSave]);

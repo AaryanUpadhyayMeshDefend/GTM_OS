@@ -11,6 +11,7 @@ import {
   useOutreachLocksMap,
 } from "@/components/outreach-lock-badge";
 import { TeamCollabPanel } from "@/components/team-collab-panel";
+import { PET_SPOTLIGHT_RING_CLASS, usePetUrlSync, useWorkspacePetOptional } from "@/components/workspace-pet-context";
 import { getMatchedKeywords, type MatchMode } from "@/lib/social-search";
 import {
   Bookmark, ChevronDown, ChevronLeft, ChevronRight, Heart, Linkedin,
@@ -128,6 +129,8 @@ function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded
   const bodyRef = useRef<HTMLDivElement>(null);
   const [isClamped, setIsClamped] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
+  const petCtx = useWorkspacePetOptional();
+  const isSpotlighted = Boolean(petCtx?.highlightedIds.has(post.id));
   const matchedKeywords = getMatchedKeywords([post.text, ...post.hashtags].join(" "), searchKeyword, searchMode);
   const keywords = [...matchedKeywords, ...post.hashtags];
   useEffect(() => {
@@ -140,13 +143,18 @@ function SocialPostCard({ post, searchKeyword, searchMode, saved, note, expanded
     return () => observer.disconnect();
   }, [expanded, post.text]);
 
-  return <article className="group flex h-full min-h-[260px] flex-col rounded-[var(--social-radius-card)] border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 transition-[border-color,box-shadow] duration-150 ease-out hover:border-slate-300 dark:hover:border-zinc-700 hover:shadow-[var(--social-shadow-hover)] motion-reduce:transition-none">
+  return <article data-pet-entity-id={post.id} className={`group flex h-full min-h-[260px] flex-col rounded-[var(--social-radius-card)] border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-5 transition-[border-color,box-shadow] duration-150 ease-out hover:border-slate-300 dark:hover:border-zinc-700 hover:shadow-[var(--social-shadow-hover)] motion-reduce:transition-none ${isSpotlighted ? PET_SPOTLIGHT_RING_CLASS : ""}`}>
     <header className="flex items-start gap-3">
       <AuthorAvatar name={post.author} src={post.authorAvatarUrl} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">
-            {post.authorProfileUrl ? <a href={post.authorProfileUrl} target="_blank" rel="noreferrer" className={"rounded-sm hover:underline " + focusClass}>{post.author}</a> : post.author}
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-zinc-100">
+            <span className="truncate">{post.authorProfileUrl ? <a href={post.authorProfileUrl} target="_blank" rel="noreferrer" className={"rounded-sm hover:underline " + focusClass}>{post.author}</a> : post.author}</span>
+            {isSpotlighted && (
+              <span className="shrink-0 rounded-full bg-[#f2562d] px-1.5 py-0.5 text-[9.5px] font-bold text-white shadow-xs">
+                Pet Pick
+              </span>
+            )}
           </div>
           <span className="flex items-center gap-1.5 text-xs"><span className="inline-flex items-center gap-1 rounded-full border border-blue-200 dark:border-sky-500/25 bg-blue-50 dark:bg-sky-500/12 px-2 py-1 font-medium text-blue-800 dark:text-sky-300"><Linkedin size={13} strokeWidth={1.75} aria-hidden="true" />LinkedIn</span><time className="text-slate-500 dark:text-zinc-400" dateTime={post.publishedAt || undefined}>{formatDate(post.publishedAt)}</time></span>
         </div>
@@ -246,16 +254,50 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
   const [savingPost, setSavingPost] = useState(false);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
+  const petCtx = useWorkspacePetOptional();
+  const initialMountHandledRef = useRef(false);
   const latestScan = scanStatus?.latestScan;
   useEffect(() => {
     let active = true;
+    const sp = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    const urlQ = (sp.get("q") || sp.get("keyword") || "").trim();
+    const urlFrom = sp.get("from") || sp.get("from_date") || "";
+    const urlTo = sp.get("to") || sp.get("to_date") || "";
+    const urlView = sp.get("view") || "";
+    const urlPostId = sp.get("postId") || "";
+    const urlHighlight = sp.get("highlight") || "";
+
+    if (urlQ) {
+      setKeyword(urlQ);
+      setSearchedKeyword(urlQ);
+    }
+    if (urlFrom) setFromDate(urlFrom);
+    if (urlTo) setToDate(urlTo);
+    if (urlView === "saved") setShowSaved(true);
+    if (urlView === "approachable") setSortType("date_posted");
+    if (urlPostId) setExpanded((prev) => [...new Set([...prev, urlPostId])]);
+
+    const pinIds = Array.from(
+      new Set([urlPostId, ...urlHighlight.split(",")].map((s) => s.trim()).filter(Boolean)),
+    ).slice(0, 12);
+    const feedQs = new URLSearchParams({
+      count: urlPostId || urlHighlight || urlView === "approachable" ? "120" : "30",
+      sort: urlView === "approachable" ? "date_posted" : "likes",
+      matchMode: "any",
+      group: "all",
+    });
+    if (pinIds.length > 0) feedQs.set("pin_ids", pinIds.join(","));
+    if (urlQ) feedQs.set("keyword", urlQ);
+    if (urlFrom) feedQs.set("from_date", urlFrom);
+    if (urlTo) feedQs.set("to_date", urlTo);
+
     async function loadDashboardData() {
       setLoading(true);
       try {
         const [watchlistResponse, statusResponse, feedResponse, savedResponse] = await Promise.all([
           fetch("/api/social-intelligence/linkedin/watchlists", { cache: "no-store" }),
           fetch("/api/social-intelligence/linkedin/status", { cache: "no-store" }),
-          fetch("/api/social-intelligence/linkedin/posts?count=30&sort=likes&matchMode=any&group=all", { cache: "no-store" }),
+          fetch(`/api/social-intelligence/linkedin/posts?${feedQs.toString()}`, { cache: "no-store" }),
           fetch("/api/social-intelligence/linkedin/saved", { cache: "no-store" }),
         ]);
         const [watchlistData, statusData, feedData, savedData] = await Promise.all([
@@ -313,10 +355,78 @@ export function SocialIntelligencePage({ loading: initialLoading = false }: { lo
     void loadDashboardData();
     return () => { active = false; };
   }, []);
+
+  usePetUrlSync((sp) => {
+    if (!initialMountHandledRef.current) {
+      initialMountHandledRef.current = true;
+      return;
+    }
+    const urlQ = (sp.get("q") || sp.get("keyword") || "").trim();
+    const urlFrom = sp.get("from") || sp.get("from_date") || "";
+    const urlTo = sp.get("to") || sp.get("to_date") || "";
+    const urlView = sp.get("view") || "";
+    const urlPostId = sp.get("postId") || "";
+    const urlHighlight = sp.get("highlight") || "";
+    if (!urlQ && !urlFrom && !urlTo && !urlView && !urlPostId && !urlHighlight) return;
+
+    setKeyword(urlQ);
+    setSearchedKeyword(urlQ);
+    setFromDate(urlFrom);
+    setToDate(urlTo);
+    setMinLikes("");
+    setExcludeKeyword("");
+    setSearchedMatchMode("any");
+    setSearchedGroupKey("all");
+    setShowSaved(urlView === "saved");
+    if (urlView === "approachable") setSortType("date_posted");
+    if (urlPostId) setExpanded((prev) => [...new Set([...prev, urlPostId])]);
+    setPageNumber(1);
+
+    if (urlView !== "saved") {
+      const pinIds = Array.from(
+        new Set([urlPostId, ...urlHighlight.split(",")].map((s) => s.trim()).filter(Boolean)),
+      ).slice(0, 12);
+      const qs = new URLSearchParams({
+        keyword: urlQ,
+        matchMode: "any",
+        from_date: urlFrom,
+        to_date: urlTo,
+        sort: urlView === "approachable" ? "date_posted" : sortType,
+        count: "120",
+        group: "all",
+        exclude: "",
+      });
+      if (pinIds.length > 0) qs.set("pin_ids", pinIds.join(","));
+      setLoading(true);
+      void fetch(`/api/social-intelligence/linkedin/posts?${qs.toString()}`, { cache: "no-store" })
+        .then((r) => readApiJson<DbSearchResponse>(r).then((d) => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+          if (ok && Array.isArray(d.posts)) {
+            setPosts(d.posts);
+            setResultCount(d.resultCount ?? 0);
+            setFetchedCount(d.fetchedCount ?? 0);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoading(false));
+    }
+  });
+
   const savedIds = useMemo(() => new Set(savedPosts.map(({ post }) => post.id)), [savedPosts]);
-  const visiblePosts = useMemo(() => sortPosts(posts.filter((post) =>
-    minLikes === "" || ((post.likes ?? post.reactions) !== null && (post.likes ?? post.reactions)! >= Number(minLikes)),
-  ), sortType), [posts, minLikes, sortType]);
+  const highlightedIdsSet = petCtx?.highlightedIds;
+  const visiblePosts = useMemo(() => {
+    const base = sortPosts(
+      posts.filter((post) =>
+        minLikes === "" || ((post.likes ?? post.reactions) !== null && (post.likes ?? post.reactions)! >= Number(minLikes)),
+      ),
+      sortType,
+    );
+    if (!highlightedIdsSet || highlightedIdsSet.size === 0) return base;
+    return [
+      ...base.filter((p) => highlightedIdsSet.has(p.id)),
+      ...base.filter((p) => !highlightedIdsSet.has(p.id)),
+    ];
+  }, [posts, minLikes, sortType, highlightedIdsSet]);
   const displayPosts = showSaved ? savedPosts.map(({ post }) => post) : visiblePosts;
   const resultPageCount = Math.max(1, Math.ceil(displayPosts.length / 50));
   const currentResultPage = Math.min(pageNumber, resultPageCount);

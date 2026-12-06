@@ -21,6 +21,14 @@ import {
   type SuperToolName,
 } from "../services/super-intelligence.js";
 import {
+  clearPetCopilotThread,
+  executePetProposedAction,
+  getPetMorningDigest,
+  loadPetCopilotThread,
+  runPetCopilotTurn,
+  type PetProposedActionKind,
+} from "../services/pet-copilot.js";
+import {
   compactLongTextForPrompt,
   extractDocumentText,
   ingestCompanyDocumentToKb,
@@ -102,6 +110,78 @@ export async function handleSuperIntelligence(input: {
   const path = url.pathname;
   if (!path.startsWith("/api/super-intelligence/")) return false;
   const method = request.method ?? "GET";
+
+  // 0. Global Draggable Pet Copilot endpoints
+  if (method === "GET" && path === "/api/super-intelligence/pet/digest") {
+    const digest = await getPetMorningDigest(pool, ownerOid);
+    sendJson(response, 200, { digest });
+    return true;
+  }
+
+  if (method === "GET" && path === "/api/super-intelligence/pet/thread") {
+    const messages = await loadPetCopilotThread(pool, ownerOid);
+    sendJson(response, 200, { messages });
+    return true;
+  }
+
+  if (method === "DELETE" && path === "/api/super-intelligence/pet/thread") {
+    await clearPetCopilotThread(pool, ownerOid);
+    sendJson(response, 200, { ok: true });
+    return true;
+  }
+
+  if (method === "POST" && path === "/api/super-intelligence/pet/turn") {
+    const rawBody = await readJson(request).catch(() => ({}));
+    const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? (rawBody as Record<string, unknown>) : {};
+    const message = typeof body.message === "string" ? body.message : "";
+    const currentPath = typeof body.currentPath === "string" ? body.currentPath : "/";
+    const useWebSearch = Boolean(body.useWebSearch);
+    const entityContext =
+      body.entityContext && typeof body.entityContext === "object"
+        ? (body.entityContext as { scope?: string; entityId?: string; title?: string; subtitle?: string })
+        : null;
+    const result = await runPetCopilotTurn({
+      pool,
+      actor: actor ?? { oid: ownerOid, name: "Member", email: "", department: "GTM", roles: ["member"] },
+      message,
+      currentPath,
+      useWebSearch,
+      entityContext,
+    });
+    sendJson(response, 200, result);
+    return true;
+  }
+
+  if (method === "POST" && path === "/api/super-intelligence/pet/execute") {
+    const rawBody = await readJson(request).catch(() => ({}));
+    const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? (rawBody as Record<string, unknown>) : {};
+    const kind = typeof body.kind === "string" ? (body.kind as PetProposedActionKind) : null;
+    const allowedKinds = new Set<PetProposedActionKind>([
+      "claim_outreach_lock",
+      "create_personal_followup",
+      "create_personal_todo",
+      "create_personal_note",
+      "add_to_collection",
+      "save_workspace_item",
+      "open_studio_draft",
+    ]);
+    if (!kind || !allowedKinds.has(kind)) {
+      throw new ApiError(400, "Invalid Pet action kind.");
+    }
+    const args =
+      body.args && typeof body.args === "object" && !Array.isArray(body.args)
+        ? (body.args as Record<string, unknown>)
+        : {};
+    const execOut = await executePetProposedAction({
+      pool,
+      boss,
+      actor: actor ?? { oid: ownerOid, name: "Member", email: "", department: "GTM", roles: ["member"] },
+      kind,
+      args,
+    });
+    sendJson(response, 200, execOut);
+    return true;
+  }
 
   // 1. GET /api/super-intelligence/telemetry
   if (method === "GET" && path === "/api/super-intelligence/telemetry") {
