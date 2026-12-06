@@ -69,6 +69,7 @@ import {
   stripReasoningBlocks,
 } from "../lib/llm.js";
 import { isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
+import { ssrfSafeHttpsResponse } from "../lib/rfp-ssrf.js";
 import { validatePublicHttpsUrl } from "./blog-crawler.js";
 
 // ============================================================================
@@ -1135,14 +1136,14 @@ async function fetchArticleTextPermitted(
 ): Promise<{ status: "fetched" | "metadata_only" | "blocked"; text: string }> {
   if (!url || /\.onion(\/|$)/i.test(url)) return { status: "blocked", text: "" };
   try {
-    validatePublicHttpsUrl(url);
-    const res = await fetchFn(url, {
+    const customFetchFn = fetchFn !== fetch ? fetchFn : undefined;
+    const { response: res } = await ssrfSafeHttpsResponse(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; MeshDefend-CyberIntelBot/1.0; +https://meshdefend.io)",
         Accept: "text/html,application/xhtml+xml,text/plain;q=0.8",
       },
-      redirect: "follow",
-      signal: AbortSignal.timeout(8_000),
+      timeoutMs: 8_000,
+      fetchFn: customFetchFn,
     });
     if (res.status === 401 || res.status === 403 || res.status === 451 || res.status === 402) {
       return { status: "blocked", text: "" };

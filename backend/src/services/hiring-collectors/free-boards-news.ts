@@ -36,6 +36,12 @@ function num(value: unknown): number | null {
   return null;
 }
 
+function safeIsoDate(val: unknown): string | null {
+  if (val === null || val === undefined || val === "") return null;
+  const d = typeof val === "number" ? new Date(val) : new Date(String(val));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 const USAJOBS_KEYWORDS = [
   "Cyber Resilience",
   "Business Continuity",
@@ -119,7 +125,7 @@ export async function collectUsaJobs(
           bodyText: summary,
           matchedSearchTerm: kw,
           extractedEmails: extractEmailsFromText(summary),
-          postedAt: pub ? new Date(pub).toISOString() : null,
+          postedAt: safeIsoDate(pub),
           hiringManagerName: "",
           hiringManagerHeadline: "",
           hiringManagerProfileUrl: "",
@@ -166,7 +172,7 @@ export async function collectArbeitnow(
         const match = matchHiringRole(title, body, "job_listing");
         if (!match.matched) continue;
         const loc = str(job.location);
-        const createdAt = typeof job.created_at === "number" ? new Date(job.created_at * 1000).toISOString() : null;
+        const createdAt = typeof job.created_at === "number" ? safeIsoDate(job.created_at * 1000) : null;
         out.push({
           externalId: str(job.slug) || url,
           sourceId: "free-arbeitnow",
@@ -256,7 +262,7 @@ export async function collectRemotiveAndJobicy(deps?: FreeBoardCollectorDeps): P
           bodyText: body,
           matchedSearchTerm: title,
           extractedEmails: extractEmailsFromText(body),
-          postedAt: pub ? new Date(pub).toISOString() : null,
+          postedAt: safeIsoDate(pub),
           hiringManagerName: "",
           hiringManagerHeadline: "",
           hiringManagerProfileUrl: "",
@@ -316,7 +322,7 @@ export async function collectRemotiveAndJobicy(deps?: FreeBoardCollectorDeps): P
           bodyText: body,
           matchedSearchTerm: title,
           extractedEmails: extractEmailsFromText(body),
-          postedAt: pub ? new Date(pub).toISOString() : null,
+          postedAt: safeIsoDate(pub),
           hiringManagerName: "",
           hiringManagerHeadline: "",
           hiringManagerProfileUrl: "",
@@ -618,8 +624,23 @@ export async function collectSerperJobsAndX(
             host.includes("smartrecruiters.com") ||
             host === "apply.workable.com"
               ? (pathParts[0] || "")
-              : host.endsWith(".myworkdayjobs.com")
-                ? (host.split(".")[0].length > 2 ? host.split(".")[0] : (pathParts[1] || host.split(".")[0]))
+              : host.endsWith(".myworkdayjobs.com") || host.endsWith(".myworkdaysite.com")
+                ? (() => {
+                    const firstSub = host.split(".")[0] || "";
+                    const siteSeg =
+                      (/^[a-z]{2}(?:-[a-z]{2})?$/i.test(pathParts[0] || "") ? pathParts[1] : pathParts[0]) || "";
+                    if (/^wd\d+$/i.test(firstSub)) {
+                      return siteSeg || "";
+                    }
+                    if (
+                      firstSub.length <= 2 &&
+                      siteSeg &&
+                      !/^(?:careers?|jobs?|external|search|apply)$/i.test(siteSeg)
+                    ) {
+                      return siteSeg;
+                    }
+                    return firstSub;
+                  })()
                 : "";
           const liHiringMatch = /^(.+?)\s+hiring\s+(.+?)(?:\s+in\s+[^|]+)?(?:\s*[|-].*)?$/i.exec(title);
           const liSlugMatch = host.includes("linkedin.com")

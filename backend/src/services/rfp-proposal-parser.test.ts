@@ -931,3 +931,66 @@ test("Map-Reduce proposal guardrails downgrade hallucinated single-app dev/suppo
   });
   assert.equal(Boolean(itSocOutOnly.summary.score_breakdown?.non_it_rejected), false);
 });
+
+test("buildProposalAnalysisBatches accounts for header overhead and map phase keeps valid clauses when one clause has unknown category", async () => {
+  const sections = Array.from({ length: 6 }, (_, idx) => ({
+    section_id: `SEC-${idx}`,
+    doc_name: "solicitation.pdf",
+    source_url: "https://sam.gov/opp/test",
+    section_ref: `${idx + 1}. Technical Scope ${idx}`,
+    section_type: "technical_scope" as const,
+    page_start: idx + 1,
+    page_end: idx + 1,
+    text: "Mandatory immutable cyber recovery and observability SLA validation. ".repeat(20),
+    char_count: 1400,
+    signal_score: 50 - idx,
+  }));
+  const batches = buildProposalAnalysisBatches(sections, { maxBatchChars: 3200, maxBatches: 3 });
+  assert.ok(batches.length <= 3);
+  const batchedIds = batches.flatMap((b) => b.sections.map((s) => s.section_id));
+  assert.ok(batchedIds.includes("SEC-0"));
+  for (const b of batches) {
+    assert.ok(b.char_count <= 3600, `batch char_count unexpectedly bloated: ${b.char_count}`);
+  }
+
+  const snapshot = await loadProposalCapabilitySnapshot(null);
+  const mapped = await analyzeProposalClausesMapPhase({
+    batches: batches.slice(0, 1),
+    sections: sections.slice(0, 1),
+    pages: [{ page: 1, text: sections[0].text }],
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "Cyber Recovery Assessment",
+    buyerOrg: "Agency",
+    sourceUrl: "https://sam.gov/opp/test",
+    snapshot,
+    customLlmFn: async () => ({
+      clauses: [
+        {
+          clause_id: "REQ-VALID",
+          section_ref: "SEC-0",
+          doc_name: "solicitation.pdf",
+          page_number: 1,
+          requirement: "Provide automated immutable backup recovery verification with cleanroom posture checks.",
+          source_quote: "Provide automated immutable backup recovery verification",
+          category: "unknown_future_category",
+          mandatory: true,
+          fit_status: "direct_fit",
+          matched_capabilities: ["Unified Observability"],
+          how_meshdefend_fits: "Direct ResOC fit",
+          gap_or_boundary: "",
+          confidence: "high",
+        },
+        {
+          clause_id: "REQ-TINY",
+          requirement: "x",
+          source_quote: "y",
+        },
+      ],
+    }),
+  });
+  assert.equal(mapped.usedLlm, true);
+  assert.equal(mapped.clauses.length, 1);
+  assert.equal(mapped.clauses[0].clause_id, "REQ-VALID");
+  assert.equal(mapped.clauses[0].category, "technical");
+});

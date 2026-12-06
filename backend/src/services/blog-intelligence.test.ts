@@ -639,3 +639,39 @@ test("Newsletter HTML escapes XSS payloads and blog chat includes team-visible d
   assert.ok(draftSql);
   assert.match(draftSql, /COALESCE\(visibility,\s*'team'\)\s*=\s*'team'/i);
 });
+
+test("Blog SSRF blocks mapped IPv6, CGNAT, credentials, and single-label hosts; draft update preserves private visibility", async () => {
+  assert.throws(() => validatePublicHttpsUrl("https://[::ffff:127.0.0.1]/rss"), /blocked/i);
+  assert.throws(() => validatePublicHttpsUrl("https://100.64.0.1/feed"), /blocked/i);
+  assert.throws(() => validatePublicHttpsUrl("https://user:pass@example.com/feed"), /blocked/i);
+  assert.throws(() => validatePublicHttpsUrl("https://intranet/blog"), /blocked/i);
+
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const mockPool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      if (sql.includes("UPDATE blog_drafts")) {
+        return {
+          rows: [{ id: "draft-1", title: "Updated Title", visibility: "private", owner_oid: "owner-1" }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  const res = mockResponse();
+  await handleBlogIntelligence(
+    mockRequest("PUT", "/api/blog-intelligence/drafts/draft-1", { title: "Updated Title" }),
+    res,
+    new URL("http://127.0.0.1:4100/api/blog-intelligence/drafts/draft-1"),
+    "owner-1",
+    mockPool as any,
+    null,
+  );
+  assert.equal(res.statusCode, 200);
+  const updateQ = queries.find((q) => q.sql.includes("UPDATE blog_drafts"));
+  assert.ok(updateQ);
+  assert.ok(updateQ.sql.includes("COALESCE($6"));
+  assert.equal(updateQ.params[5], null);
+});

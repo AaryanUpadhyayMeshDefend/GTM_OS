@@ -41,7 +41,7 @@ function upsertInMemoryArticles(
 
   for (const [id, art] of inMemoryArticles.entries()) {
     const t = new Date(art.published_at).getTime();
-    if (Number.isNaN(t) || t < cutoff) {
+    if (!art.is_saved && (Number.isNaN(t) || t < cutoff)) {
       inMemoryArticles.delete(id);
       continue;
     }
@@ -105,12 +105,21 @@ async function persistSourceArticlesToDb(
   feedType: string,
   pruneStaleForFullWindow = false
 ): Promise<number> {
-  await pool.query(`DELETE FROM blog_articles WHERE published_at < NOW() - INTERVAL '95 days'`);
+  await pool.query(
+    `DELETE FROM blog_articles a
+      WHERE a.published_at < NOW() - INTERVAL '95 days'
+        AND a.is_saved = false
+        AND NOT EXISTS (SELECT 1 FROM saved_blog_articles sba WHERE sba.article_id = a.id)`,
+  );
 
   if (pruneStaleForFullWindow && articles.length > 0) {
     const freshUrls = articles.map((a) => a.canonical_url);
     await pool.query(
-      `DELETE FROM blog_articles WHERE source_id = $1 AND is_saved = false AND NOT (canonical_url = ANY($2))`,
+      `DELETE FROM blog_articles a
+        WHERE a.source_id = $1
+          AND a.is_saved = false
+          AND NOT EXISTS (SELECT 1 FROM saved_blog_articles sba WHERE sba.article_id = a.id)
+          AND NOT (a.canonical_url = ANY($2))`,
       [sourceId, freshUrls]
     );
   }
@@ -860,7 +869,8 @@ export async function handleBlogIntelligence(
     const body: any = await readJson(request, 512_000);
     const title = String(body?.title ?? "").trim() || "Untitled Blog Draft";
     const markdownContent = String(body?.markdown_content ?? "");
-    const visibility = body?.visibility === "private" ? "private" : "team";
+    const explicitVisibility =
+      body?.visibility === "private" || body?.visibility === "team" ? body.visibility : undefined;
     const referenceArticleIds: string[] = Array.isArray(body?.reference_article_ids)
       ? body.reference_article_ids.filter((id: unknown) => typeof id === "string")
       : [];
@@ -872,10 +882,10 @@ export async function handleBlogIntelligence(
       try {
         const res = await pool.query(
           `UPDATE blog_drafts
-           SET title = $3, markdown_content = $4, reference_article_ids = $5, visibility = $6, version = version + 1, updated_at = NOW()
+           SET title = $3, markdown_content = $4, reference_article_ids = $5, visibility = COALESCE($6, visibility), version = version + 1, updated_at = NOW()
            WHERE id = $1 AND (author_oid = $2 OR COALESCE(visibility, 'team') = 'team')
            RETURNING id, author_oid, title, user_prompt, reference_article_ids, markdown_content, version, COALESCE(visibility, 'team') AS visibility, created_at, updated_at`,
-          [draftId, ownerOid, title, markdownContent, referenceArticleIds, visibility]
+          [draftId, ownerOid, title, markdownContent, referenceArticleIds, explicitVisibility ?? null]
         );
         if (res.rows.length > 0) updatedDraft = res.rows[0];
       } catch {}
@@ -888,7 +898,7 @@ export async function handleBlogIntelligence(
         title,
         markdown_content: markdownContent,
         reference_article_ids: referenceArticleIds,
-        visibility,
+        visibility: explicitVisibility ?? (existingMem.visibility === "private" ? "private" : "team"),
         version: (existingMem.version || 1) + 1,
         updated_at: now,
       };
@@ -1346,7 +1356,8 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
     const subjectLine = typeof body?.subject_line === "string" ? body.subject_line.trim() : "";
     const previewText = typeof body?.preview_text === "string" ? body.preview_text.trim() : "";
     const fullMarkdown = typeof body?.full_markdown === "string" ? body.full_markdown : "";
-    const visibility = body?.visibility === "private" ? "private" : "team";
+    const explicitVisibility =
+      body?.visibility === "private" || body?.visibility === "team" ? body.visibility : undefined;
     const referenceIds: string[] | undefined = Array.isArray(body?.reference_article_ids)
       ? body.reference_article_ids.filter((id: unknown) => typeof id === "string")
       : undefined;
@@ -1368,6 +1379,9 @@ ${marketSignals.map((m) => `- **[${m.domain}]** ${m.headline}\n  *Why it matters
     if (!existing) {
       throw new ApiError(404, "Newsletter draft not found.");
     }
+
+    const visibility: "team" | "private" =
+      explicitVisibility ?? (existing.visibility === "private" ? "private" : "team");
 
     const brain = pool ? await loadBrandBrain(pool, SHARED_WORKSPACE_OID).catch(() => null) : null;
     const finalSubject = subjectLine || existing.subject_line || `Newsletter Issue #${issueNumber}`;

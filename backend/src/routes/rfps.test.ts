@@ -1028,3 +1028,35 @@ test("download-attachment resolves SEBI apex sebi_data URLs to www.sebi.gov.in",
   assert.equal(dlRes.raw().status, 200);
   assert.equal(fetchedUrls[0], "https://www.sebi.gov.in/sebi_data/tenderfiles/nov-2026/1795003209250.pdf");
 });
+
+test("GET /api/rfps?strongFit=true filters to MSP_PARTNER_COSELL/DIRECT_BID with fit_score >= 70 matching partnerAndHighFit KPI", async () => {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const mockPool = {
+    async query(sql: string, params: unknown[] = []) {
+      queries.push({ sql, params });
+      if (sql.includes("active_open")) {
+        return {
+          rows: [{ active_open: 2, closing_soon_7d: 1, late_discovery_closing_soon: 0, primary_verified: 1, partner_and_high_fit: 1 }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const listReq = makeReq("GET", "/api/rfps?strongFit=true");
+  const listRes = makeRes();
+  await handleRfpRoutes({
+    request: listReq.req,
+    response: listRes.res,
+    url: listReq.url,
+    ownerOid: memberActor.oid,
+    actor: memberActor,
+    pool: mockPool,
+  });
+  assert.equal(listRes.raw().status, 200);
+  const feedQ = queries.find((q) => q.sql.includes("FROM rfp_opportunities o") && q.sql.includes("LIMIT"));
+  assert.ok(feedQ);
+  assert.ok(feedQ.sql.includes("o.fit_route IN ('MSP_PARTNER_COSELL', 'DIRECT_BID')"));
+  assert.ok(feedQ.sql.includes("o.fit_score >= 70"));
+});

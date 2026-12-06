@@ -131,52 +131,77 @@ const BUILTIN_CAPABILITIES: CapabilityEntry[] = [
   },
 ];
 
+const VALID_CLAUSE_CATEGORIES = new Set([
+  "resilience_dr",
+  "observability_soc",
+  "backup_recovery",
+  "compliance_governance",
+  "hardware_infra",
+  "staffing_managed",
+  "technical",
+] as const);
+
+const LlmSingleClauseSchema = z.object({
+  clause_id: z.string().trim().optional().default("").transform((s) => s.slice(0, 40)),
+  section_ref: z.string().trim().optional().default("").transform((s) => s.slice(0, 160)),
+  doc_name: z.string().trim().optional().default("").transform((s) => s.slice(0, 160)),
+  page_number: z.preprocess(
+    (val) => {
+      if (val === null || val === undefined || val === "") return null;
+      if (typeof val === "number") return Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null;
+      if (typeof val === "string") {
+        const match = /\d+/.exec(val);
+        if (!match) return null;
+        const parsed = Number.parseInt(match[0], 10);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+      }
+      return null;
+    },
+    z.number().int().min(0).nullable().optional().default(null),
+  ),
+  requirement: z.string().trim().min(8).transform((s) => s.slice(0, 700)),
+  source_quote: z.string().trim().min(6).transform((s) => s.slice(0, 360)),
+  category: z
+    .preprocess(
+      (val) => {
+        if (typeof val !== "string") return "technical";
+        const norm = val.trim().toLowerCase();
+        return VALID_CLAUSE_CATEGORIES.has(norm as any) ? norm : "technical";
+      },
+      z.enum([
+        "resilience_dr",
+        "observability_soc",
+        "backup_recovery",
+        "compliance_governance",
+        "hardware_infra",
+        "staffing_managed",
+        "technical",
+      ]),
+    )
+    .optional()
+    .default("technical"),
+  mandatory: z.boolean().optional().default(true),
+  fit_status: z
+    .enum(["direct_fit", "partial_cosell", "adjacent_discovery", "out_of_scope"])
+    .default("adjacent_discovery"),
+  matched_capabilities: z.array(z.string().trim()).max(8).optional().default([]),
+  how_meshdefend_fits: z.string().trim().optional().default("").transform((s) => s.slice(0, 600)),
+  gap_or_boundary: z.string().trim().optional().default("").transform((s) => s.slice(0, 360)),
+  confidence: z.enum(["high", "medium", "low"]).optional().default("medium"),
+});
+
 const LlmClauseBatchSchema = z.object({
   clauses: z
-    .array(
-      z.object({
-        clause_id: z.string().trim().optional().default("").transform((s) => s.slice(0, 40)),
-        section_ref: z.string().trim().optional().default("").transform((s) => s.slice(0, 160)),
-        doc_name: z.string().trim().optional().default("").transform((s) => s.slice(0, 160)),
-        page_number: z.preprocess(
-          (val) => {
-            if (val === null || val === undefined || val === "") return null;
-            if (typeof val === "number") return Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null;
-            if (typeof val === "string") {
-              const match = /\d+/.exec(val);
-              if (!match) return null;
-              const parsed = Number.parseInt(match[0], 10);
-              return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-            }
-            return null;
-          },
-          z.number().int().min(0).nullable().optional().default(null),
-        ),
-        requirement: z.string().trim().min(8).transform((s) => s.slice(0, 700)),
-        source_quote: z.string().trim().min(6).transform((s) => s.slice(0, 360)),
-        category: z
-          .enum([
-            "resilience_dr",
-            "observability_soc",
-            "backup_recovery",
-            "compliance_governance",
-            "hardware_infra",
-            "staffing_managed",
-            "technical",
-          ])
-          .optional()
-          .default("technical"),
-        mandatory: z.boolean().optional().default(true),
-        fit_status: z
-          .enum(["direct_fit", "partial_cosell", "adjacent_discovery", "out_of_scope"])
-          .default("adjacent_discovery"),
-        matched_capabilities: z.array(z.string().trim()).max(8).optional().default([]),
-        how_meshdefend_fits: z.string().trim().optional().default("").transform((s) => s.slice(0, 600)),
-        gap_or_boundary: z.string().trim().optional().default("").transform((s) => s.slice(0, 360)),
-        confidence: z.enum(["high", "medium", "low"]).optional().default("medium"),
-      }),
-    )
-    .max(20)
+    .preprocess((raw) => {
+      if (!Array.isArray(raw)) return [];
+      const kept: Array<z.infer<typeof LlmSingleClauseSchema>> = [];
+      for (const item of raw) {
+        const res = LlmSingleClauseSchema.safeParse(item);
+        if (res.success) kept.push(res.data);
+        if (kept.length >= 20) break;
+      }
+      return kept;
+    }, z.array(LlmSingleClauseSchema).max(20))
     .default([]),
 });
 
@@ -1406,15 +1431,21 @@ const DeepVerdictAiSchema = z.object({
     .enum(["DIRECT_BID", "MSP_PARTNER_COSELL", "RESELLER_ADJACENCY", "ARCHIVED_NO_FIT"])
     .optional(),
   fit_score: z.preprocess(
-    (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined),
+    (v) => (typeof v === "number" && Number.isFinite(v) ? Math.min(98, Math.max(0, Math.round(v))) : undefined),
     z.number().int().min(0).max(98).optional(),
   ),
-  buyer_need_summary: z.string().trim().max(550).default(""),
-  fit_summary_plain: z.string().trim().max(550).default(""),
-  meshdefend_fit_analysis: z.string().trim().max(900).default(""),
-  outreach_rationale: z.string().trim().max(450).default(""),
-  matched_capabilities: z.array(z.string().trim().max(120)).max(6).default([]),
-  relevant_tech_tags: z.array(z.string().trim().max(60)).max(12).default([]),
+  buyer_need_summary: z.string().trim().default("").transform((s) => s.slice(0, 550)),
+  fit_summary_plain: z.string().trim().default("").transform((s) => s.slice(0, 550)),
+  meshdefend_fit_analysis: z.string().trim().default("").transform((s) => s.slice(0, 900)),
+  outreach_rationale: z.string().trim().default("").transform((s) => s.slice(0, 450)),
+  matched_capabilities: z
+    .array(z.string().trim().transform((s) => s.slice(0, 120)))
+    .default([])
+    .transform((arr) => arr.filter(Boolean).slice(0, 6)),
+  relevant_tech_tags: z
+    .array(z.string().trim().transform((s) => s.slice(0, 60)))
+    .default([])
+    .transform((arr) => arr.filter(Boolean).slice(0, 12)),
 });
 
 export type ProposalVerdictAiFn = (args: {
@@ -1576,7 +1607,7 @@ export async function synthesizeProposalVerdictWithAi(input: {
     } else if (route === "MSP_PARTNER_COSELL") {
       score = Math.min(86, Math.max(45, score));
     } else if (route === "DIRECT_BID") {
-      score = Math.min(95, Math.max(64, score));
+      score = Math.min(95, Math.max(62, score));
     }
 
     const validCaps =

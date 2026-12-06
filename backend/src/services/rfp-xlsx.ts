@@ -273,6 +273,13 @@ const HEADER_ALIAS_MAP: Record<string, RfpXlsxHeader> = (() => {
   return map;
 })();
 
+function stripSpreadsheetFormulaGuard(val: string): string {
+  if (val.length >= 2 && val[0] === "'" && /^[=+\-@\t\r]/.test(val[1])) {
+    return val.slice(1);
+  }
+  return val;
+}
+
 function cellValueToString(val: unknown): string {
   if (val === null || val === undefined) return "";
   if (val instanceof Date) {
@@ -282,7 +289,7 @@ function cellValueToString(val: unknown): string {
       ? iso.slice(0, 10)
       : `${iso.slice(0, 16).replace("T", " ")} UTC`;
   }
-  return String(val);
+  return stripSpreadsheetFormulaGuard(String(val));
 }
 
 function findHeaderRow(rows: unknown[][]): {
@@ -388,7 +395,9 @@ function inferBudgetVerified(rawBudget: string): boolean {
 
 function inferPortalStatus(summary: string, deadlineUtc: Date | null): PortalStatus {
   const low = summary.toLowerCase();
-  if (!low) return "unknown";
+  if (!low) {
+    return deadlineUtc && deadlineUtc.getTime() < Date.now() ? "deadline_passed" : "unknown";
+  }
   if (/\b(cancel(?:led|ed)?|withdrawn|annulled|discontinued)\b/.test(low)) return "cancelled";
   if (/\b(deadline[\s_-]*passed|closed|expired|ended|submission closed)\b/.test(low)) {
     return "deadline_passed";
@@ -396,11 +405,11 @@ function inferPortalStatus(summary: string, deadlineUtc: Date | null): PortalSta
   if (/\b(unverified[\s_-]*timeout|timed?\s*out|unreachable|403|503|blocked)\b/.test(low)) {
     return "unverified_timeout";
   }
+  if (deadlineUtc && deadlineUtc.getTime() < Date.now()) {
+    return "deadline_passed";
+  }
   if (/\b(open|active|live|accepting|ongoing|continuous|aktif)\b/.test(low)) {
     return "open";
-  }
-  if (deadlineUtc && deadlineUtc.getTime() < Date.now()) {
-    return "unknown";
   }
   return "unknown";
 }

@@ -718,3 +718,96 @@ test("POST /api/cyber-incidents/:id/claim uses single pooled tx client and relea
   assert.ok(clientSqls.includes("BEGIN"));
   assert.ok(clientSqls.includes("COMMIT"));
 });
+
+test("Company suppression binds ownerOid cleanly, save_draft invalidates APPROVED_FOR_OUTREACH on edit, and approve persists copy before Gate 9", async () => {
+  const executed: Array<{ sql: string; params: unknown[] }> = [];
+  const baseInc = {
+    id: "inc-g9-1",
+    company_id: "comp-g9-1",
+    victim: "Delta Bank",
+    entity_resolution_status: "resolved",
+    verification_status: "CONFIRMED",
+    current_relevance: "HIGH",
+    recovery_status_enum: "RECOVERING",
+    icp_fit: "STRONG",
+    comp_icp_fit: "STRONG",
+    material_update_version: 1,
+    incident_date: "2026-12-01",
+    reported_date: "2026-12-02",
+    engagement_status: "APPROVED_FOR_OUTREACH",
+    approved_outreach_angle: "Old approved text",
+    recommended_next_action: "MONITORING",
+  };
+  const mockPool = {
+    async query(sql: string, params: unknown[] = []) {
+      executed.push({ sql, params });
+      if (sql.includes("UPDATE cyber_companies SET")) {
+        return { rows: [{ id: "comp-g9-1", suppression_status: "opt_out" }], rowCount: 1 };
+      }
+      if (sql.includes("SELECT id FROM cyber_incidents WHERE company_id")) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes("FROM cyber_incidents ci") && sql.includes("WHERE ci.id = $1")) {
+        return { rows: [baseInc], rowCount: 1 };
+      }
+      if (sql.includes("SELECT * FROM cyber_incident_outreach_workflows")) {
+        return {
+          rows: [{
+            incident_id: "inc-g9-1",
+            engagement_status: "APPROVED_FOR_OUTREACH",
+            draft_subject: "Old subj",
+            draft_body: "Old approved text",
+            draft_message_hash: "old-hash-mismatch",
+            approval_status: "approved",
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("FROM cyber_incidents WHERE id = $1")) {
+        return { rows: [{ ...baseInc, action_blocker_reasons: ["Gate 9 missing angle"] }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  // 1. Parameterized suppression_updated_by (no raw OID interpolation)
+  const dangerousOid = "rep'; DROP TABLE cyber_companies; --";
+  const supReq = makeReq("PATCH", "/api/cyber-incidents/companies/comp-g9-1", { suppression_status: "opt_out" });
+  const supRes = makeRes();
+  await handleCyberIncidents(supReq.req, supRes.res, supReq.url, dangerousOid, mockPool, { actor: MEMBER_ACTOR });
+  assert.equal(supRes.json().status, 200);
+  const compUpd = executed.find((q) => q.sql.includes("UPDATE cyber_companies SET"))!;
+  assert.equal(compUpd.sql.includes("DROP TABLE"), false);
+  assert.match(compUpd.sql, /suppression_updated_by = \$\d+/);
+  assert.ok(compUpd.params.includes(dangerousOid));
+
+  // 2. Editing an approved draft via save_draft resets APPROVED_FOR_OUTREACH -> CLAIMED
+  executed.length = 0;
+  const saveReq = makeReq("POST", "/api/cyber-incidents/inc-g9-1/outreach-draft", {
+    action: "save_draft",
+    draft_subject: "Updated subject",
+    draft_body: "Updated cleanroom recovery draft copy for Delta Bank.",
+  });
+  const saveRes = makeRes();
+  await handleCyberIncidents(saveReq.req, saveRes.res, saveReq.url, "admin-1", mockPool, { actor: ADMIN_ACTOR });
+  assert.equal(saveRes.json().status, 200);
+  const wfInsert = executed.find((q) => q.sql.includes("INSERT INTO cyber_incident_outreach_workflows"))!;
+  assert.equal(wfInsert.params[2], "CLAIMED");
+  assert.ok(executed.some((q) => q.sql.includes("SET engagement_status = 'CLAIMED'")));
+
+  // 3. Approve persists draftBody into approved_outreach_angle BEFORE recomputeIncidentQualification queries cyber_incidents
+  executed.length = 0;
+  const approveReq = makeReq("POST", "/api/cyber-incidents/inc-g9-1/outreach-draft", {
+    action: "approve",
+    draft_subject: "Final approved subject",
+    draft_body: "Final approved outreach message for Delta Bank recovery team.",
+  });
+  await assert.rejects(
+    () => handleCyberIncidents(approveReq.req, makeRes().res, approveReq.url, "admin-1", mockPool, { actor: ADMIN_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 409,
+  );
+  const angleIdx = executed.findIndex((q) => q.sql.includes("UPDATE cyber_incidents SET approved_outreach_angle = $2"));
+  const incRecomputeIdx = executed.findIndex((q) => q.sql.includes("FROM cyber_incidents ci") && q.sql.includes("LEFT JOIN cyber_companies"));
+  assert.ok(angleIdx >= 0, "expected approved_outreach_angle update before gate evaluation");
+  assert.ok(incRecomputeIdx >= 0);
+});

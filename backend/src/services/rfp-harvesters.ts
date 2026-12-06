@@ -272,6 +272,30 @@ function extractNoticeIdFromText(text: string): string | null {
  * Parses English, Indian, and Indonesian procurement date/deadline strings (including
  * `WIB`, `WITA`, `WIT`, `IST`, US timezones, and date ranges like `... s.d. ...`) into UTC ISO strings.
  */
+function getUsEasternOffsetMinutes(year: number, month: number, day: number): number {
+  if (month < 3 || month > 11) return -300;
+  if (month > 3 && month < 11) return -240;
+  const firstDayDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  if (month === 3) {
+    const secondSunday = 1 + ((7 - firstDayDow) % 7) + 7;
+    return day >= secondSunday ? -240 : -300;
+  }
+  const firstSunday = 1 + ((7 - firstDayDow) % 7);
+  return day < firstSunday ? -240 : -300;
+}
+
+function getUsEasternTzLabel(year: number, month: number, day: number): "EST" | "EDT" {
+  return getUsEasternOffsetMinutes(year, month, day) === -240 ? "EDT" : "EST";
+}
+
+function formatOffsetIsoSuffix(offsetMinutes: number): string {
+  const sign = offsetMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMinutes);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${sign}${hh}:${mm}`;
+}
+
 export function parseProcurementDateToUtc(
   rawInput: string | null | undefined,
   countryHint?: RfpCountryCode,
@@ -300,19 +324,13 @@ export function parseProcurementDateToUtc(
   const tzKey = tzMatch ? tzMatch[1].toUpperCase() : null;
   const offsetMatch = /([+-])(\d{2}):?(\d{2})\b/.exec(text);
 
-  let offsetMinutes: number;
+  let explicitOffsetMinutes: number | null = null;
   if (tzKey && tzKey in TZ_OFFSET_MINUTES) {
-    offsetMinutes = TZ_OFFSET_MINUTES[tzKey];
+    explicitOffsetMinutes = TZ_OFFSET_MINUTES[tzKey];
   } else if (offsetMatch) {
     const sign = offsetMatch[1] === "-" ? -1 : 1;
-    offsetMinutes =
+    explicitOffsetMinutes =
       sign * (Number.parseInt(offsetMatch[2], 10) * 60 + Number.parseInt(offsetMatch[3], 10));
-  } else if (countryHint === "IN") {
-    offsetMinutes = TZ_OFFSET_MINUTES.IST;
-  } else if (countryHint === "ID") {
-    offsetMinutes = TZ_OFFSET_MINUTES.WIB;
-  } else {
-    offsetMinutes = 0;
   }
 
   // Extract optional time (supports 14:00, 14.00, 2:30 PM, 14:00:59)
@@ -333,17 +351,15 @@ export function parseProcurementDateToUtc(
     if (ampm === "AM" && hour === 12) hour = 0;
   }
 
-  if (!hasTime && !tzKey && !offsetMatch) {
-    offsetMinutes = 0;
-  }
-
   let year: number | null = null;
   let month: number | null = null;
   let day: number | null = null;
+  let matchedDatePattern = false;
 
   // Pattern 1: YYYY-MM-DD or YYYY/MM/DD
   const ymd = /\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(text);
   if (ymd) {
+    matchedDatePattern = true;
     year = Number.parseInt(ymd[1], 10);
     month = Number.parseInt(ymd[2], 10);
     day = Number.parseInt(ymd[3], 10);
@@ -355,6 +371,7 @@ export function parseProcurementDateToUtc(
     if (dmyText) {
       const mVal = MONTH_MAP[dmyText[2].toLowerCase()];
       if (mVal) {
+        matchedDatePattern = true;
         day = Number.parseInt(dmyText[1], 10);
         month = mVal;
         year = Number.parseInt(dmyText[3], 10);
@@ -368,6 +385,7 @@ export function parseProcurementDateToUtc(
     if (mdyText) {
       const mVal = MONTH_MAP[mdyText[1].toLowerCase()];
       if (mVal) {
+        matchedDatePattern = true;
         month = mVal;
         day = Number.parseInt(mdyText[2], 10);
         year = Number.parseInt(mdyText[3], 10);
@@ -379,6 +397,7 @@ export function parseProcurementDateToUtc(
   if (year === null) {
     const numDate = /\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/.exec(text);
     if (numDate) {
+      matchedDatePattern = true;
       const first = Number.parseInt(numDate[1], 10);
       const second = Number.parseInt(numDate[2], 10);
       year = Number.parseInt(numDate[3], 10);
@@ -406,10 +425,32 @@ export function parseProcurementDateToUtc(
     hour < 0 ||
     hour > 23 ||
     minute < 0 ||
-    minute > 59
+    minute > 59 ||
+    second < 0 ||
+    second > 59
   ) {
+    if (matchedDatePattern) return null;
     const fallback = new Date(text);
     return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
+  }
+
+  // Reject calendar overflows such as 2026-02-31 or 2026-04-31
+  const calendarProbe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarProbe.getUTCFullYear() !== year ||
+    calendarProbe.getUTCMonth() + 1 !== month ||
+    calendarProbe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  let offsetMinutes = 0;
+  if (explicitOffsetMinutes !== null) {
+    offsetMinutes = explicitOffsetMinutes;
+  } else if (hasTime) {
+    if (countryHint === "IN") offsetMinutes = TZ_OFFSET_MINUTES.IST;
+    else if (countryHint === "ID") offsetMinutes = TZ_OFFSET_MINUTES.WIB;
+    else if (countryHint === "US") offsetMinutes = getUsEasternOffsetMinutes(year, month, day);
   }
 
   const utcMs = Date.UTC(year, month - 1, day, hour, minute, second) - offsetMinutes * 60_000;
@@ -449,7 +490,8 @@ export function parseProcurementBudget(
   if (!rawText) return { amount: null, currency: null, raw: null };
 
   // IDR check first when Rupiah/IDR marker exists
-  const idrMatch = /(?:Rp\.?|IDR)\s*(\d[\d.,]*)(?:\s*(Triliun|Miliar|Milyar|Juta|jt|T|M))?/i.exec(rawText);
+  const idrMatch =
+    /(?:Rp\.?|IDR)\s*(\d[\d.,]*)(?:\s*(Triliun|Miliar|Milyar|Juta|jt|T|M)(?![A-Za-z]))?/i.exec(rawText);
   if (idrMatch) {
     const base = parseLocaleNumber(idrMatch[1], "idr");
     if (base !== null) {
@@ -464,7 +506,7 @@ export function parseProcurementBudget(
 
   // INR check
   const inrMatch =
-    /(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(Crores?|Cr\.?|Lakhs?|Lac|L|K|M))?/i.exec(rawText);
+    /(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(Crores?|Cr\.?|Lakhs?|Lac|L|K|M)(?![A-Za-z]))?/i.exec(rawText);
   if (inrMatch) {
     const base = parseLocaleNumber(inrMatch[1], "western");
     if (base !== null) {
@@ -947,7 +989,7 @@ export async function harvestUsSamPublic(
   const detailMap = new Map<string, Record<string, any>>();
   const enrichTargets = candidates.slice(0, 60);
   for (let i = 0; i < enrichTargets.length; i += 6) {
-    const batch = enrichTargets.slice(i, i + 4);
+    const batch = enrichTargets.slice(i, i + 6);
     await Promise.all(
       batch.map(async ({ oppId }) => {
         try {
@@ -1109,7 +1151,14 @@ export async function harvestUsNycCityRecord(
       }
 
       const rawDue = r.due_date ? String(r.due_date).trim() : "";
-      const dueDate = rawDue ? new Date(`${rawDue.replace(/Z$/, "")}-05:00`) : null;
+      const dueDateParts = /^(\d{4})-(\d{2})-(\d{2})/.exec(rawDue);
+      const dueOffsetMin = dueDateParts
+        ? getUsEasternOffsetMinutes(Number(dueDateParts[1]), Number(dueDateParts[2]), Number(dueDateParts[3]))
+        : -300;
+      const dueTzLabel = dueDateParts
+        ? getUsEasternTzLabel(Number(dueDateParts[1]), Number(dueDateParts[2]), Number(dueDateParts[3]))
+        : "EST";
+      const dueDate = rawDue ? new Date(`${rawDue.replace(/Z$/, "")}${formatOffsetIsoSuffix(dueOffsetMin)}`) : null;
       if (!rawDue || !dueDate || Number.isNaN(dueDate.getTime()) || dueDate.getTime() < now.getTime() || dueDate.getUTCFullYear() > 2035) {
         continue;
       }
@@ -1139,9 +1188,16 @@ export async function harvestUsNycCityRecord(
           .join(" | "),
         sourceUrl: detailUrl,
         pdfUrls: [],
-        postedAt: r.start_date ? parseProcurementDateToUtc(`${String(r.start_date).slice(0, 10)} 00:00 EST`, "US") : null,
+        postedAt: r.start_date
+          ? (() => {
+              const sDate = String(r.start_date).slice(0, 10);
+              const sp = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sDate);
+              const startTz = sp ? getUsEasternTzLabel(Number(sp[1]), Number(sp[2]), Number(sp[3])) : "EST";
+              return parseProcurementDateToUtc(`${sDate} 00:00 ${startTz}`, "US");
+            })()
+          : null,
         deadlineAt: dueDate.toISOString(),
-        deadlineRaw: `${rawDue.slice(0, 16).replace("T", " ")} EST`,
+        deadlineRaw: `${rawDue.slice(0, 16).replace("T", " ")} ${dueTzLabel}`,
         budgetAmount: r.contract_amount ? parseProcurementBudget(String(r.contract_amount), "US").amount : null,
         budgetCurrency: r.contract_amount ? "USD" : null,
         budgetRaw: r.contract_amount ? `$${r.contract_amount}` : "Not disclosed on City Record",
@@ -1238,7 +1294,16 @@ export async function harvestUsGrantsGov(
         pdfUrls: [],
         postedAt: h.openDate ? parseProcurementDateToUtc(String(h.openDate), "US") : null,
         deadlineAt: parsedClose,
-        deadlineRaw: closeDateRaw ? `${closeDateRaw} EST` : null,
+        deadlineRaw: closeDateRaw
+          ? `${closeDateRaw} ${
+              parsedClose
+                ? (() => {
+                    const d = new Date(parsedClose);
+                    return getUsEasternTzLabel(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+                  })()
+                : "EST"
+            }`
+          : null,
         budgetAmount: null,
         budgetCurrency: null,
         budgetRaw: "Federal grant ceiling",
@@ -1296,7 +1361,7 @@ export async function harvestIndiaSbiTenders(
   for (const m of trMatches) {
     const raw = m[1];
     const text = stripHtml(raw, 900);
-    if (!text || !/2026|2027/i.test(text)) continue;
+    if (!text || !/\b20\d{2}\b/.test(text)) continue;
     if (PHYSICAL_NOISE_EXCLUDE_RE.test(text)) continue;
     if (!IT_CYBER_INCLUDE_RE.test(text)) continue;
 
@@ -1621,7 +1686,7 @@ export async function harvestIndiaCdacTenders(
   for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const raw = m[1];
     const text = stripHtml(raw.replace(/--!?>/g, " "), 700);
-    if (!text || !/2026|2027/i.test(text)) continue;
+    if (!text || !/\b20\d{2}\b/.test(text)) continue;
 
     const dtMatch = /\b(20\d{2}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2})(?::\d{2})?)?\b/.exec(text);
     if (!dtMatch) continue;
@@ -1715,7 +1780,7 @@ export async function harvestIndiaRailtelTenders(
   for (const m of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const raw = m[1];
     const text = stripHtml(raw, 800);
-    if (!text || !/2026|2027/i.test(text)) continue;
+    if (!text || !/\b20\d{2}\b/.test(text)) continue;
     const dmy = /\b(\d{2})\/(\d{2})\/(20\d{2})\b/.exec(text);
     if (!dmy) continue;
 
@@ -2164,10 +2229,18 @@ export async function harvestUsNaspoValuePoint(
       const closeMatch = !isUpcoming
         ? /Close\s+Date\s*:[\s\S]{0,60}?datetime=["'](\d{4}-\d{2}-\d{2})["']/i.exec(art)
         : null;
-      const deadlineIso = closeMatch ? parseProcurementDateToUtc(`${closeMatch[1]} 17:00 EST`, "US") : null;
+      const closeParts = closeMatch ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(closeMatch[1]) : null;
+      const closeTz = closeParts
+        ? getUsEasternTzLabel(Number(closeParts[1]), Number(closeParts[2]), Number(closeParts[3]))
+        : "EST";
+      const deadlineIso = closeMatch ? parseProcurementDateToUtc(`${closeMatch[1]} 17:00 ${closeTz}`, "US") : null;
       if (deadlineIso && new Date(deadlineIso).getTime() < now.getTime()) continue;
 
       const relMatch = /Release\s+Date\s*:[\s\S]{0,60}?datetime=["'](\d{4}-\d{2}-\d{2})["']/i.exec(art);
+      const relParts = relMatch ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(relMatch[1]) : null;
+      const relTz = relParts
+        ? getUsEasternTzLabel(Number(relParts[1]), Number(relParts[2]), Number(relParts[3]))
+        : "EST";
       const linkMatch = /href=["'](https?:\/\/[^"']+)["']/i.exec(art);
       const extUrl = (linkMatch ? toSafePublicHttpUrl(linkMatch[1], "https://www.naspovaluepoint.org") : null) || sourceUrl;
 
@@ -2182,9 +2255,9 @@ export async function harvestUsNaspoValuePoint(
         summary: text.slice(0, 500),
         sourceUrl: extUrl,
         pdfUrls: [],
-        postedAt: relMatch ? parseProcurementDateToUtc(`${relMatch[1]} 09:00 EST`, "US") : null,
+        postedAt: relMatch ? parseProcurementDateToUtc(`${relMatch[1]} 09:00 ${relTz}`, "US") : null,
         deadlineAt: deadlineIso,
-        deadlineRaw: closeMatch ? `${closeMatch[1]} EST` : isUpcoming ? "Upcoming 50-State Solicitation" : null,
+        deadlineRaw: closeMatch ? `${closeMatch[1]} ${closeTz}` : isUpcoming ? "Upcoming 50-State Solicitation" : null,
         budgetAmount: null,
         budgetCurrency: "USD",
         budgetRaw: "50-State Cooperative Master Agreement",

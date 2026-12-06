@@ -636,9 +636,10 @@ export function buildProposalAnalysisBatches(
   const chosenIds = new Set<string>();
   let runningChars = 0;
   for (const s of ranked) {
-    if (runningChars + s.char_count > maxTotalChars && chosenIds.size >= 3) continue;
+    const weightedChars = s.char_count + 120;
+    if (runningChars + weightedChars > maxTotalChars && chosenIds.size >= 1) continue;
     chosenIds.add(s.section_id);
-    runningChars += s.char_count;
+    runningChars += weightedChars;
   }
 
   // Restore document reading order for LLM comprehension
@@ -666,12 +667,16 @@ export function buildProposalAnalysisBatches(
   };
 
   for (const sec of ordered) {
-    if (currentSecs.length > 0 && currentChars + sec.char_count > maxBatchChars) {
+    const weightedSecChars = sec.char_count + 120;
+    if (
+      currentSecs.length > 0 &&
+      currentChars + weightedSecChars > maxBatchChars &&
+      batches.length + 1 < maxBatches
+    ) {
       flushBatch();
-      if (batches.length >= maxBatches) break;
     }
     currentSecs.push(sec);
-    currentChars += sec.char_count + 120;
+    currentChars += weightedSecChars;
   }
   if (batches.length < maxBatches) {
     flushBatch();

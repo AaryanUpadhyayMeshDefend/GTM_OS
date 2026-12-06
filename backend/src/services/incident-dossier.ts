@@ -14,6 +14,7 @@ import {
 } from "../lib/llm.js";
 import { normalizeIncidentCountry, normalizeVictimName, stripHtmlToSnippet } from "../lib/incident-utils.js";
 import { hasExplicitNoOperationalDisruption, stripNegatedOperationalClauses } from "../lib/incident-qualification.js";
+import { ssrfSafeHttpsResponse } from "../lib/rfp-ssrf.js";
 import { validatePublicHttpsUrl } from "./blog-crawler.js";
 import { loadCapabilityRegistry, recomputeIncidentQualification } from "./incident-qualification-service.js";
 
@@ -370,16 +371,22 @@ export async function resolveGoogleNewsUrl(
 ): Promise<string | null> {
   if (!isGoogleNewsWrapperUrl(rawUrl)) return rawUrl;
   try {
-    validatePublicHttpsUrl(rawUrl);
-    const res = await fetchFn(rawUrl, {
+    const customFetchFn = fetchFn !== fetch ? fetchFn : undefined;
+    const { response: res, url: finalUrl } = await ssrfSafeHttpsResponse(rawUrl, {
       headers: { "User-Agent": BROWSER_FETCH_UA, Accept: "text/html,application/xhtml+xml;q=0.9" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(6_000),
+      timeoutMs: 6_000,
+      fetchFn: customFetchFn,
     });
     if (!res.ok) return null;
-    if (res.url && !isGoogleNewsWrapperUrl(res.url) && !/news\.google\.com/i.test(res.url)) {
-      validatePublicHttpsUrl(res.url);
-      return res.url;
+    const resolvedFromResponse =
+      res.url && !isGoogleNewsWrapperUrl(res.url) && !/news\.google\.com/i.test(res.url)
+        ? res.url
+        : !isGoogleNewsWrapperUrl(finalUrl) && !/news\.google\.com/i.test(finalUrl)
+          ? finalUrl
+          : null;
+    if (resolvedFromResponse) {
+      validatePublicHttpsUrl(resolvedFromResponse);
+      return resolvedFromResponse;
     }
     const html = await res.text();
     const sigMatch = html.match(/data-n-a-sg="([^"]+)"/);
@@ -396,17 +403,21 @@ export async function resolveGoogleNewsUrl(
       tsNum,
       sigMatch[1],
     ];
-    const postRes = await fetchFn("https://news.google.com/_/DotsSplashUi/data/batchexecute", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "User-Agent": BROWSER_FETCH_UA,
+    const { response: postRes } = await ssrfSafeHttpsResponse(
+      "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          "User-Agent": BROWSER_FETCH_UA,
+        },
+        body: new URLSearchParams({
+          "f.req": JSON.stringify([[["Fbv4je", JSON.stringify(innerReq), null, "generic"]]]),
+        }).toString(),
+        timeoutMs: 6_000,
+        fetchFn: customFetchFn,
       },
-      body: new URLSearchParams({
-        "f.req": JSON.stringify([[["Fbv4je", JSON.stringify(innerReq), null, "generic"]]]),
-      }),
-      signal: AbortSignal.timeout(6_000),
-    });
+    );
     if (!postRes.ok) return null;
     const payload = await postRes.text();
     const m = payload.match(/\[\\"garturlres\\",\\"([^"\\]+)\\"/);
@@ -550,26 +561,31 @@ async function fetchEphemeralRichSource(
   }
 
   try {
-    const res = await doFetch(resolvedUrl, {
+    const customFetchFn = opts?.fetchFn && opts.fetchFn !== fetch ? opts.fetchFn : undefined;
+    const { response: res, url: finalUrl } = await ssrfSafeHttpsResponse(resolvedUrl, {
       headers: {
         "User-Agent": BROWSER_FETCH_UA,
         Accept: "text/html,application/xhtml+xml,text/plain;q=0.8",
       },
-      redirect: "follow",
-      signal: AbortSignal.timeout(8_000),
+      timeoutMs: 8_000,
+      fetchFn: customFetchFn,
     });
     if (!res.ok) return null;
+    const effectiveUrl =
+      res.url && /^https:\/\//i.test(res.url)
+        ? (validatePublicHttpsUrl(res.url), res.url)
+        : finalUrl;
     const ctype = (res.headers.get("content-type") || "").toLowerCase();
     if (!ctype.includes("html") && !ctype.includes("text/") && !ctype.includes("xml")) {
       return null;
     }
     const raw = (await res.text()).slice(0, 280_000);
-    const extracted = extractArticleTextAndLinks(raw, resolvedUrl, victim, opts?.maxLen ?? 4_200);
+    const extracted = extractArticleTextAndLinks(raw, effectiveUrl, victim, opts?.maxLen ?? 4_200);
     if (extracted.text.length < 80) return null;
     return {
-      url: resolvedUrl,
+      url: effectiveUrl,
       text: extracted.text,
-      isOfficial: isOfficialDisclosureUrl(resolvedUrl, victim),
+      isOfficial: isOfficialDisclosureUrl(effectiveUrl, victim),
       outboundOfficialLinks: extracted.outboundOfficialLinks,
     };
   } catch {

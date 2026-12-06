@@ -501,3 +501,52 @@ test("Serper caps num<=10, filters non-hiring X noise, Google News drops fraud s
     process.env.SERPER_API_KEY = prevSerper;
   }
 });
+
+test("detectAtsFromUrl supports Greenhouse embeds, short-tenant & cluster Workday URLs, and safe ISO date handling", async () => {
+  assert.deepEqual(
+    detectAtsFromUrl("https://boards.greenhouse.io/embed/job_board?for=WizSecurity"),
+    { provider: "greenhouse", slug: "wizsecurity", domain: "" },
+  );
+  assert.deepEqual(
+    detectAtsFromUrl("https://ea.wd1.myworkdayjobs.com/en-US/careers"),
+    { provider: "workday", slug: "https://ea.wd1.myworkdayjobs.com/en-US", domain: "ea" },
+  );
+  assert.deepEqual(
+    detectAtsFromUrl("https://wd5.myworkdayjobs.com/en-US/Datadog/jobs"),
+    { provider: "workday", slug: "https://wd5.myworkdayjobs.com/en-US", domain: "Datadog" },
+  );
+
+  const ghItems = await collectGreenhouseCompany(
+    {
+      id: "co-bad-date",
+      displayName: "Acme Corp",
+      atsProvider: "greenhouse",
+      atsSlug: "acme",
+      careerUrl: "",
+      hqCountry: "US",
+      domain: "acme.com",
+    },
+    {
+      dnsLookup: mockDnsLookup,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 99,
+                title: "VP of Cyber Resilience",
+                absolute_url: "https://boards.greenhouse.io/acme/jobs/99",
+                location: { name: "Remote, US" },
+                content: "<p>Lead cyber resilience and immutable recovery.</p>",
+                updated_at: "not-a-valid-date",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    },
+  );
+  assert.equal(ghItems.length, 1);
+  assert.equal(ghItems[0].postedAt, null);
+  assert.equal(ghItems[0].countryCode, "US");
+});

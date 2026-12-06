@@ -589,16 +589,24 @@ export function matchHiringRole(
     signalKind === "x_hiring_post" ||
     signalKind === "exec_hire_news";
 
-  // 1. Exact or normalized containment match against full 240+ catalog
+function escapeRoleRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasWholeRolePhrase(haystackNorm: string, phraseNorm: string): boolean {
+  if (!haystackNorm || !phraseNorm) return false;
+  if (haystackNorm === phraseNorm) return true;
+  return new RegExp(`(?:^|\\s)${escapeRoleRegex(phraseNorm)}(?:$|\\s)`).test(haystackNorm);
+}
+
+  // 1. Exact or word-boundary phrase match against full 240+ catalog
   for (const role of SORTED_CATALOG_LONGEST_FIRST) {
     // Strip optional "of" / "," variation when matching (e.g., "VP Cyber Resilience" vs "VP of Cyber Resilience")
     const noOfRole = role.normalizedTitle.replace(/\bof\s+/g, "");
     const noOfTitle = titleNorm.replace(/\bof\s+/g, "");
     if (
-      titleNorm === role.normalizedTitle ||
-      noOfTitle === noOfRole ||
-      titleNorm.includes(role.normalizedTitle) ||
-      noOfTitle.includes(noOfRole)
+      hasWholeRolePhrase(titleNorm, role.normalizedTitle) ||
+      hasWholeRolePhrase(noOfTitle, noOfRole)
     ) {
       const ambiguous =
         role.isAmbiguousAcronym && !TECH_CYBER_RISK_SIGNALS.test(combined);

@@ -109,3 +109,15 @@ test("canonicalRoleEquivalenceKey collapses VP/Sr/GM/region variations", () => {
     canonicalRoleEquivalenceKey("General Manager of Technology Resilience"),
   );
 });
+
+test("word-boundary role matching avoids partial-word false positives like Credit Risk Manager -> IT Risk Manager", () => {
+  const creditRisk = matchHiringRole(
+    "Credit Risk Manager",
+    "Manage retail consumer loan underwriting models and credit portfolio loss provisions.",
+  );
+  assert.equal(creditRisk.matched, false);
+
+  const itRisk = matchHiringRole("Senior IT Risk Manager", "Enterprise technology risk governance.");
+  assert.equal(itRisk.matched, true);
+  assert.equal(itRisk.roleFamily, "it_risk");
+});

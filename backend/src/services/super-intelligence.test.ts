@@ -757,3 +757,70 @@ test("Super Intelligence validates nullable source metadata, enforces collection
   });
   assert.equal(validateActionArgs("add_to_collection", colRaw).entityType, "incident");
 });
+
+test("Super Intelligence claim_outreach_lock uses single pooled tx client (BEGIN / FOR UPDATE / ROLLBACK or COMMIT) and releases", async () => {
+  const clientSqls: string[] = [];
+  let released = 0;
+  let hasConflict = true;
+
+  const mockPool = {
+    query: async () => ({ rows: [], rowCount: 0 }),
+    connect: async () => ({
+      query: async (sql: string) => {
+        clientSqls.push(sql.trim());
+        if (sql.includes("FROM account_outreach_locks") && sql.includes("FOR UPDATE")) {
+          return hasConflict
+            ? {
+                rows: [
+                  {
+                    claimed_by_oid: "rep-other",
+                    claimed_by_name: "Other Rep",
+                    claim_status: "claimed",
+                    cooldown_until: "2027-01-01T00:00:00.000Z",
+                  },
+                ],
+                rowCount: 1,
+              }
+            : { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("INSERT INTO account_outreach_locks")) {
+          return { rows: [{ id: "lock-si-1", cooldown_until: "2027-01-01T00:00:00.000Z" }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release: () => {
+        released += 1;
+      },
+    }),
+  };
+
+  await assert.rejects(
+    () =>
+      executeSuperAction({
+        pool: mockPool as any,
+        boss: undefined,
+        ownerOid: "rep-1",
+        tool: "claim_outreach_lock",
+        args: { company: "Global Acme Corp", cooldownDays: 14, status: "claimed", note: "Claim" },
+      }),
+    (err: any) => err?.status === 409,
+  );
+  assert.equal(released, 1);
+  assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.includes("ROLLBACK"));
+  assert.equal(clientSqls.some((s) => s.includes("INSERT INTO account_outreach_locks")), false);
+
+  hasConflict = false;
+  clientSqls.length = 0;
+  const okRes = await executeSuperAction({
+    pool: mockPool as any,
+    boss: undefined,
+    ownerOid: "rep-1",
+    tool: "claim_outreach_lock",
+    args: { company: "Global Acme Corp", cooldownDays: 14, status: "claimed", note: "Claim" },
+  });
+  assert.equal(released, 2);
+  assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.includes("COMMIT"));
+  assert.equal(okRes.data?.lockId, "lock-si-1");
+});

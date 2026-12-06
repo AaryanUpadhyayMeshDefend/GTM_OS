@@ -1425,13 +1425,14 @@ export async function runIncidentDigest(
     if (alerts.length > 0 && webhookUrl) {
       try {
         validatePublicHttpsUrl(webhookUrl);
-        await fetch(webhookUrl, {
+        const { ssrfSafeHttpsResponse } = await import("../lib/rfp-ssrf.js");
+        await ssrfSafeHttpsResponse(webhookUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             text: `[MeshDefend Cyber Incidents Alert]\n${alerts.slice(0, 10).join("\n")}`,
           }),
-          signal: AbortSignal.timeout(8_000),
+          timeoutMs: 8_000,
         });
       } catch {}
     }

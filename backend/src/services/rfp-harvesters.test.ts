@@ -1084,3 +1084,13 @@ test("Real live harvesters strip nav chrome and parse SAM public, NYC City Recor
   assert.equal(tpItems[0].verificationTier, "AGGREGATOR_ONLY");
   assert.equal(tpItems[0].buyerOrg, "NIC");
 });
+
+test("parseProcurementDateToUtc rejects calendar overflow, respects US Eastern time, and budget parser ignores non-unit words", () => {
+  assert.equal(parseProcurementDateToUtc("2026-02-31 17:00 UTC", "US"), null);
+  assert.equal(parseProcurementDateToUtc("2026-04-31", "IN"), null);
+  // US winter timestamp without explicit TZ defaults to EST (-05:00) instead of UTC
+  assert.equal(parseProcurementDateToUtc("2026-12-15 17:00", "US"), "2026-12-15T22:00:00.000Z");
+  // Word-boundary budget guard prevents "Maintenance" matching "M" or "Total" matching "T"
+  assert.equal(parseProcurementBudget("INR 500 Maintenance", "IN").amount, 500);
+  assert.equal(parseProcurementBudget("IDR 50000000 Total", "ID").amount, 50_000_000);
+});

@@ -991,59 +991,76 @@ export async function executeSuperAction(input: {
       const company = String(validated.company);
       const key = normalizeCompanyKey(company);
       if (!key) throw new Error("Could not normalize company name.");
-      const existingRes = await pool.query<{
-        claimed_by_oid: string;
-        claimed_by_name: string | null;
-        claim_status: string;
-        cooldown_until: string;
-      }>(
-        `SELECT l.claimed_by_oid,
-                COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
-                l.claim_status, l.cooldown_until::text
-           FROM account_outreach_locks l
-           LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
-          WHERE l.normalized_company = $1
-          LIMIT 1`,
-        [key],
-      );
-      const existing = existingRes.rows[0];
-      if (existing && existing.claimed_by_oid !== ownerOid && isCooldownActive(existing.cooldown_until, existing.claim_status)) {
-        throw new ApiError(
-          409,
-          `${company} is already claimed by ${existing.claimed_by_name || "a teammate"} (${existing.claim_status}) until ${new Date(existing.cooldown_until).toLocaleDateString()}.`,
-        );
-      }
       const cooldownDays = Number(validated.cooldownDays || 14);
       const claimStatus = String(validated.status || "claimed");
-      const up = await pool.query<{ id: string; cooldown_until: string }>(
-        `INSERT INTO account_outreach_locks (
-           normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note
-         ) VALUES (
-           $1, $2, $3, $4,
-           CASE WHEN $4 IN ('closed', 'won') THEN now() ELSE now() + make_interval(days => $5) END,
-           $6, $7, $8
-         )
-         ON CONFLICT (normalized_company) DO UPDATE
-           SET company_display = EXCLUDED.company_display,
-               claimed_by_oid = EXCLUDED.claimed_by_oid,
-               claim_status = EXCLUDED.claim_status,
-               cooldown_until = EXCLUDED.cooldown_until,
-               source_entity_type = COALESCE(EXCLUDED.source_entity_type, account_outreach_locks.source_entity_type),
-               source_entity_id = COALESCE(EXCLUDED.source_entity_id, account_outreach_locks.source_entity_id),
-               note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE account_outreach_locks.note END,
-               updated_at = NOW()
-         RETURNING id::text, cooldown_until::text`,
-        [
-          key,
-          company,
-          ownerOid,
-          claimStatus,
-          cooldownDays,
-          validated.sourceEntityType ?? null,
-          validated.sourceEntityId ?? null,
-          String(validated.note || ""),
-        ],
-      );
+      const dbWithConnect = pool as unknown as {
+        connect?: () => Promise<{ query: Pool["query"]; release: () => void }>;
+      };
+      const client = typeof dbWithConnect.connect === "function" ? await dbWithConnect.connect() : null;
+      const tx = (client ?? pool) as Pool;
+
+      await tx.query("BEGIN");
+      let up: { rows: Array<{ id: string; cooldown_until: string }> };
+      try {
+        const existingRes = await tx.query<{
+          claimed_by_oid: string;
+          claimed_by_name: string | null;
+          claim_status: string;
+          cooldown_until: string;
+        }>(
+          `SELECT l.claimed_by_oid,
+                  COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
+                  l.claim_status, l.cooldown_until::text
+             FROM account_outreach_locks l
+             LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
+            WHERE l.normalized_company = $1
+            FOR UPDATE`,
+          [key],
+        );
+        const existing = existingRes.rows[0];
+        if (existing && existing.claimed_by_oid !== ownerOid && isCooldownActive(existing.cooldown_until, existing.claim_status)) {
+          await tx.query("ROLLBACK").catch(() => {});
+          throw new ApiError(
+            409,
+            `${company} is already claimed by ${existing.claimed_by_name || "a teammate"} (${existing.claim_status}) until ${new Date(existing.cooldown_until).toLocaleDateString()}.`,
+          );
+        }
+        up = await tx.query<{ id: string; cooldown_until: string }>(
+          `INSERT INTO account_outreach_locks (
+             normalized_company, company_display, claimed_by_oid, claim_status, cooldown_until, source_entity_type, source_entity_id, note
+           ) VALUES (
+             $1, $2, $3, $4,
+             CASE WHEN $4 IN ('closed', 'won') THEN now() ELSE now() + make_interval(days => $5) END,
+             $6, $7, $8
+           )
+           ON CONFLICT (normalized_company) DO UPDATE
+             SET company_display = EXCLUDED.company_display,
+                 claimed_by_oid = EXCLUDED.claimed_by_oid,
+                 claim_status = EXCLUDED.claim_status,
+                 cooldown_until = EXCLUDED.cooldown_until,
+                 source_entity_type = COALESCE(EXCLUDED.source_entity_type, account_outreach_locks.source_entity_type),
+                 source_entity_id = COALESCE(EXCLUDED.source_entity_id, account_outreach_locks.source_entity_id),
+                 note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE account_outreach_locks.note END,
+                 updated_at = NOW()
+           RETURNING id::text, cooldown_until::text`,
+          [
+            key,
+            company,
+            ownerOid,
+            claimStatus,
+            cooldownDays,
+            validated.sourceEntityType ?? null,
+            validated.sourceEntityId ?? null,
+            String(validated.note || ""),
+          ],
+        );
+        await tx.query("COMMIT");
+      } catch (err) {
+        await tx.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client?.release();
+      }
       await recordAuditEvent(pool, {
         actorOid: ownerOid,
         action: `outreach_lock.${String(validated.status || "claimed")}`,

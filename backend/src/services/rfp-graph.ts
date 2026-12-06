@@ -1574,6 +1574,8 @@ export async function runMeshDefendFitAnalyst(
         aiScore = Math.min(86, Math.max(45, aiScore));
       } else if (aiRoute === "RESELLER_ADJACENCY") {
         aiScore = Math.min(55, Math.max(36, aiScore));
+      } else if (aiRoute === "ARCHIVED_NO_FIT") {
+        aiScore = Math.min(28, Math.max(8, aiScore));
       }
 
       const aiFitPlain = llmClarity.fit_summary_plain || capReasons[0] || "";
@@ -2628,25 +2630,71 @@ export function buildRfpGraph(deps?: {
                   aggregator_url = COALESCE(NULLIF($21, ''), aggregator_url),
                   verification_tier = $22,
                   verification_flag_notes = $23,
-                  requirements_verified = COALESCE(NULLIF($24, ''), requirements_verified),
-                  buyer_need_summary = COALESCE(NULLIF($44, ''), buyer_need_summary),
-                  fit_summary_plain = COALESCE(NULLIF($45, ''), fit_summary_plain),
-                  matched_capabilities = $46::text[],
-                  requirement_clauses_json = CASE WHEN jsonb_array_length($25::jsonb) > 0 THEN $25::jsonb ELSE requirement_clauses_json END,
+                  requirements_verified = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN requirements_verified
+                    ELSE COALESCE(NULLIF($24, ''), requirements_verified)
+                  END,
+                  buyer_need_summary = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN buyer_need_summary
+                    WHEN $48::boolean AND buyer_need_summary <> '' THEN buyer_need_summary
+                    ELSE COALESCE(NULLIF($44, ''), buyer_need_summary)
+                  END,
+                  fit_summary_plain = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN fit_summary_plain
+                    WHEN $48::boolean AND fit_summary_plain <> '' THEN fit_summary_plain
+                    ELSE COALESCE(NULLIF($45, ''), fit_summary_plain)
+                  END,
+                  matched_capabilities = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN matched_capabilities
+                    WHEN $48::boolean AND array_length(matched_capabilities, 1) > 0 THEN matched_capabilities
+                    ELSE $46::text[]
+                  END,
+                  requirement_clauses_json = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN requirement_clauses_json
+                    WHEN jsonb_array_length($25::jsonb) > 0 THEN $25::jsonb
+                    ELSE requirement_clauses_json
+                  END,
                   raw_language = $26,
                   stated_tech_incumbent = COALESCE(NULLIF($27, ''), stated_tech_incumbent),
-                  tech_tags = $28::text[],
+                  tech_tags = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN tech_tags
+                    ELSE $28::text[]
+                  END,
                   incumbent_name = COALESCE(NULLIF($29, ''), incumbent_name),
                   estate_summary = COALESCE(NULLIF($30, ''), estate_summary),
                   buyer_team = COALESCE(NULLIF($31, ''), buyer_team),
                   contacts_json = $32::jsonb,
                   contacts_display = $33,
-                  meshdefend_fit_analysis = $34,
-                  fit_route = $35,
-                  fit_score = $36,
-                  technical_eligibility_risks = $37,
-                  eligibility_flags = $38::text[],
-                  outreach_rationale = $39,
+                  meshdefend_fit_analysis = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN meshdefend_fit_analysis
+                    WHEN $48::boolean AND meshdefend_fit_analysis <> '' THEN meshdefend_fit_analysis
+                    ELSE $34
+                  END,
+                  fit_route = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN fit_route
+                    WHEN $48::boolean AND fit_route IS NOT NULL THEN fit_route
+                    ELSE $35
+                  END,
+                  fit_score = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN fit_score
+                    WHEN $48::boolean AND fit_route IS NOT NULL THEN fit_score
+                    ELSE $36
+                  END,
+                  technical_eligibility_risks = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN technical_eligibility_risks
+                    WHEN $48::boolean AND technical_eligibility_risks <> '' THEN technical_eligibility_risks
+                    ELSE $37
+                  END,
+                  eligibility_flags = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN eligibility_flags
+                    WHEN $48::boolean AND fit_route IS NOT NULL THEN eligibility_flags
+                    ELSE $38::text[]
+                  END,
+                  outreach_rationale = CASE
+                    WHEN deep_analysis_status = 'completed' AND $47 <> 'completed' THEN outreach_rationale
+                    WHEN $48::boolean AND outreach_rationale <> '' THEN outreach_rationale
+                    ELSE $39
+                  END,
                   procurement_route = $40,
                   submission_channel_json = $41::jsonb,
                   duplicate_candidate_of = COALESCE(duplicate_candidate_of, $42::uuid),
@@ -2702,15 +2750,17 @@ export function buildRfpGraph(deps?: {
             validatedInput.buyer_need_summary,
             validatedInput.fit_summary_plain,
             validatedInput.matched_capabilities,
+            validatedInput.deep_analysis_status,
+            Boolean(state.input.skipLlm),
           ],
         );
         if (updRes.rows[0]) {
           savedRow = { ...updRes.rows[0], _inserted: false };
         } else {
-          savedRow = await upsertOpportunityRow(client, state.opportunityId, validatedInput);
+          savedRow = await upsertOpportunityRow(client, state.opportunityId, validatedInput, Boolean(state.input.skipLlm));
         }
       } else {
-        savedRow = await upsertOpportunityRow(client, state.opportunityId, validatedInput);
+        savedRow = await upsertOpportunityRow(client, state.opportunityId, validatedInput, Boolean(state.input.skipLlm));
       }
 
       const persistedId = String(savedRow.id);
@@ -2825,6 +2875,7 @@ async function upsertOpportunityRow(
   client: Queryable,
   id: string,
   row: RfpOpportunityInput,
+  skipLlm = false,
 ): Promise<RfpOpportunityRecord & { _inserted?: boolean }> {
   const res = await client.query<RfpOpportunityRecord & { _inserted?: boolean }>(
     `INSERT INTO rfp_opportunities (
@@ -2902,17 +2953,23 @@ async function upsertOpportunityRow(
            buyer_need_summary = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
                THEN rfp_opportunities.buyer_need_summary
+             WHEN $55::boolean AND rfp_opportunities.buyer_need_summary <> ''
+               THEN rfp_opportunities.buyer_need_summary
              WHEN EXCLUDED.buyer_need_summary <> '' THEN EXCLUDED.buyer_need_summary
              ELSE rfp_opportunities.buyer_need_summary
            END,
            fit_summary_plain = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
                THEN rfp_opportunities.fit_summary_plain
+             WHEN $55::boolean AND rfp_opportunities.fit_summary_plain <> ''
+               THEN rfp_opportunities.fit_summary_plain
              WHEN EXCLUDED.fit_summary_plain <> '' THEN EXCLUDED.fit_summary_plain
              ELSE rfp_opportunities.fit_summary_plain
            END,
            matched_capabilities = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.matched_capabilities
+             WHEN $55::boolean AND array_length(rfp_opportunities.matched_capabilities, 1) > 0
                THEN rfp_opportunities.matched_capabilities
              ELSE EXCLUDED.matched_capabilities
            END,
@@ -2924,7 +2981,11 @@ async function upsertOpportunityRow(
            END,
            raw_language = EXCLUDED.raw_language,
            stated_tech_incumbent = CASE WHEN EXCLUDED.stated_tech_incumbent <> '' THEN EXCLUDED.stated_tech_incumbent ELSE rfp_opportunities.stated_tech_incumbent END,
-           tech_tags = EXCLUDED.tech_tags,
+           tech_tags = CASE
+             WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.tech_tags
+             ELSE EXCLUDED.tech_tags
+           END,
            incumbent_name = CASE WHEN EXCLUDED.incumbent_name <> '' THEN EXCLUDED.incumbent_name ELSE rfp_opportunities.incumbent_name END,
            estate_summary = CASE WHEN EXCLUDED.estate_summary <> '' THEN EXCLUDED.estate_summary ELSE rfp_opportunities.estate_summary END,
            buyer_team = CASE WHEN EXCLUDED.buyer_team <> '' THEN EXCLUDED.buyer_team ELSE rfp_opportunities.buyer_team END,
@@ -2933,30 +2994,42 @@ async function upsertOpportunityRow(
            meshdefend_fit_analysis = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
                THEN rfp_opportunities.meshdefend_fit_analysis
+             WHEN $55::boolean AND rfp_opportunities.meshdefend_fit_analysis <> ''
+               THEN rfp_opportunities.meshdefend_fit_analysis
              ELSE EXCLUDED.meshdefend_fit_analysis
            END,
            fit_route = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.fit_route
+             WHEN $55::boolean AND rfp_opportunities.fit_route IS NOT NULL
                THEN rfp_opportunities.fit_route
              ELSE EXCLUDED.fit_route
            END,
            fit_score = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
                THEN rfp_opportunities.fit_score
+             WHEN $55::boolean AND rfp_opportunities.fit_route IS NOT NULL
+               THEN rfp_opportunities.fit_score
              ELSE EXCLUDED.fit_score
            END,
            technical_eligibility_risks = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.technical_eligibility_risks
+             WHEN $55::boolean AND rfp_opportunities.technical_eligibility_risks <> ''
                THEN rfp_opportunities.technical_eligibility_risks
              ELSE EXCLUDED.technical_eligibility_risks
            END,
            eligibility_flags = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
                THEN rfp_opportunities.eligibility_flags
+             WHEN $55::boolean AND rfp_opportunities.fit_route IS NOT NULL
+               THEN rfp_opportunities.eligibility_flags
              ELSE EXCLUDED.eligibility_flags
            END,
            outreach_rationale = CASE
              WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.deep_analysis_status <> 'completed'
+               THEN rfp_opportunities.outreach_rationale
+             WHEN $55::boolean AND rfp_opportunities.outreach_rationale <> ''
                THEN rfp_opportunities.outreach_rationale
              ELSE EXCLUDED.outreach_rationale
            END,
@@ -3025,6 +3098,7 @@ async function upsertOpportunityRow(
       row.buyer_need_summary ?? "",
       row.fit_summary_plain ?? "",
       row.matched_capabilities ?? [],
+      Boolean(skipLlm),
     ],
   );
   return res.rows[0];

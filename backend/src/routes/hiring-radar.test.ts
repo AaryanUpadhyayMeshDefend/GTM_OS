@@ -275,3 +275,90 @@ test("GET /api/hiring-radar/:id handles 200 match, 400 invalid UUID, and 404 mis
     assert.equal(caughtStatus ?? getStatus(), 404);
   }
 });
+
+test("Hiring Radar handles windowDays=0/bad, multi-seniority, non-clobbering watchlist, save 404, and backfill Apify guard", async () => {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const pool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      queries.push({ sql, params });
+      if (sql.includes("count(*)::int AS total")) return { rows: [{ total: 0 }], rowCount: 1 };
+      if (sql.includes("AS new_24h")) {
+        return {
+          rows: [{ new_24h: 0, total_active: 0, active_companies: 0, c_suite_vp: 0, hiring_posts: 0, saved_count: 0, watched_companies: 0 }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("FROM hiring_signals WHERE id = $1::uuid")) return { rows: [], rowCount: 0 };
+      if (sql.includes("INSERT INTO hiring_companies")) {
+        return { rows: [{ id: "co-1", company_key: "acme", display_name: "Acme", ats_provider: "greenhouse" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  // windowDays=0 (All Time) omits interval filter; seniority=c_suite,vp_head uses = ANY(...)
+  {
+    const { req, url } = makeReq("GET", "/api/hiring-radar?windowDays=0&seniority=c_suite,vp_head");
+    const { res, getStatus } = makeRes();
+    await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+    assert.equal(getStatus(), 200);
+    const feedQ = queries.find((q) => q.sql.includes("FROM hiring_signals hs"));
+    assert.ok(feedQ);
+    assert.equal(feedQ.sql.includes("make_interval(days"), false);
+    assert.ok(feedQ.sql.includes("hs.seniority_tier = ANY("));
+    const kpiQ = queries.find((q) => q.sql.includes("AS saved_count"));
+    assert.ok(kpiQ?.sql.includes("JOIN hiring_signals hs ON hs.id = s.signal_id"));
+  }
+
+  // windowDays=bad defaults to 30 days instead of 0
+  {
+    queries.length = 0;
+    const { req, url } = makeReq("GET", "/api/hiring-radar?windowDays=invalid");
+    const { res, getStatus } = makeRes();
+    await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+    assert.equal(getStatus(), 200);
+    const feedQ = queries.find((q) => q.sql.includes("FROM hiring_signals hs"));
+    assert.ok(feedQ?.params.includes(30));
+  }
+
+  // POST /companies/watch uses CASE to avoid overwriting known ATS providers with custom
+  {
+    queries.length = 0;
+    const { req, url } = makeReq("POST", "/api/hiring-radar/companies/watch", {
+      companyName: "Acme",
+      atsUrlOrDomain: "https://www.linkedin.com/jobs/view/123",
+      isWatched: true,
+    });
+    const { res, getStatus } = makeRes();
+    await handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool });
+    assert.equal(getStatus(), 200);
+    const watchQ = queries.find((q) => q.sql.includes("INSERT INTO hiring_companies"));
+    assert.ok(watchQ?.sql.includes("WHEN hiring_companies.ats_provider IN"));
+  }
+
+  // POST /:id/save returns 404 for nonexistent signal
+  {
+    const { req, url } = makeReq("POST", "/api/hiring-radar/33333333-3333-4333-8333-333333333333/save", {});
+    const { res } = makeRes();
+    await assert.rejects(
+      () => handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool }),
+      (err: any) => err?.status === 404,
+    );
+  }
+
+  // POST /sync mode=one_time_backfill returns 503 when APIFY_API_TOKEN is missing
+  {
+    const prevApify = process.env.APIFY_API_TOKEN;
+    delete process.env.APIFY_API_TOKEN;
+    try {
+      const { req, url } = makeReq("POST", "/api/hiring-radar/sync", { mode: "one_time_backfill" });
+      const { res } = makeRes();
+      await assert.rejects(
+        () => handleHiringRadarRoutes({ request: req, response: res, url, ownerOid: adminActor.oid, actor: adminActor, pool }),
+        (err: any) => err?.status === 503,
+      );
+    } finally {
+      if (prevApify !== undefined) process.env.APIFY_API_TOKEN = prevApify;
+    }
+  }
+});

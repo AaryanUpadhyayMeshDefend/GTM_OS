@@ -423,3 +423,33 @@ test("Zod contracts enforce corporate_directory_only anti-bypass guardrails and 
   );
   assert.ok(sim > 90, `Expected tokenSetRatio > 90, got ${sim}`);
 });
+
+test("parseRfpWorkbookBuffer marks Open rows with past deadlines as deadline_passed and unwraps formula guards", () => {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    [
+      "Buyer Organization",
+      "Country",
+      "Opportunity Title",
+      "Notice / Tender ID",
+      "Bid Deadline",
+      "Verified Portal Status",
+      "Official Source URL",
+    ],
+    [
+      "'-ACME Cyber Corp",
+      "USA",
+      "Ransomware Readiness Assessment",
+      "ACME-PAST-01",
+      "2025-01-15 17:00 EST",
+      "Open on official portal",
+      "https://example.gov/rfp/1",
+    ],
+  ]);
+  XLSX.utils.book_append_sheet(wb, ws, "RFP Radar");
+  const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  const parsed = parseRfpWorkbookBuffer(buf);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].buyer_org, "-ACME Cyber Corp");
+  assert.equal(parsed[0].portal_status, "deadline_passed");
+});

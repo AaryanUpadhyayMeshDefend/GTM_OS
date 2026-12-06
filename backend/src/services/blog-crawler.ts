@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isBlockedHostname, isBlockedIp, ssrfSafeHttpsResponse } from "../lib/rfp-ssrf.js";
 
 export type DiscoveredArticle = {
   id: string;
@@ -34,37 +35,36 @@ export function validatePublicHttpsUrl(rawUrl: string): URL {
     throw new Error("Only secure HTTPS URLs are permitted.");
   }
 
-  const hostname = parsed.hostname.toLowerCase();
-  const blockedHosts = [
-    "localhost",
-    "127.0.0.1",
-    "0.0.0.0",
-    "169.254.169.254", // Cloud metadata service
-    "::1",
-  ];
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error("Private, internal, or credentialed URLs are blocked for security.");
+  }
 
+  const rawHost = parsed.hostname.toLowerCase();
+  const unbracketed = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
   if (
-    blockedHosts.includes(hostname) ||
-    hostname.startsWith("127.") ||
-    hostname.startsWith("10.") ||
-    hostname.startsWith("192.168.") ||
-    (hostname.startsWith("172.") && isPrivateClassB(hostname)) ||
-    hostname.endsWith(".local") ||
-    hostname.endsWith(".internal")
+    !unbracketed ||
+    isBlockedHostname(unbracketed) ||
+    isBlockedIp(unbracketed) === true && /^[0-9a-f:.%]+$/i.test(unbracketed) && (unbracketed.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(unbracketed))
   ) {
+    throw new Error("Private, internal, or metadata hostnames are strictly blocked for security.");
+  }
+
+  if (!unbracketed.includes(".")) {
     throw new Error("Private, internal, or metadata hostnames are strictly blocked for security.");
   }
 
   return parsed;
 }
 
-function isPrivateClassB(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length >= 2) {
-    const second = Number.parseInt(parts[1], 10);
-    return !Number.isNaN(second) && second >= 16 && second <= 31;
-  }
-  return false;
+async function safeCrawlerFetch(
+  url: string,
+  opts?: { headers?: Record<string, string>; timeoutMs?: number },
+): Promise<Response> {
+  const { response } = await ssrfSafeHttpsResponse(url, {
+    headers: opts?.headers,
+    timeoutMs: opts?.timeoutMs ?? 8_000,
+  });
+  return response;
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -238,12 +238,12 @@ async function scrapeWordPressApi(parsed: URL, domain: string, cutoffMs?: number
           ? `${endpoint}&page=${page}`
           : `${endpoint}?page=${page}`;
 
-        const res = await fetch(pagedEndpoint, {
+        const res = await safeCrawlerFetch(pagedEndpoint, {
           headers: {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             Accept: "application/json",
           },
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         });
 
         if (!res.ok) break;
@@ -334,12 +334,12 @@ async function scrapePaginatedFeed(
       let hasRecentOnPage = false;
       for (const pagedUrl of pagedUrls) {
         try {
-          const res = await fetch(pagedUrl, {
+          const res = await safeCrawlerFetch(pagedUrl, {
             headers: {
               "User-Agent": "MeshDefend-GTM-Intelligence/1.0 (+https://meshdefend.com)",
               Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
             },
-            signal: AbortSignal.timeout(6000),
+            timeoutMs: 6000,
           });
 
           if (!res.ok) continue;
@@ -529,12 +529,11 @@ function extractArticleBodyMarkdown(
 
 export async function fetchFullArticleContent(url: string, domain: string): Promise<{ content_markdown: string; reading_time_minutes: number } | null> {
   try {
-    validatePublicHttpsUrl(url);
-    const res = await fetch(url, {
+    const res = await safeCrawlerFetch(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
       },
-      signal: AbortSignal.timeout(7000),
+      timeoutMs: 7000,
     });
     if (!res.ok) return null;
     const html = await res.text();
@@ -563,11 +562,11 @@ async function fetchArticleMetadata(
   requireDate = false
 ): Promise<DiscoveredArticle | null> {
   try {
-    const res = await fetch(url, {
+    const res = await safeCrawlerFetch(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
       },
-      signal: AbortSignal.timeout(6000),
+      timeoutMs: 6000,
     });
     if (!res.ok) return null;
     const html = await res.text();
@@ -811,9 +810,9 @@ type SitemapEntry = { loc: string; lastmod: number; dateHintMs: number };
 
 async function fetchRobotsSitemaps(origin: string, basePath: string): Promise<string[]> {
   try {
-    const res = await fetch(`${origin}/robots.txt`, {
+    const res = await safeCrawlerFetch(`${origin}/robots.txt`, {
       headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
-      signal: AbortSignal.timeout(4000),
+      timeoutMs: 4000,
     });
     if (!res.ok) return [];
     const txt = await res.text();
@@ -894,11 +893,11 @@ async function scrapeSitemapArticles(
 
   for (const smUrl of sitemapCandidates) {
     try {
-      const res = await fetch(smUrl, {
+      const res = await safeCrawlerFetch(smUrl, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         },
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
       if (!res.ok) continue;
       const text = await res.text();
@@ -920,9 +919,9 @@ async function scrapeSitemapArticles(
           await Promise.all(
             batch.map(async (childUrl) => {
               try {
-                const childRes = await fetch(childUrl, {
+                const childRes = await safeCrawlerFetch(childUrl, {
                   headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36" },
-                  signal: AbortSignal.timeout(8000),
+                  timeoutMs: 8000,
                 });
                 if (childRes.ok) collectUrlBlocks(await childRes.text());
               } catch {}
@@ -1106,12 +1105,12 @@ export async function discoverAndExtractBlog(
 
   // Try landing page <link rel="alternate"> too if it exposes a custom feed path
   try {
-    const landingRes = await fetch(parsed.toString(), {
+    const landingRes = await safeCrawlerFetch(parsed.toString(), {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         Accept: "text/html,application/xhtml+xml",
       },
-      signal: AbortSignal.timeout(8000),
+      timeoutMs: 8000,
     });
     if (landingRes.ok) {
       cachedLandingHtml = await landingRes.text();
@@ -1131,12 +1130,12 @@ export async function discoverAndExtractBlog(
 
   for (const candidate of feedCandidates) {
     try {
-      const res = await fetch(candidate, {
+      const res = await safeCrawlerFetch(candidate, {
         headers: {
           "User-Agent": "MeshDefend-GTM-Intelligence/1.0 (+https://meshdefend.com)",
           Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
         },
-        signal: AbortSignal.timeout(6000),
+        timeoutMs: 6000,
       });
 
       if (res.ok) {
@@ -1184,9 +1183,9 @@ export async function discoverAndExtractBlog(
           if (visitedPages.has(nextKey)) break;
           visitedPages.add(nextKey);
           try {
-            const pgRes: Response = await fetch(nextUrl, {
+            const pgRes: Response = await safeCrawlerFetch(nextUrl, {
               headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36" },
-              signal: AbortSignal.timeout(5000),
+              timeoutMs: 5000,
             });
             if (!pgRes.ok) break;
             const pgHtml: string = await pgRes.text();
@@ -1215,9 +1214,9 @@ export async function discoverAndExtractBlog(
           for (let idx = 0; idx < candidatesToTry.length; idx++) {
             const pageUrl = candidatesToTry[idx];
             try {
-              const pgRes = await fetch(pageUrl, {
+              const pgRes = await safeCrawlerFetch(pageUrl, {
                 headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36" },
-                signal: AbortSignal.timeout(5000),
+                timeoutMs: 5000,
               });
               if (!pgRes.ok) continue;
               const pgHtml = await pgRes.text();

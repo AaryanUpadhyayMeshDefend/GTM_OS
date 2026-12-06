@@ -15,6 +15,7 @@ import {
   toIsoDateOnly,
   type NormalizedEnrichedCandidate,
 } from "../lib/incident-utils.js";
+import { ssrfSafeHttpsResponse } from "../lib/rfp-ssrf.js";
 import { validatePublicHttpsUrl } from "./blog-crawler.js";
 import type { SourceSeedSpec } from "./incident-sources-seed.js";
 
@@ -133,17 +134,15 @@ async function fetchWithTimeout(
   url: string,
   opts?: { headers?: Record<string, string>; timeoutMs?: number },
 ): Promise<Response> {
-  validatePublicHttpsUrl(url);
-  return fetch(url, {
-    method: "GET",
+  const { response } = await ssrfSafeHttpsResponse(url, {
     headers: {
       "User-Agent": DEFAULT_UA,
       Accept: "application/rss+xml, application/atom+xml, application/xml, application/json, text/xml, text/html, */*",
       ...(opts?.headers ?? {}),
     },
-    redirect: "follow",
-    signal: AbortSignal.timeout(opts?.timeoutMs ?? 15_000),
+    timeoutMs: opts?.timeoutMs ?? 15_000,
   });
+  return response;
 }
 
 function buildItemFromStructured(

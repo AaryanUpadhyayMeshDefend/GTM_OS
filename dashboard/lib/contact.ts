@@ -271,8 +271,15 @@ export async function defaultInquiryMailer(input: {
   };
 }
 
+function stripEmailHeaderBreaks(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
 function buildInquiryEmailContent(inquiry: NormalizedContactInquiry) {
-  const subject = `[MeshDefend ${inquiry.topic}] ${inquiry.company} — ${inquiry.fullName}`;
+  const safeTopic = stripEmailHeaderBreaks(inquiry.topic);
+  const safeCompany = stripEmailHeaderBreaks(inquiry.company);
+  const safeName = stripEmailHeaderBreaks(inquiry.fullName);
+  const subject = `[MeshDefend ${safeTopic}] ${safeCompany} — ${safeName}`;
   const textLines = [
     `New MeshDefend website inquiry`,
     "",
@@ -378,7 +385,7 @@ export async function processContactSubmit(
   const sendMail = deps?.mailer ?? defaultInquiryMailer;
   const mailResult = await sendMail({
     to: toEmail,
-    replyTo: normalized.email,
+    replyTo: stripEmailHeaderBreaks(normalized.email),
     subject,
     text,
     html,

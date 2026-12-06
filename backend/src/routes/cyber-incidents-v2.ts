@@ -752,7 +752,10 @@ export async function handleCyberIncidentsV2Route(ctx: {
     }
     if (typeof body.suppression_status === "string" && ["none", "opt_out", "legal_block", "crm_block", "manual_dnc"].includes(body.suppression_status)) {
       params.push(body.suppression_status);
-      updates.push(`suppression_status = $${params.length}`, `suppression_updated_by = '${ownerOid}'`, `suppression_updated_at = NOW()`);
+      const statusParam = `$${params.length}`;
+      params.push(ownerOid);
+      const ownerParam = `$${params.length}`;
+      updates.push(`suppression_status = ${statusParam}`, `suppression_updated_by = ${ownerParam}`, `suppression_updated_at = NOW()`);
     }
     if (typeof body.suppression_reason === "string") {
       params.push(body.suppression_reason.trim().slice(0, 400));
@@ -1244,8 +1247,13 @@ export async function handleCyberIncidentsV2Route(ctx: {
       const draftBody = String(body.draft_body ?? wf?.draft_body ?? "").trim();
       const wordCount = draftBody ? draftBody.split(/\s+/).filter(Boolean).length : 0;
       const msgHash = createHash("sha256").update(`${subject}\n${draftBody}`).digest("hex");
+      const textChangedSinceLastSave = Boolean(wf?.draft_message_hash && wf.draft_message_hash !== msgHash);
       const nextEng: EngagementStatus =
-        action === "submit_review" ? "DRAFT_PENDING_REVIEW" : (wf?.engagement_status || "CLAIMED");
+        action === "submit_review"
+          ? "DRAFT_PENDING_REVIEW"
+          : wf?.engagement_status === "APPROVED_FOR_OUTREACH" && textChangedSinceLastSave
+            ? "CLAIMED"
+            : (wf?.engagement_status || "CLAIMED");
 
       await db.query(
         `INSERT INTO cyber_incident_outreach_workflows
@@ -1282,6 +1290,11 @@ export async function handleCyberIncidentsV2Route(ctx: {
       );
       if (action === "submit_review") {
         await db.query(`UPDATE cyber_incidents SET engagement_status = 'DRAFT_PENDING_REVIEW' WHERE id = $1`, [incidentId]);
+      } else if (wf?.engagement_status === "APPROVED_FOR_OUTREACH" && textChangedSinceLastSave) {
+        await db.query(
+          `UPDATE cyber_incidents SET engagement_status = 'CLAIMED' WHERE id = $1 AND engagement_status = 'APPROVED_FOR_OUTREACH'`,
+          [incidentId],
+        );
       }
       if (draftBody.length >= 15) {
         await db.query(`UPDATE cyber_incidents SET approved_outreach_angle = $2 WHERE id = $1`, [incidentId, draftBody]);
@@ -1295,6 +1308,13 @@ export async function handleCyberIncidentsV2Route(ctx: {
       if (!actorCanApprove(actor)) {
         throw new ApiError(403, "Only Admins or Approvers can approve outreach drafts.");
       }
+      const subject = String(body.draft_subject ?? wf?.draft_subject ?? "").trim();
+      const draftBody = String(body.draft_body ?? wf?.draft_body ?? "").trim();
+      if (!draftBody) throw new ApiError(400, "Draft message text is required before approval.");
+
+      // Persist the exact draft body being approved BEFORE gate evaluation so G9 validates the actual approved copy.
+      await db.query(`UPDATE cyber_incidents SET approved_outreach_angle = $2 WHERE id = $1`, [incidentId, draftBody]);
+
       // Enforce ALL 9 gates AGAIN right at approval time! Never allow approval while blocked/suppressed/not ready!
       const recomputed = await recomputeIncidentQualification(db, incidentId, { reviewerOid: ownerOid });
       const latestInc = (await db.query<any>(`SELECT * FROM cyber_incidents WHERE id = $1`, [incidentId])).rows[0];
@@ -1304,9 +1324,6 @@ export async function handleCyberIncidentsV2Route(ctx: {
           `Cannot approve outreach: mandatory gates failed (${(latestInc?.action_blocker_reasons ?? []).slice(0, 2).join("; ")}).`,
         );
       }
-      const subject = String(body.draft_subject ?? wf?.draft_subject ?? "").trim();
-      const draftBody = String(body.draft_body ?? wf?.draft_body ?? "").trim();
-      if (!draftBody) throw new ApiError(400, "Draft message text is required before approval.");
 
       const msgHash = createHash("sha256").update(`${subject}\n${draftBody}`).digest("hex");
       const sequenceTasks = config.approved_outreach_sequence.map((s) => ({

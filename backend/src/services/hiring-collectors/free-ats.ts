@@ -115,6 +115,12 @@ function filterAndBuildCandidate(input: {
   };
 }
 
+function safeIsoDate(val: unknown): string | null {
+  if (val === null || val === undefined || val === "") return null;
+  const d = typeof val === "number" ? new Date(val) : new Date(String(val));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 export async function collectGreenhouseCompany(
   company: WatchedAtsCompany,
   deps?: AtsCollectorDeps,
@@ -145,7 +151,7 @@ export async function collectGreenhouseCompany(
       locationRaw: loc,
       countryHint: company.hqCountry,
       bodyText: body,
-      postedAt: updatedAt ? new Date(updatedAt).toISOString() : null,
+      postedAt: safeIsoDate(updatedAt),
       rawPayload: job,
     });
     if (cand) out.push(cand);
@@ -171,7 +177,7 @@ export async function collectLeverCompany(
     const url = str(job.hostedUrl) || str(job.applyUrl);
     const loc = str(cats.location);
     const body = stripHtmlToText(str(job.descriptionPlain) || str(job.description));
-    const createdMs = typeof job.createdAt === "number" ? new Date(job.createdAt).toISOString() : null;
+    const createdMs = typeof job.createdAt === "number" ? safeIsoDate(job.createdAt) : null;
     const cand = filterAndBuildCandidate({
       sourceId: "free-lever",
       platform: "lever",
@@ -224,7 +230,7 @@ export async function collectAshbyCompany(
       countryHint: company.hqCountry,
       isRemote: job.isRemote === true,
       bodyText: body,
-      postedAt: published ? new Date(published).toISOString() : null,
+      postedAt: safeIsoDate(published),
       salaryText: str(comp.compensationTierSummary),
       jobType: str(job.employmentType),
       rawPayload: job,
@@ -265,7 +271,7 @@ export async function collectSmartRecruitersCompany(
       countryHint: str(locObj.country) || company.hqCountry,
       isRemote: locObj.remote === true,
       bodyText: [str(asObj(job.department).label), str(asObj(job.experienceLevel).label)].filter(Boolean).join(" · "),
-      postedAt: released ? new Date(released).toISOString() : null,
+      postedAt: safeIsoDate(released),
       jobType: str(asObj(job.typeOfEmployment).label),
       rawPayload: job,
     });
@@ -305,7 +311,7 @@ export async function collectWorkableCompany(
       countryHint: str(locObj.country_code) || company.hqCountry,
       isRemote: job.telecommuting === true,
       bodyText: body,
-      postedAt: published ? new Date(published).toISOString() : null,
+      postedAt: safeIsoDate(published),
       jobType: str(job.employment_type),
       rawPayload: job,
     });
@@ -370,7 +376,7 @@ export async function collectCareerJsonLdPage(
           countryHint: str(addr.addressCountry) || company.hqCountry,
           isRemote: str(node.jobLocationType).toUpperCase().includes("TELECOMMUTE"),
           bodyText: body,
-          postedAt: datePosted ? new Date(datePosted).toISOString() : null,
+          postedAt: safeIsoDate(datePosted),
           jobType: str(node.employmentType),
           rawPayload: node,
         });

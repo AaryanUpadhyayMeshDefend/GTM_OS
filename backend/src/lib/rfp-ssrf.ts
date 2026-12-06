@@ -189,7 +189,7 @@ export function isBlockedIp(ip: string): boolean {
   return true;
 }
 
-function isBlockedHostname(hostname: string): boolean {
+export function isBlockedHostname(hostname: string): boolean {
   const lower = stripBracketsAndZone(hostname).replace(/\.+$/, "");
   if (!lower) return true;
   if (
@@ -212,7 +212,8 @@ function isBlockedHostname(hostname: string): boolean {
  */
 export async function validatePublicUrlWithDns(
   rawUrl: string,
-  dnsLookup: DnsLookupFn = defaultDnsLookup,
+  dnsLookup: DnsLookupFn | null = defaultDnsLookup,
+  opts?: { requireHttps?: boolean },
 ): Promise<URL> {
   let parsed: URL;
   try {
@@ -221,7 +222,11 @@ export async function validatePublicUrlWithDns(
     throw new SsrfBlockedError("Invalid URL syntax.");
   }
 
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+  if (opts?.requireHttps) {
+    if (parsed.protocol !== "https:") {
+      throw new SsrfBlockedError(`Only secure HTTPS URLs are permitted (got ${parsed.protocol}).`);
+    }
+  } else if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new SsrfBlockedError(`Blocked unsupported URL protocol: ${parsed.protocol}`);
   }
 
@@ -244,6 +249,10 @@ export async function validatePublicUrlWithDns(
 
   if (!hostUnbracketed.includes(".")) {
     throw new SsrfBlockedError(`Blocked single-label internal hostname: ${hostUnbracketed}`);
+  }
+
+  if (!dnsLookup) {
+    return parsed;
   }
 
   const cleanDomain = hostUnbracketed.replace(/\.+$/, "");
@@ -338,6 +347,87 @@ async function readResponseWithLimit(
   }
 
   return Buffer.concat(chunks, totalBytes);
+}
+
+/**
+ * Performs an SSRF-safe HTTPS fetch with manual redirect hop validation and DNS lookup,
+ * returning the live Response and final validated URL (preserving `.text()`/`.json()` streams).
+ */
+export async function ssrfSafeHttpsResponse(
+  rawUrl: string,
+  opts?: Omit<SsrfFetchOptions, "maxBytes" | "dnsLookup"> & {
+    dnsLookup?: DnsLookupFn | null;
+    allowHttp?: boolean;
+  },
+): Promise<{ response: Response; url: string; redirectCount: number }> {
+  const fetchFn = opts?.fetchFn ?? fetch;
+  const maxRedirects = opts?.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_SSRF_TIMEOUT_MS;
+  const effectiveDns =
+    opts?.dnsLookup !== undefined
+      ? opts.dnsLookup
+      : opts?.fetchFn
+        ? null
+        : defaultDnsLookup;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  let currentUrl = rawUrl;
+  let method = (opts?.method ?? "GET").toUpperCase();
+  const headers: Record<string, string> = { ...(opts?.headers ?? {}) };
+  let bodyPayload: string | Uint8Array | undefined = opts?.body;
+
+  try {
+    for (let redirectCount = 0; ; redirectCount++) {
+      const validatedUrl = await validatePublicUrlWithDns(currentUrl, effectiveDns, {
+        requireHttps: !opts?.allowHttp,
+      });
+
+      const response = await fetchFn(validatedUrl.toString(), {
+        method,
+        headers,
+        body: method === "GET" || method === "HEAD" ? undefined : (bodyPayload as BodyInit | undefined),
+        redirect: "manual",
+        signal: controller.signal,
+      });
+
+      if (REDIRECT_STATUS_CODES.has(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        const location = response.headers.get("location");
+        if (!location) {
+          throw new Error(`HTTP ${response.status} redirect missing Location header.`);
+        }
+        if (redirectCount >= maxRedirects) {
+          throw new SsrfBlockedError(`Exceeded maximum redirects (${maxRedirects}).`);
+        }
+        const nextUrl = new URL(location, validatedUrl);
+        if (nextUrl.origin !== validatedUrl.origin) {
+          for (const key of Object.keys(headers)) {
+            const lowerKey = key.toLowerCase();
+            if (lowerKey === "authorization" || lowerKey === "cookie") {
+              delete headers[key];
+            }
+          }
+        }
+        if (
+          response.status === 303 ||
+          ((response.status === 301 || response.status === 302) && method !== "GET" && method !== "HEAD")
+        ) {
+          method = "GET";
+          bodyPayload = undefined;
+        }
+        currentUrl = nextUrl.toString();
+        continue;
+      }
+
+      return { response, url: validatedUrl.toString(), redirectCount };
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

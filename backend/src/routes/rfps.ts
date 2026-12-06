@@ -533,6 +533,7 @@ function buildListFilters(url: URL, opts?: { defaultLimit?: number; maxLimit?: n
   const q = (url.searchParams.get("q") ?? "").trim();
   const hideExpired = ["true", "1", "yes"].includes((url.searchParams.get("hideExpired") ?? "").trim().toLowerCase());
   const hideNoFit = ["true", "1", "yes"].includes((url.searchParams.get("hideNoFit") ?? "").trim().toLowerCase());
+  const strongFitOnly = ["true", "1", "yes"].includes((url.searchParams.get("strongFit") ?? "").trim().toLowerCase());
   const bookmarked = ["true", "1", "yes"].includes((url.searchParams.get("bookmarked") ?? "").trim().toLowerCase());
   const archivedParam = (url.searchParams.get("archived") ?? "false").trim().toLowerCase();
 
@@ -602,6 +603,11 @@ function buildListFilters(url: URL, opts?: { defaultLimit?: number; maxLimit?: n
   }
   if (hideNoFit) {
     conditions.push(`o.fit_route <> 'ARCHIVED_NO_FIT'`);
+  }
+  if (strongFitOnly) {
+    conditions.push(
+      `o.archived_at IS NULL AND o.fit_route IN ('MSP_PARTNER_COSELL', 'DIRECT_BID') AND o.fit_score >= 70 AND ${effectivePortalStatusSql("o")} NOT IN ('deadline_passed', 'cancelled')`,
+    );
   }
   if (bookmarked) {
     conditions.push(`o.is_bookmarked = true`);
@@ -767,20 +773,52 @@ async function upsertImportedWorkbookRows(
              aggregator_url = EXCLUDED.aggregator_url,
              verification_tier = EXCLUDED.verification_tier,
              verification_flag_notes = EXCLUDED.verification_flag_notes,
-             requirements_verified = EXCLUDED.requirements_verified,
+             requirements_verified = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed' AND EXCLUDED.requirements_verified = ''
+                 THEN rfp_opportunities.requirements_verified
+               ELSE EXCLUDED.requirements_verified
+             END,
              raw_language = EXCLUDED.raw_language,
              stated_tech_incumbent = EXCLUDED.stated_tech_incumbent,
-             tech_tags = EXCLUDED.tech_tags,
+             tech_tags = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.tech_tags
+               ELSE EXCLUDED.tech_tags
+             END,
              incumbent_name = EXCLUDED.incumbent_name,
              buyer_team = EXCLUDED.buyer_team,
              contacts_json = EXCLUDED.contacts_json,
              contacts_display = EXCLUDED.contacts_display,
-             meshdefend_fit_analysis = EXCLUDED.meshdefend_fit_analysis,
-             fit_route = EXCLUDED.fit_route,
-             fit_score = EXCLUDED.fit_score,
-             technical_eligibility_risks = EXCLUDED.technical_eligibility_risks,
-             eligibility_flags = EXCLUDED.eligibility_flags,
-             outreach_rationale = EXCLUDED.outreach_rationale,
+             meshdefend_fit_analysis = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.meshdefend_fit_analysis
+               ELSE EXCLUDED.meshdefend_fit_analysis
+             END,
+             fit_route = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.fit_route
+               ELSE EXCLUDED.fit_route
+             END,
+             fit_score = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.fit_score
+               ELSE EXCLUDED.fit_score
+             END,
+             technical_eligibility_risks = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.technical_eligibility_risks
+               ELSE EXCLUDED.technical_eligibility_risks
+             END,
+             eligibility_flags = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.eligibility_flags
+               ELSE EXCLUDED.eligibility_flags
+             END,
+             outreach_rationale = CASE
+               WHEN rfp_opportunities.deep_analysis_status = 'completed'
+                 THEN rfp_opportunities.outreach_rationale
+               ELSE EXCLUDED.outreach_rationale
+             END,
              procurement_route = EXCLUDED.procurement_route,
              submission_channel_json = EXCLUDED.submission_channel_json,
              raw_import_row = COALESCE(EXCLUDED.raw_import_row, rfp_opportunities.raw_import_row),
@@ -1510,8 +1548,8 @@ export async function handleRfpRoutes(input: {
       throw new ApiError(400, err instanceof Error ? err.message : "Could not fetch manual RFP URL.");
     }
 
-    const pdfSha256 = harvested.extractedPdf
-      ? createHash("sha256").update(harvested.extractedPdf.fullText || harvested.sourceUrl).digest("hex")
+    const pdfSha256 = harvested.extractedPdf?.fullText
+      ? createHash("sha256").update(harvested.extractedPdf.fullText).digest("hex")
       : "";
 
     const result = await analyzeAndPersistFn(
@@ -2104,8 +2142,8 @@ export async function handleRfpRoutes(input: {
             fetchFn: deps?.fetchFn,
             dnsLookup: deps?.dnsLookup,
           });
-          const pdfSha = harvested.extractedPdf
-            ? createHash("sha256").update(harvested.extractedPdf.fullText || targetUrl).digest("hex")
+          const pdfSha = harvested.extractedPdf?.fullText
+            ? createHash("sha256").update(harvested.extractedPdf.fullText).digest("hex")
             : "";
           nextAnalyzeInput = {
             opportunityId: rfpId,

@@ -148,7 +148,11 @@ export function normalizeCountryCode(locationRaw: string, hintCountry = ""): str
   if (/\b(india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad)\b/.test(loc)) {
     return "IN";
   }
-  if (/\b(united states|usa|u\.s\.|new york|san francisco|california|texas|austin|seattle|chicago|boston|virginia|washington,\s*dc|atlanta|dallas)\b/.test(loc) || /,\s*(ny|ca|tx|wa|ma|va|il|ga|nj|fl|nc|co|pa|dc)\b/i.test(locationRaw)) {
+  if (
+    /\b(united states|usa|u\.s\.|new york|san francisco|california|texas|austin|seattle|chicago|boston|virginia|washington,\s*dc|atlanta|dallas)\b/.test(loc) ||
+    /\bU\.?S\.?(?:A\.?)?\b/.test(locationRaw) ||
+    /,\s*(ny|ca|tx|wa|ma|va|il|ga|nj|fl|nc|co|pa|dc)\b/i.test(locationRaw)
+  ) {
     return "US";
   }
   if (/\b(united kingdom|uk|london|manchester|edinburgh|england|scotland)\b/.test(loc)) return "UK";
@@ -177,8 +181,13 @@ export function detectAtsFromUrl(rawUrl: string): { provider: AtsProvider; slug:
     const host = u.hostname.toLowerCase();
     const parts = u.pathname.split("/").filter(Boolean);
 
-    if ((host === "boards.greenhouse.io" || host === "job-boards.greenhouse.io") && parts[0]) {
-      return { provider: "greenhouse", slug: parts[0].toLowerCase(), domain: "" };
+    if (host === "boards.greenhouse.io" || host === "job-boards.greenhouse.io") {
+      if (parts[0]?.toLowerCase() === "embed") {
+        const forSlug = u.searchParams.get("for")?.trim().toLowerCase();
+        if (forSlug) return { provider: "greenhouse", slug: forSlug, domain: "" };
+      } else if (parts[0]) {
+        return { provider: "greenhouse", slug: parts[0].toLowerCase(), domain: "" };
+      }
     }
     if ((host === "jobs.lever.co" || host === "jobs.eu.lever.co") && parts[0]) {
       return { provider: "lever", slug: parts[0].toLowerCase(), domain: "" };
@@ -193,8 +202,13 @@ export function detectAtsFromUrl(rawUrl: string): { provider: AtsProvider; slug:
       return { provider: "workable", slug: parts[0].toLowerCase(), domain: "" };
     }
     if (host.endsWith(".myworkdayjobs.com") || host.endsWith(".myworkdaysite.com")) {
-      const tenant = host.split(".")[0] ?? "";
-      return { provider: "workday", slug: `${u.origin}${parts[0] ? `/${parts[0]}` : ""}`, domain: tenant };
+      const firstSub = host.split(".")[0] ?? "";
+      const tenant = /^wd\d+$/i.test(firstSub)
+        ? (/^[a-z]{2}(?:-[a-z]{2})?$/i.test(parts[0] || "") ? (parts[1] ?? "") : (parts[0] ?? ""))
+        : firstSub;
+      if (tenant) {
+        return { provider: "workday", slug: `${u.origin}${parts[0] ? `/${parts[0]}` : ""}`, domain: tenant };
+      }
     }
     return null;
   } catch {

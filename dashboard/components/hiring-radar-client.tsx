@@ -52,6 +52,16 @@ export type HiringRadarClientProps = {
   isPreview: boolean;
 };
 
+function safeExternalUrl(rawUrl?: string | null): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 type HiringTab = "feed" | "saved" | "companies" | "sources";
 
 const EMPTY_KPIS: HiringKpis = {
@@ -368,7 +378,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         if (seniority !== "all") sp.set("seniority", seniority);
         if (country !== "ALL") sp.set("country", country);
         if (workMode !== "all") sp.set("workMode", workMode);
-        if (windowDays !== "0") sp.set("windowDays", windowDays);
+        sp.set("windowDays", windowDays);
         if (sort !== "newest") sp.set("sort", sort);
         if (activeTab === "saved") sp.set("savedOnly", "true");
         if (companyKeyFilter) sp.set("companyKey", companyKeyFilter);
@@ -554,6 +564,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   }
 
   async function handleToggleSave(signal: HiringSignal) {
+    if (!canEdit) return;
     try {
       if (signal.is_saved) {
         await apiJson(`/api/hiring-radar/${signal.id}/save`, { method: "DELETE" });
@@ -579,6 +590,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
         method: "PATCH",
         body: JSON.stringify({ triageStatus }),
       });
+      const remainingCount = signals.length - 1;
       setSignals((prev) =>
         triageStatus === "dismissed"
           ? prev.filter((s) => s.id !== signalId)
@@ -587,6 +599,13 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
       if (selectedSignal?.id === signalId) {
         if (triageStatus === "dismissed") setSelectedSignal(null);
         else setSelectedSignal({ ...selectedSignal, triage_status: triageStatus });
+      }
+      if (triageStatus === "dismissed") {
+        if (remainingCount <= 0 && offset > 0) {
+          setOffset(Math.max(0, offset - limit));
+        } else {
+          void loadFeed({ silent: true });
+        }
       }
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Could not update triage status." });
@@ -620,11 +639,16 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
 
   async function handleQuickWatchCompany(signal: HiringSignal) {
     try {
+      const candidateUrl = signal.direct_apply_url || signal.canonical_url || "";
+      const isDirectAtsBoard =
+        /(?:greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|workable\.com|myworkdayjobs\.com|myworkdaysite\.com)/i.test(
+          candidateUrl,
+        );
       await apiJson("/api/hiring-radar/companies/watch", {
         method: "POST",
         body: JSON.stringify({
           companyName: signal.company_name,
-          atsUrlOrDomain: signal.direct_apply_url || signal.canonical_url,
+          atsUrlOrDomain: !signal.company_watched && isDirectAtsBoard ? candidateUrl : "",
           hqCountry: signal.country_code,
           isWatched: !signal.company_watched,
         }),
@@ -645,8 +669,14 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
   async function handleDeleteSignal(signalId: string) {
     try {
       await apiJson(`/api/hiring-radar/${signalId}`, { method: "DELETE" });
+      const remainingCount = signals.length - 1;
       setSignals((prev) => prev.filter((s) => s.id !== signalId));
       if (selectedSignal?.id === signalId) setSelectedSignal(null);
+      if (remainingCount <= 0 && offset > 0) {
+        setOffset(Math.max(0, offset - limit));
+      } else {
+        void loadFeed({ silent: true });
+      }
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Delete failed." });
     }
@@ -781,7 +811,10 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
             {companyKeyFilter && (
               <button
                 type="button"
-                onClick={() => setCompanyKeyFilter("")}
+                onClick={() => {
+                  setCompanyKeyFilter("");
+                  setOffset(0);
+                }}
                 className="inline-flex h-7 items-center gap-1 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/12 px-2.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200"
               >
                 Company filtered <X size={11} />
@@ -862,11 +895,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
             type="button"
             onClick={() => {
               setActiveTab("feed");
-              setSeniority(seniority === "c_suite" ? "all" : "c_suite");
+              setSeniority(seniority === "c_suite,vp_head" ? "all" : "c_suite,vp_head");
               setOffset(0);
             }}
             className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-indigo-400 ${
-              activeTab === "feed" && seniority === "c_suite"
+              activeTab === "feed" && (seniority === "c_suite,vp_head" || seniority === "c_suite")
                 ? "border-indigo-600 ring-1 ring-indigo-500/30"
                 : "border-slate-200/85 dark:border-zinc-800"
             }`}
@@ -1067,6 +1100,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="all">All Seniority</option>
+                  <option value="c_suite,vp_head">Executive &amp; VP</option>
                   {Object.entries(SENIORITY_LABELS).map(([k, lbl]) => (
                     <option key={k} value={k}>
                       {lbl}
@@ -1164,7 +1198,10 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                 <select
                   aria-label="Sort order"
                   value={sort}
-                  onChange={(e) => setSort(e.target.value)}
+                  onChange={(e) => {
+                    setSort(e.target.value);
+                    setOffset(0);
+                  }}
                   className="h-7.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-[11.5px]"
                 >
                   <option value="newest">Sort: Newest</option>
@@ -1256,9 +1293,11 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                             <td className="px-2.5 py-3 align-top text-center">
                               <button
                                 type="button"
+                                disabled={!canEdit}
+                                title={!canEdit ? "Sign in to bookmark signals" : signal.is_saved ? "Unsave signal" : "Save signal"}
                                 onClick={() => void handleToggleSave(signal)}
                                 aria-label={signal.is_saved ? `Unsave ${signal.company_name}` : `Save ${signal.company_name}`}
-                                className="mt-0.5 text-slate-400 dark:text-zinc-500 transition-colors hover:text-amber-500"
+                                className="mt-0.5 text-slate-400 dark:text-zinc-500 transition-colors hover:text-amber-500 disabled:cursor-not-allowed disabled:opacity-45"
                               >
                                 <Bookmark
                                   size={14}
@@ -1392,15 +1431,27 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                             </td>
 
                             <td className="px-2 py-3 pr-3 align-top text-center">
-                              <a
-                                href={signal.direct_apply_url || signal.canonical_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex rounded p-1.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-indigo-700 dark:hover:text-indigo-200"
-                                title="Open posting"
-                              >
-                                <ExternalLink size={13} />
-                              </a>
+                              {(() => {
+                                const postingUrl = safeExternalUrl(signal.direct_apply_url || signal.canonical_url);
+                                return postingUrl ? (
+                                  <a
+                                    href={postingUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex rounded p-1.5 text-slate-400 dark:text-zinc-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-indigo-700 dark:hover:text-indigo-200"
+                                    title="Open posting"
+                                  >
+                                    <ExternalLink size={13} />
+                                  </a>
+                                ) : (
+                                  <span
+                                    className="inline-flex rounded p-1.5 text-slate-300 dark:text-zinc-700"
+                                    title="No safe external URL"
+                                  >
+                                    <ExternalLink size={13} />
+                                  </span>
+                                );
+                              })()}
                             </td>
                           </tr>
                         );
@@ -1484,6 +1535,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                               variant="outline"
                               onClick={() => {
                                 setCompanyKeyFilter(c.company_key);
+                                setOffset(0);
                                 setActiveTab("feed");
                               }}
                               className="h-7 text-[11px]"
@@ -1623,6 +1675,8 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={!canEdit}
+                    title={!canEdit ? "Sign in to bookmark signals" : undefined}
                     onClick={() => void handleToggleSave(selectedSignal)}
                     className={`h-8 gap-1 px-2.5 text-xs ${
                       selectedSignal.is_saved ? "border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200" : ""
@@ -1653,14 +1707,19 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                       {selectedSignal.company_watched ? "Watched" : "Watch ATS"}
                     </Button>
                   )}
-                  <a
-                    href={selectedSignal.direct_apply_url || selectedSignal.canonical_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
-                  >
-                    Open <ExternalLink size={12} />
-                  </a>
+                  {(() => {
+                    const detailPostingUrl = safeExternalUrl(selectedSignal.direct_apply_url || selectedSignal.canonical_url);
+                    return detailPostingUrl ? (
+                      <a
+                        href={detailPostingUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+                      >
+                        Open <ExternalLink size={12} />
+                      </a>
+                    ) : null;
+                  })()}
                   <Button
                     size="sm"
                     variant="outline"
@@ -1768,20 +1827,31 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                           discoveredAt: selectedSignal.first_seen_at,
                         },
                       ]
-                  ).map((src, i) => (
-                    <a
-                      key={`${src.url}-${i}`}
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-zinc-800 px-3 py-2 text-xs hover:border-indigo-300 dark:hover:border-indigo-500/40 hover:bg-indigo-50/40"
-                    >
-                      <span className="font-medium text-slate-800 dark:text-zinc-200">{PLATFORM_LABELS[src.platform] || src.platform}</span>
-                      <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
-                        Open link <ExternalLink size={11} />
-                      </span>
-                    </a>
-                  ))}
+                  ).map((src, i) => {
+                    const safeSrcUrl = safeExternalUrl(src.url);
+                    return safeSrcUrl ? (
+                      <a
+                        key={`${src.url}-${i}`}
+                        href={safeSrcUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-zinc-800 px-3 py-2 text-xs hover:border-indigo-300 dark:hover:border-indigo-500/40 hover:bg-indigo-50/40"
+                      >
+                        <span className="font-medium text-slate-800 dark:text-zinc-200">{PLATFORM_LABELS[src.platform] || src.platform}</span>
+                        <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
+                          Open link <ExternalLink size={11} />
+                        </span>
+                      </a>
+                    ) : (
+                      <div
+                        key={`${src.url}-${i}`}
+                        className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-zinc-800 px-3 py-2 text-xs text-slate-500 dark:text-zinc-400"
+                      >
+                        <span className="font-medium text-slate-800 dark:text-zinc-200">{PLATFORM_LABELS[src.platform] || src.platform}</span>
+                        <span>No safe URL</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
 

@@ -581,7 +581,7 @@ function formatRfpDocumentContext(docs: any[], maxTotalChars = 5_000): string {
     const sectionTitles = Array.isArray(doc.sections_json)
       ? doc.sections_json
           .slice(0, 12)
-          .map((s: any) => compactText(s?.heading || s?.title || s?.section_title, 70))
+          .map((s: any) => compactText(s?.section_ref || s?.heading || s?.title || s?.section_title, 70))
           .filter(Boolean)
           .join("; ")
       : "";

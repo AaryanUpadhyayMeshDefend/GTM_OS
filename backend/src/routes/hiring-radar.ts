@@ -92,10 +92,17 @@ export async function handleHiringRadarRoutes(params: {
     const triage = (sp.get("triage") ?? "").trim();
     const companyKey = (sp.get("companyKey") ?? "").trim();
     const savedOnly = sp.get("savedOnly") === "true";
-    const windowDays = Math.min(365, Math.max(0, Number(sp.get("windowDays") ?? 30) || 0));
+    const rawWindowDays = sp.get("windowDays");
+    const parsedWindowDays =
+      rawWindowDays !== null && rawWindowDays.trim() !== "" ? Number(rawWindowDays) : 30;
+    const windowDays = Number.isFinite(parsedWindowDays)
+      ? Math.min(365, Math.max(0, Math.trunc(parsedWindowDays)))
+      : 30;
     const sort = sp.get("sort") ?? "newest";
-    const limit = Math.min(150, Math.max(1, Number(sp.get("limit") ?? 50) || 50));
-    const offset = Math.max(0, Number(sp.get("offset") ?? 0) || 0);
+    const parsedLimit = Number(sp.get("limit") ?? 50);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(150, Math.max(1, Math.trunc(parsedLimit))) : 50;
+    const parsedOffset = Number(sp.get("offset") ?? 0);
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, Math.trunc(parsedOffset)) : 0;
     const pinIds =
       offset === 0
         ? (sp.get("pin_ids") ?? "")
@@ -129,7 +136,15 @@ export async function handleHiringRadarRoutes(params: {
       where.push(`hs.role_family = ${addArg(roleFamily)}`);
     }
     if (seniority && seniority !== "all") {
-      where.push(`hs.seniority_tier = ${addArg(seniority)}`);
+      const tiers = seniority
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (tiers.length === 1) {
+        where.push(`hs.seniority_tier = ${addArg(tiers[0])}`);
+      } else if (tiers.length > 1) {
+        where.push(`hs.seniority_tier = ANY(${addArg(tiers)}::text[])`);
+      }
     }
     if (country && country !== "ALL") {
       where.push(`upper(hs.country_code) = ${addArg(country)}`);
@@ -241,7 +256,12 @@ export async function handleHiringRadarRoutes(params: {
            (SELECT count(DISTINCT company_key)::int FROM hiring_signals WHERE deleted_at IS NULL AND triage_status <> 'dismissed') AS active_companies,
            (SELECT count(*)::int FROM hiring_signals WHERE deleted_at IS NULL AND triage_status <> 'dismissed' AND seniority_tier IN ('c_suite', 'vp_head')) AS c_suite_vp,
            (SELECT count(*)::int FROM hiring_signals WHERE deleted_at IS NULL AND triage_status <> 'dismissed' AND signal_kind IN ('linkedin_hiring_post', 'x_hiring_post', 'exec_hire_news')) AS hiring_posts,
-           (SELECT count(DISTINCT signal_id)::int FROM hiring_saved_signals WHERE owner_oid = $1 OR visibility = 'team') AS saved_count,
+           (SELECT count(DISTINCT s.signal_id)::int
+              FROM hiring_saved_signals s
+              JOIN hiring_signals hs ON hs.id = s.signal_id
+             WHERE (s.owner_oid = $1 OR s.visibility = 'team')
+               AND hs.deleted_at IS NULL
+               AND hs.triage_status <> 'dismissed') AS saved_count,
            (SELECT count(*)::int FROM hiring_companies WHERE is_watched = true) AS watched_companies`,
         [ownerOid],
       ),
@@ -330,9 +350,20 @@ export async function handleHiringRadarRoutes(params: {
       `INSERT INTO hiring_companies (company_key, display_name, ats_provider, ats_slug, career_url, hq_country, is_watched)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (company_key) DO UPDATE SET
-         ats_provider = COALESCE(NULLIF(EXCLUDED.ats_provider, ''), hiring_companies.ats_provider),
+         ats_provider = CASE
+           WHEN EXCLUDED.ats_provider IN ('greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable', 'workday')
+             THEN EXCLUDED.ats_provider
+           WHEN hiring_companies.ats_provider IN ('greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable', 'workday')
+             THEN hiring_companies.ats_provider
+           ELSE COALESCE(NULLIF(EXCLUDED.ats_provider, ''), hiring_companies.ats_provider)
+         END,
          ats_slug = COALESCE(NULLIF(EXCLUDED.ats_slug, ''), hiring_companies.ats_slug),
-         career_url = COALESCE(NULLIF(EXCLUDED.career_url, ''), hiring_companies.career_url),
+         career_url = CASE
+           WHEN EXCLUDED.ats_provider IN ('greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable', 'workday')
+             THEN COALESCE(NULLIF(EXCLUDED.career_url, ''), hiring_companies.career_url)
+           WHEN hiring_companies.career_url <> '' THEN hiring_companies.career_url
+           ELSE COALESCE(NULLIF(EXCLUDED.career_url, ''), hiring_companies.career_url)
+         END,
          hq_country = COALESCE(NULLIF(EXCLUDED.hq_country, ''), hiring_companies.hq_country),
          is_watched = EXCLUDED.is_watched,
          updated_at = NOW()
@@ -475,7 +506,7 @@ export async function handleHiringRadarRoutes(params: {
       }
     }
 
-    if (requiresApifyOnly && !resolveHiringApifyToken()) {
+    if ((requiresApifyOnly || isBackfill) && !resolveHiringApifyToken()) {
       throw new ApiError(503, "APIFY_API_TOKEN is required for Apify job/post collection.");
     }
 
@@ -549,11 +580,23 @@ export async function handleHiringRadarRoutes(params: {
     const signalId = saveMatch[1];
     if (!UUID_RE.test(signalId)) throw new ApiError(400, "Invalid hiring signal ID.");
     if (method === "DELETE") {
-      await db.query(`DELETE FROM hiring_saved_signals WHERE owner_oid = $1 AND signal_id = $2::uuid`, [ownerOid, signalId]);
+      await db.query(
+        `DELETE FROM hiring_saved_signals
+          WHERE signal_id = $2::uuid
+            AND (owner_oid = $1 OR visibility = 'team')`,
+        [ownerOid, signalId],
+      );
       sendJson(response, 200, { saved: false, signalId });
       return true;
     }
     if (method === "POST") {
+      const exists = await db.query(
+        `SELECT 1 FROM hiring_signals WHERE id = $1::uuid AND deleted_at IS NULL`,
+        [signalId],
+      );
+      if (!exists.rowCount) {
+        throw new ApiError(404, "Hiring signal not found.");
+      }
       const parsed = saveSignalSchema.safeParse(await readJson(request).catch(() => ({})));
       if (!parsed.success) throw new ApiError(400, "Invalid bookmark payload.");
       const followUp =

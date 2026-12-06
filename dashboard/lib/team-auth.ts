@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import nodemailer from "nodemailer";
-import { query } from "@/lib/db";
+import { getPool, query } from "@/lib/db";
 import type { AppRole } from "@/lib/types";
 
 export const WORKSPACE_DEPARTMENTS = [
@@ -68,6 +68,16 @@ function hashOtpCode(email: string, purpose: "signup" | "password_reset", code: 
   return createHash("sha256")
     .update(`${normalizeEmail(email)}\n${purpose}\n${code.trim()}\n${pepper}`)
     .digest("hex");
+}
+
+function timingSafeHexEquals(candidateHex: string, expectedHex: string): boolean {
+  try {
+    const a = Buffer.from(candidateHex, "hex");
+    const b = Buffer.from(expectedHex, "hex");
+    return a.length > 0 && a.length === b.length && timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 function generateSixDigitOtp(): string {
@@ -252,13 +262,21 @@ export async function createSignupOtp(input: {
     throw new Error(`Only verified @${allowedWorkspaceDomains().join(" / @")} emails or invited teammates can sign up.`);
   }
 
-  const existing = await query<{ entra_oid: string; password_hash: string | null; email_verified_at: string | null }>(
-    `SELECT entra_oid, password_hash, email_verified_at::text
+  const existing = await query<{
+    entra_oid: string;
+    password_hash: string | null;
+    email_verified_at: string | null;
+    active: boolean;
+  }>(
+    `SELECT entra_oid, password_hash, email_verified_at::text, active
        FROM app_users
       WHERE lower(email) = $1
       LIMIT 1`,
     [email],
   );
+  if (existing.rows[0]?.active === false) {
+    throw new Error("This account has been deactivated. Contact a workspace admin to restore access.");
+  }
   if (existing.rows[0]?.password_hash && existing.rows[0]?.email_verified_at) {
     throw new Error("An account already exists for this email. Sign in or use Forgot password.");
   }
@@ -294,81 +312,120 @@ export async function createSignupOtp(input: {
 
 export async function verifySignupOtp(input: { email: string; code: string }) {
   const email = normalizeEmail(input.email);
-  const res = await query<{
-    id: string;
-    code_hash: string;
-    attempts: number;
-    payload_json: { displayName?: string; department?: string; passwordHash?: string };
-  }>(
-    `SELECT id, code_hash, attempts, payload_json
-       FROM auth_otp_tokens
-      WHERE lower(email) = $1
-        AND purpose = 'signup'
-        AND consumed_at IS NULL
-        AND expires_at > now()
-      ORDER BY created_at DESC
-      LIMIT 1`,
-    [email],
-  );
+  const client = await getPool().connect();
+  let oid = "";
+  let displayName = "";
+  let department = "GTM / Sales";
+  let role: "admin" | "approver" | "member" | "viewer" = "member";
+  let passwordUpdated = false;
 
-  const token = res.rows[0];
-  if (!token) {
-    throw new Error("Verification code expired or not found. Request a new code.");
+  try {
+    await client.query("BEGIN");
+    const res = await client.query<{
+      id: string;
+      code_hash: string;
+      attempts: number;
+      payload_json: { displayName?: string; department?: string; passwordHash?: string };
+    }>(
+      `SELECT id, code_hash, attempts, payload_json
+         FROM auth_otp_tokens
+        WHERE lower(email) = $1
+          AND purpose = 'signup'
+          AND consumed_at IS NULL
+          AND expires_at > now()
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [email],
+    );
+
+    const token = res.rows[0];
+    if (!token) {
+      await client.query("ROLLBACK");
+      throw new Error("Verification code expired or not found. Request a new code.");
+    }
+    if (token.attempts >= 5) {
+      await client.query("ROLLBACK");
+      throw new Error("Too many invalid attempts. Request a new verification code.");
+    }
+
+    const candidateHash = hashOtpCode(email, "signup", input.code);
+    if (!timingSafeHexEquals(candidateHash, token.code_hash)) {
+      await client.query("UPDATE auth_otp_tokens SET attempts = attempts + 1 WHERE id = $1", [token.id]);
+      await client.query("COMMIT");
+      throw new Error("Incorrect verification code.");
+    }
+
+    const eligibility = await checkEmailEligibility(email);
+    if (!eligibility.allowed) {
+      await client.query("ROLLBACK");
+      throw new Error("This email is no longer eligible for workspace sign-up.");
+    }
+
+    const payload = token.payload_json ?? {};
+    const existing = await client.query<{ entra_oid: string; active: boolean }>(
+      "SELECT entra_oid, active FROM app_users WHERE lower(email) = $1 LIMIT 1 FOR UPDATE",
+      [email],
+    );
+    if (existing.rows[0]?.active === false) {
+      await client.query("ROLLBACK");
+      throw new Error("This account has been deactivated. Contact a workspace admin to restore access.");
+    }
+
+    oid = existing.rows[0]?.entra_oid ?? `email:${randomUUID()}`;
+    displayName = (payload.displayName || email.split("@")[0] || "MeshDefend Member").trim();
+    department = (payload.department || eligibility.department || "GTM / Sales").trim();
+    role = eligibility.defaultRole;
+
+    const consumed = await client.query(
+      "UPDATE auth_otp_tokens SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL RETURNING id",
+      [token.id],
+    );
+    if (!consumed.rowCount) {
+      await client.query("ROLLBACK");
+      throw new Error("Verification code has already been used. Request a new code.");
+    }
+
+    await client.query(
+      `INSERT INTO app_users (entra_oid, display_name, email, department, password_hash, email_verified_at, active, invited_by, last_login_at)
+       VALUES ($1, $2, $3, $4, $5, now(), true, 'self-signup', now())
+       ON CONFLICT (entra_oid) DO UPDATE
+         SET display_name = EXCLUDED.display_name,
+             email = EXCLUDED.email,
+             department = EXCLUDED.department,
+             password_hash = EXCLUDED.password_hash,
+             email_verified_at = COALESCE(app_users.email_verified_at, now()),
+             active = app_users.active,
+             session_version = app_users.session_version + 1,
+             updated_at = now()`,
+      [oid, displayName, email, department, payload.passwordHash ?? null],
+    );
+
+    await client.query(
+      `INSERT INTO app_user_roles (entra_oid, role, granted_by)
+       VALUES ($1, $2, 'self-signup')
+       ON CONFLICT (entra_oid, role) DO NOTHING`,
+      [oid, role],
+    );
+
+    await client.query("COMMIT");
+    passwordUpdated = true;
+  } catch (err) {
+    if (!passwordUpdated) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+    throw err;
+  } finally {
+    client.release();
   }
-  if (token.attempts >= 5) {
-    throw new Error("Too many invalid attempts. Request a new verification code.");
-  }
 
-  const candidateHash = hashOtpCode(email, "signup", input.code);
-  if (candidateHash !== token.code_hash) {
-    await query("UPDATE auth_otp_tokens SET attempts = attempts + 1 WHERE id = $1", [token.id]);
-    throw new Error("Incorrect verification code.");
-  }
-
-  const eligibility = await checkEmailEligibility(email);
-  if (!eligibility.allowed) {
-    throw new Error("This email is no longer eligible for workspace sign-up.");
-  }
-
-  const payload = token.payload_json ?? {};
-  const existing = await query<{ entra_oid: string }>(
-    "SELECT entra_oid FROM app_users WHERE lower(email) = $1 LIMIT 1",
-    [email],
-  );
-  const oid = existing.rows[0]?.entra_oid ?? `email:${randomUUID()}`;
-  const displayName = (payload.displayName || email.split("@")[0] || "MeshDefend Member").trim();
-  const department = (payload.department || eligibility.department || "GTM / Sales").trim();
-
-  await query(
-    `INSERT INTO app_users (entra_oid, display_name, email, department, password_hash, email_verified_at, active, invited_by, last_login_at)
-     VALUES ($1, $2, $3, $4, $5, now(), true, 'self-signup', now())
-     ON CONFLICT (entra_oid) DO UPDATE
-       SET display_name = EXCLUDED.display_name,
-           email = EXCLUDED.email,
-           department = EXCLUDED.department,
-           password_hash = EXCLUDED.password_hash,
-           email_verified_at = COALESCE(app_users.email_verified_at, now()),
-           active = true,
-           session_version = app_users.session_version + 1,
-           updated_at = now()`,
-    [oid, displayName, email, department, payload.passwordHash ?? null],
-  );
-
-  await query(
-    `INSERT INTO app_user_roles (entra_oid, role, granted_by)
-     VALUES ($1, $2, 'self-signup')
-     ON CONFLICT (entra_oid, role) DO NOTHING`,
-    [oid, eligibility.defaultRole],
-  );
-
-  await query("UPDATE auth_otp_tokens SET consumed_at = now() WHERE id = $1", [token.id]);
   await query(
     `INSERT INTO audit_events (actor_oid, action, entity_type, entity_id, details)
      VALUES ($1, 'team.member_joined', 'app_users', $1, $2::jsonb)`,
-    [oid, JSON.stringify({ email, department, role: eligibility.defaultRole, method: "email_otp" })],
+    [oid, JSON.stringify({ email, department, role, method: "email_otp" })],
   ).catch(() => {});
 
-  return { oid, email, displayName, department, role: eligibility.defaultRole };
+  return { oid, email, displayName, department, role };
 }
 
 export async function createPasswordResetOtp(rawEmail: string) {
@@ -404,41 +461,73 @@ export async function createPasswordResetOtp(rawEmail: string) {
 
 export async function resetPasswordWithOtp(input: { email: string; code: string; newPassword: string }) {
   const email = normalizeEmail(input.email);
-  const res = await query<{ id: string; code_hash: string; attempts: number }>(
-    `SELECT id, code_hash, attempts
-       FROM auth_otp_tokens
-      WHERE lower(email) = $1
-        AND purpose = 'password_reset'
-        AND consumed_at IS NULL
-        AND expires_at > now()
-      ORDER BY created_at DESC
-      LIMIT 1`,
-    [email],
-  );
-  const token = res.rows[0];
-  if (!token) throw new Error("Reset code expired or not found. Request a new code.");
-  if (token.attempts >= 5) throw new Error("Too many invalid attempts. Request a new reset code.");
+  const client = await getPool().connect();
+  let committed = false;
 
-  const candidateHash = hashOtpCode(email, "password_reset", input.code);
-  if (candidateHash !== token.code_hash) {
-    await query("UPDATE auth_otp_tokens SET attempts = attempts + 1 WHERE id = $1", [token.id]);
-    throw new Error("Incorrect reset code.");
-  }
+  try {
+    await client.query("BEGIN");
+    const res = await client.query<{ id: string; code_hash: string; attempts: number }>(
+      `SELECT id, code_hash, attempts
+         FROM auth_otp_tokens
+        WHERE lower(email) = $1
+          AND purpose = 'password_reset'
+          AND consumed_at IS NULL
+          AND expires_at > now()
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [email],
+    );
+    const token = res.rows[0];
+    if (!token) {
+      await client.query("ROLLBACK");
+      throw new Error("Reset code expired or not found. Request a new code.");
+    }
+    if (token.attempts >= 5) {
+      await client.query("ROLLBACK");
+      throw new Error("Too many invalid attempts. Request a new reset code.");
+    }
 
-  const passwordHash = hashPassword(input.newPassword);
-  const updated = await query<{ entra_oid: string }>(
-    `UPDATE app_users
-        SET password_hash = $2,
-            email_verified_at = COALESCE(email_verified_at, now()),
-            session_version = session_version + 1,
-            updated_at = now()
-      WHERE lower(email) = $1 AND active = true
-      RETURNING entra_oid`,
-    [email, passwordHash],
-  );
-  if (!updated.rowCount) {
-    throw new Error("Account is inactive or unavailable.");
+    const candidateHash = hashOtpCode(email, "password_reset", input.code);
+    if (!timingSafeHexEquals(candidateHash, token.code_hash)) {
+      await client.query("UPDATE auth_otp_tokens SET attempts = attempts + 1 WHERE id = $1", [token.id]);
+      await client.query("COMMIT");
+      throw new Error("Incorrect reset code.");
+    }
+
+    const consumed = await client.query(
+      "UPDATE auth_otp_tokens SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL RETURNING id",
+      [token.id],
+    );
+    if (!consumed.rowCount) {
+      await client.query("ROLLBACK");
+      throw new Error("Reset code has already been used. Request a new code.");
+    }
+
+    const passwordHash = hashPassword(input.newPassword);
+    const updated = await client.query<{ entra_oid: string }>(
+      `UPDATE app_users
+          SET password_hash = $2,
+              email_verified_at = COALESCE(email_verified_at, now()),
+              session_version = session_version + 1,
+              updated_at = now()
+        WHERE lower(email) = $1 AND active = true
+        RETURNING entra_oid`,
+      [email, passwordHash],
+    );
+    if (!updated.rowCount) {
+      await client.query("ROLLBACK");
+      throw new Error("Account is inactive or unavailable.");
+    }
+    await client.query("COMMIT");
+    committed = true;
+    return { ok: true };
+  } catch (err) {
+    if (!committed) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+    throw err;
+  } finally {
+    client.release();
   }
-  await query("UPDATE auth_otp_tokens SET consumed_at = now() WHERE id = $1", [token.id]);
-  return { ok: true };
 }

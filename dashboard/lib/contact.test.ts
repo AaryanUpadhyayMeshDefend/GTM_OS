@@ -165,3 +165,44 @@ test("processContactSubmit short-circuits honeypot bots and rejects invalid emai
   );
   assert.equal(badRes.status, 400);
 });
+
+test("processContactSubmit strips CRLF header injection characters from subject and rejects CRLF in email", async () => {
+  const sentEmails: Array<{ to: string; replyTo: string; subject: string }> = [];
+  const mailer: InquiryMailerFn = async (input) => {
+    sentEmails.push({ to: input.to, replyTo: input.replyTo, subject: input.subject });
+    return { delivered: true, mode: "smtp" };
+  };
+  const runQuery: QueryFn = async () => makeResult([{ id: "inq-crlf" }]) as never;
+
+  const injectedEmailRes = await processContactSubmit(
+    {
+      firstName: "Alice",
+      email: "alice@example.com\r\nCc: leak@attacker.test",
+      companyName: "Safe Corp",
+      topic: "Demo",
+    },
+    {},
+    runQuery,
+    { mailer },
+  );
+  assert.equal(injectedEmailRes.status, 400);
+
+  const res = await processContactSubmit(
+    {
+      firstName: "Alice\r\nBcc: evil@attacker.test",
+      lastName: "Smith",
+      email: "alice@example.com",
+      companyName: "Safe\r\nCorp",
+      topic: "Demo\r\nContent-Type: text/html",
+      message: "Checking resilience workflow.",
+    },
+    {},
+    runQuery,
+    { mailer },
+  );
+
+  assert.equal(res.status, 201);
+  assert.equal(sentEmails.length, 1);
+  assert.doesNotMatch(sentEmails[0].subject, /[\r\n]/);
+  assert.doesNotMatch(sentEmails[0].replyTo, /[\r\n]/);
+});

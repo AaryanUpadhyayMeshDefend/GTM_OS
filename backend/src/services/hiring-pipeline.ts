@@ -952,44 +952,109 @@ export async function runHiringSync(
     const runApifyJobs = mode === "apify_jobs" || mode === "all" || isThreeDay || isBackfill;
     const runApifyPosts = mode === "apify_posts" || mode === "all" || isThreeDay || isBackfill;
 
+    const disabledSourcesRes = await pool
+      .query<{ id: string }>(`SELECT id FROM hiring_sources_registry WHERE is_active = false`)
+      .catch(() => ({ rows: [] as Array<{ id: string }> }));
+    const disabledSources = new Set(disabledSourcesRes.rows.map((r) => r.id));
+
     const freeCandidates: RawHiringCandidate[] = [];
     const registryUpdates: Array<{ id: string; foundCount: number; error?: string | null }> = [];
 
     // 1. Run Free Boards + Serper first (so newly discovered ATS slugs are crawled immediately for $0 in step 2)
     if (runFreeBoards) {
+      const skippedSingle = (): Promise<{ candidates: RawHiringCandidate[]; error?: string }> =>
+        Promise.resolve({ candidates: [], error: undefined });
+      const skippedMulti = (): Promise<{ candidates: RawHiringCandidate[]; errors: string[] }> =>
+        Promise.resolve({ candidates: [], errors: [] });
+      const runUsa = !disabledSources.has("free-usajobs");
+      const runArb = !disabledSources.has("free-arbeitnow");
+      const runRem = !disabledSources.has("free-remotive");
+      const runJobicy = !disabledSources.has("free-jobicy");
+      const runNews = !disabledSources.has("free-google-news-rss");
+      const runHn = !disabledSources.has("free-hn-jobs");
+      const runSerper = !disabledSources.has("serper-workday-ats") || !disabledSources.has("serper-x-hiring");
+
       const [usaRes, arbRes, remJobRes, newsHnRes, serperRes] = await Promise.all([
-        collectUsaJobs(deps, { datePostedDays: isBackfill ? 60 : 3 }),
-        collectArbeitnow(deps, { maxPages: isBackfill ? 6 : 2 }),
-        collectRemotiveAndJobicy(deps),
-        collectGoogleNewsAndCommunity(deps, { lookbackDays: isBackfill ? 365 : 7 }),
-        collectSerperJobsAndX(deps, { timeBox: isBackfill ? "qdr:y" : "qdr:w", numPerQuery: 10, pages: isBackfill ? 2 : 1 }),
+        runUsa ? collectUsaJobs(deps, { datePostedDays: isBackfill ? 60 : 3 }) : skippedSingle(),
+        runArb ? collectArbeitnow(deps, { maxPages: isBackfill ? 6 : 2 }) : skippedSingle(),
+        runRem || runJobicy ? collectRemotiveAndJobicy(deps) : skippedMulti(),
+        runNews || runHn
+          ? collectGoogleNewsAndCommunity(deps, { lookbackDays: isBackfill ? 365 : 7 })
+          : skippedMulti(),
+        runSerper
+          ? collectSerperJobsAndX(deps, { timeBox: isBackfill ? "qdr:y" : "qdr:w", numPerQuery: 10, pages: isBackfill ? 2 : 1 })
+          : skippedMulti(),
       ]);
+
+      const filteredRemJobCandidates = remJobRes.candidates.filter(
+        (c) => (c.platform !== "remotive" || runRem) && (c.platform !== "jobicy" || runJobicy),
+      );
+      const filteredNewsHnCandidates = newsHnRes.candidates.filter(
+        (c) => (c.platform !== "google_news" || runNews) && (c.platform !== "hacker_news" || runHn),
+      );
+      const filteredSerperCandidates = serperRes.candidates.filter((c) =>
+        c.signalKind === "x_hiring_post" ? !disabledSources.has("serper-x-hiring") : !disabledSources.has("serper-workday-ats"),
+      );
+
       for (const part of [usaRes, arbRes]) {
         freeCandidates.push(...part.candidates);
         rawTotal += part.candidates.length;
         if (part.error) errors.push(part.error);
       }
-      for (const part of [remJobRes, newsHnRes, serperRes]) {
-        freeCandidates.push(...part.candidates);
-        rawTotal += part.candidates.length;
-        errors.push(...part.errors);
-      }
-      if (process.env.USAJOBS_API_KEY?.trim()) {
+      freeCandidates.push(...filteredRemJobCandidates, ...filteredNewsHnCandidates, ...filteredSerperCandidates);
+      rawTotal += filteredRemJobCandidates.length + filteredNewsHnCandidates.length + filteredSerperCandidates.length;
+      errors.push(...remJobRes.errors, ...newsHnRes.errors, ...serperRes.errors);
+
+      if (runUsa && process.env.USAJOBS_API_KEY?.trim()) {
         registryUpdates.push({ id: "free-usajobs", foundCount: usaRes.candidates.length, error: usaRes.error });
       }
-      registryUpdates.push(
-        { id: "free-arbeitnow", foundCount: arbRes.candidates.length, error: arbRes.error },
-        { id: "free-remotive", foundCount: remJobRes.candidates.filter((c) => c.platform === "remotive").length, error: remJobRes.errors.find((e) => e.startsWith("Remotive")) },
-        { id: "free-jobicy", foundCount: remJobRes.candidates.filter((c) => c.platform === "jobicy").length, error: remJobRes.errors.find((e) => e.startsWith("Jobicy")) },
-        { id: "free-google-news-rss", foundCount: newsHnRes.candidates.filter((c) => c.platform === "google_news").length, error: newsHnRes.errors.find((e) => e.startsWith("GoogleNews")) },
-        { id: "free-hn-jobs", foundCount: newsHnRes.candidates.filter((c) => c.platform === "hacker_news").length, error: newsHnRes.errors.find((e) => e.startsWith("HackerNews")) },
-      );
+      if (runArb) {
+        registryUpdates.push({ id: "free-arbeitnow", foundCount: arbRes.candidates.length, error: arbRes.error });
+      }
+      if (runRem) {
+        registryUpdates.push({
+          id: "free-remotive",
+          foundCount: filteredRemJobCandidates.filter((c) => c.platform === "remotive").length,
+          error: remJobRes.errors.find((e) => e.startsWith("Remotive")) ?? null,
+        });
+      }
+      if (runJobicy) {
+        registryUpdates.push({
+          id: "free-jobicy",
+          foundCount: filteredRemJobCandidates.filter((c) => c.platform === "jobicy").length,
+          error: remJobRes.errors.find((e) => e.startsWith("Jobicy")) ?? null,
+        });
+      }
+      if (runNews) {
+        registryUpdates.push({
+          id: "free-google-news-rss",
+          foundCount: filteredNewsHnCandidates.filter((c) => c.platform === "google_news").length,
+          error: newsHnRes.errors.find((e) => e.startsWith("GoogleNews")) ?? null,
+        });
+      }
+      if (runHn) {
+        registryUpdates.push({
+          id: "free-hn-jobs",
+          foundCount: filteredNewsHnCandidates.filter((c) => c.platform === "hacker_news").length,
+          error: newsHnRes.errors.find((e) => e.startsWith("HackerNews")) ?? null,
+        });
+      }
       if (process.env.SERPER_API_KEY?.trim()) {
         const serperErr = serperRes.errors[0] ?? null;
-        registryUpdates.push(
-          { id: "serper-workday-ats", foundCount: serperRes.candidates.filter((c) => c.signalKind !== "x_hiring_post").length, error: serperErr },
-          { id: "serper-x-hiring", foundCount: serperRes.candidates.filter((c) => c.signalKind === "x_hiring_post").length, error: serperErr },
-        );
+        if (!disabledSources.has("serper-workday-ats")) {
+          registryUpdates.push({
+            id: "serper-workday-ats",
+            foundCount: filteredSerperCandidates.filter((c) => c.signalKind !== "x_hiring_post").length,
+            error: serperErr,
+          });
+        }
+        if (!disabledSources.has("serper-x-hiring")) {
+          registryUpdates.push({
+            id: "serper-x-hiring",
+            foundCount: filteredSerperCandidates.filter((c) => c.signalKind === "x_hiring_post").length,
+            error: serperErr,
+          });
+        }
       }
       if (freeCandidates.length > 0) {
         await registerDiscoveredAtsCompanies(pool, freeCandidates);
@@ -1014,20 +1079,21 @@ export async function runHiringSync(
           ORDER BY is_watched DESC, last_signal_at DESC NULLS LAST
           LIMIT 100`,
       );
-      const companies: WatchedAtsCompany[] = companiesRes.rows.map((r) => ({
-        id: r.id,
-        displayName: r.display_name,
-        atsProvider: r.ats_provider,
-        atsSlug: r.ats_slug,
-        careerUrl: r.career_url,
-        hqCountry: r.hq_country,
-        domain: r.domain,
-      }));
+      const companies: WatchedAtsCompany[] = companiesRes.rows
+        .map((r) => ({
+          id: r.id,
+          displayName: r.display_name,
+          atsProvider: r.ats_provider,
+          atsSlug: r.ats_slug,
+          careerUrl: r.career_url,
+          hqCountry: r.hq_country,
+          domain: r.domain,
+        }))
+        .filter((c) => !c.atsProvider || !disabledSources.has(`free-${c.atsProvider}`));
       const atsRes = await collectWatchedCompanyAts(companies, deps);
       freeCandidates.push(...atsRes.candidates);
       errors.push(...atsRes.errors);
       rawTotal += atsRes.candidates.length;
-      const atsErr = atsRes.errors[0] ?? null;
       for (const [regId, plat] of [
         ["free-greenhouse", "greenhouse"],
         ["free-lever", "lever"],
@@ -1035,8 +1101,19 @@ export async function runHiringSync(
         ["free-smartrecruiters", "smartrecruiters"],
         ["free-workable", "workable"],
       ] as const) {
-        if (companies.some((c) => c.atsProvider === plat)) {
-          registryUpdates.push({ id: regId, foundCount: atsRes.candidates.filter((c) => c.platform === plat).length, error: atsErr });
+        const providerCompanies = companies.filter((c) => c.atsProvider === plat);
+        if (providerCompanies.length > 0 && !disabledSources.has(regId)) {
+          const providerErr =
+            atsRes.errors.find(
+              (e) =>
+                e.toLowerCase().includes(plat) ||
+                providerCompanies.some((c) => e.toLowerCase().includes(c.displayName.toLowerCase())),
+            ) ?? null;
+          registryUpdates.push({
+            id: regId,
+            foundCount: atsRes.candidates.filter((c) => c.platform === plat).length,
+            error: providerErr,
+          });
         }
       }
     }
@@ -1055,13 +1132,19 @@ export async function runHiringSync(
     let apifySucceeded = 0;
     const apifyErrors: string[] = [];
 
-    if (runApifyJobs && resolveHiringApifyToken()) {
+    if (runApifyJobs && resolveHiringApifyToken() && (!disabledSources.has("openclawai-usa") || !disabledSources.has("openclawai-india"))) {
       apifyAttempted = true;
       const apifyHoursOld = options.hoursOld ?? (isBackfill ? 720 : isThreeDay ? 80 : 24);
       const jobsBudget = Math.max(10, Math.floor(maxResults * 0.85));
+      const allowedCountries = (options.countries ?? ["USA", "India"]).filter((c) => {
+        const upper = c.toUpperCase();
+        if ((upper === "USA" || upper === "US") && disabledSources.has("openclawai-usa")) return false;
+        if ((upper === "INDIA" || upper === "IN") && disabledSources.has("openclawai-india")) return false;
+        return true;
+      });
       const jobsRes = await collectOpenClawAiJobs(
         {
-          countries: options.countries,
+          countries: allowedCountries.length > 0 ? allowedCountries : options.countries,
           maxResultsTotal: jobsBudget,
           hoursOld: apifyHoursOld,
           includeExecBatches: options.includeExecBatches ?? (isBackfill || isThreeDay),
@@ -1078,13 +1161,15 @@ export async function runHiringSync(
       apifyErrors.push(...jobsRes.errors);
       const usaErr = jobsRes.errors.find((e) => e.includes("(usa)")) ?? null;
       const indErr = jobsRes.errors.find((e) => e.includes("(india)")) ?? null;
-      registryUpdates.push(
-        { id: "openclawai-usa", foundCount: jobsRes.candidates.filter((c) => c.countryCode === "US").length, error: usaErr },
-        { id: "openclawai-india", foundCount: jobsRes.candidates.filter((c) => c.countryCode === "IN").length, error: indErr },
-      );
+      if (!disabledSources.has("openclawai-usa")) {
+        registryUpdates.push({ id: "openclawai-usa", foundCount: jobsRes.candidates.filter((c) => c.countryCode === "US").length, error: usaErr });
+      }
+      if (!disabledSources.has("openclawai-india")) {
+        registryUpdates.push({ id: "openclawai-india", foundCount: jobsRes.candidates.filter((c) => c.countryCode === "IN").length, error: indErr });
+      }
     }
 
-    if (runApifyPosts && resolveHiringApifyToken()) {
+    if (runApifyPosts && resolveHiringApifyToken() && !disabledSources.has("linkedin-hiring-posts")) {
       apifyAttempted = true;
       const postsLookback = isBackfill ? 365 : isThreeDay ? 4 : options.hoursOld ? Math.ceil(options.hoursOld / 24) : 2;
       const postsBudget = Math.min(isBackfill ? 150 : 100, Math.max(25, Math.floor(maxResults * 0.25)));

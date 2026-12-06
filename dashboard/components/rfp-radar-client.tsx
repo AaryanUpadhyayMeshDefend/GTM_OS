@@ -98,6 +98,7 @@ type FiltersState = {
   q: string;
   openOnly: boolean;
   goodFitsOnly: boolean;
+  strongFitOnly: boolean;
 };
 
 interface TeamComment {
@@ -114,6 +115,7 @@ const DEFAULT_FILTERS: FiltersState = {
   q: "",
   openOnly: true,
   goodFitsOnly: false,
+  strongFitOnly: false,
 };
 
 const PAGE_LIMIT = 100;
@@ -553,6 +555,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       if (debouncedQ) qs.set("q", debouncedQ);
       if (filters.openOnly && filters.deadline !== "EXPIRED") qs.set("hideExpired", "true");
       if (filters.goodFitsOnly) qs.set("hideNoFit", "true");
+      if (filters.strongFitOnly) qs.set("strongFit", "true");
       if (subTab === "saved") qs.set("bookmarked", "true");
       if (includePaging) {
         qs.set("limit", String(PAGE_LIMIT));
@@ -837,7 +840,8 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       filters.deadline !== DEFAULT_FILTERS.deadline ||
       filters.q.trim() !== "" ||
       filters.openOnly !== DEFAULT_FILTERS.openOnly ||
-      filters.goodFitsOnly !== DEFAULT_FILTERS.goodFitsOnly
+      filters.goodFitsOnly !== DEFAULT_FILTERS.goodFitsOnly ||
+      filters.strongFitOnly !== DEFAULT_FILTERS.strongFitOnly
     );
   }, [filters]);
 
@@ -847,11 +851,15 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       if (key === "deadline") {
         if (value === "EXPIRED") {
           next.openOnly = false;
+          next.strongFitOnly = false;
         } else if (value !== "ALL") {
           next.openOnly = true;
         }
       } else if (key === "openOnly" && value === true && prev.deadline === "EXPIRED") {
         next.deadline = "ALL";
+      }
+      if (key === "route" || (key === "openOnly" && value === false) || (key === "goodFitsOnly" && value === false)) {
+        next.strongFitOnly = false;
       }
       return next;
     });
@@ -868,12 +876,20 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     setQueueView(view);
     setOffset(0);
     if (view === "all_open") {
-      setFilters((prev) => ({ ...prev, openOnly: true, goodFitsOnly: false, route: "ALL", deadline: "ALL" }));
+      setFilters((prev) => ({
+        ...prev,
+        openOnly: true,
+        goodFitsOnly: false,
+        strongFitOnly: false,
+        route: "ALL",
+        deadline: "ALL",
+      }));
     } else if (view === "good_fits") {
       setFilters((prev) => ({
         ...prev,
         openOnly: true,
         goodFitsOnly: true,
+        strongFitOnly: false,
         route: "ALL",
         deadline: prev.deadline === "EXPIRED" ? "ALL" : prev.deadline,
       }));
@@ -882,6 +898,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         ...prev,
         openOnly: true,
         goodFitsOnly: false,
+        strongFitOnly: false,
         route: "DIRECT_BID",
         deadline: prev.deadline === "EXPIRED" ? "ALL" : prev.deadline,
       }));
@@ -890,12 +907,34 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         ...prev,
         openOnly: true,
         goodFitsOnly: false,
+        strongFitOnly: false,
         route: "MSP_PARTNER_COSELL",
         deadline: prev.deadline === "EXPIRED" ? "ALL" : prev.deadline,
       }));
     } else {
-      setFilters((prev) => ({ ...prev, openOnly: false, goodFitsOnly: false, route: "ALL", deadline: "ALL" }));
+      setFilters((prev) => ({
+        ...prev,
+        openOnly: false,
+        goodFitsOnly: false,
+        strongFitOnly: false,
+        route: "ALL",
+        deadline: "ALL",
+      }));
     }
+  };
+
+  const applyStrongFitShortcut = () => {
+    setSubTab("opportunities");
+    setQueueView("good_fits");
+    setOffset(0);
+    setFilters((prev) => ({
+      ...prev,
+      openOnly: true,
+      goodFitsOnly: false,
+      strongFitOnly: !prev.strongFitOnly || subTab !== "opportunities",
+      route: "ALL",
+      deadline: "ALL",
+    }));
   };
 
   const applyClosingSoonShortcut = () => {
@@ -906,9 +945,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       ...prev,
       openOnly: true,
       goodFitsOnly: false,
+      strongFitOnly: false,
       route: "ALL",
       deadline:
-        prev.deadline === "7D" && !prev.goodFitsOnly && prev.route === "ALL" && subTab === "opportunities"
+        prev.deadline === "7D" && !prev.goodFitsOnly && !prev.strongFitOnly && prev.route === "ALL" && subTab === "opportunities"
           ? "ALL"
           : "7D",
     }));
@@ -971,6 +1011,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     if (!canEdit || syncing) return;
     setSyncing(true);
     setNotice(null);
+    setOffset(0);
     try {
       await apiFetch<RfpHarvestResponse>("/api/rfps/harvest", {
         method: "POST",
@@ -1015,6 +1056,9 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         if (!res.job.running) {
           window.clearInterval(timer);
           await loadOpportunities(offset, { silent: true });
+          if (selectedId && drawerOpen) {
+            void loadDetail(selectedId, { silent: true });
+          }
           setNotice({
             kind: res.job.failed > 0 && res.job.succeeded === 0 ? "error" : "success",
             text: `Re-read completed across ${res.job.processed} open RFP proposals (${res.job.succeeded} updated${res.job.failed > 0 ? `, ${res.job.failed} warnings` : ""}).`,
@@ -1025,7 +1069,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       }
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [rereadJob?.running, loadOpportunities, offset]);
+  }, [rereadJob?.running, loadOpportunities, loadDetail, offset, selectedId, drawerOpen]);
 
   const handleReReadAllProposals = async () => {
     if (!canEdit || startingReread || rereadJob?.running) return;
@@ -1073,6 +1117,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       setTrackModalOpen(false);
       setTrackUrl("");
       setTrackCountry("");
+      setOffset(0);
       await loadOpportunities(0, { silent: true });
       if (res.opportunity) {
         openOpportunityDrawer(res.opportunity);
@@ -1100,6 +1145,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filename: file.name, contentBase64 }),
       });
+      setOffset(0);
       await loadOpportunities(0, { silent: true });
       setNotice({
         kind: "info",
@@ -1178,7 +1224,12 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         kind: "ok",
         text: res.opportunity.archived_at ? "Archived opportunity." : "Restored opportunity from archive.",
       });
-      await loadOpportunities(offset, { silent: true });
+      const nextOffset =
+        res.opportunity.archived_at && opportunities.length <= 1 && offset > 0
+          ? Math.max(0, offset - PAGE_LIMIT)
+          : offset;
+      if (nextOffset !== offset) setOffset(nextOffset);
+      await loadOpportunities(nextOffset, { silent: true });
     } catch (err) {
       setDrawerActionMsg({
         kind: "err",
@@ -1196,7 +1247,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
       await apiFetch(`/api/rfps/${encodeURIComponent(opp.id)}`, { method: "DELETE" });
       setConfirmDeleteId(null);
       closeDrawer();
-      await loadOpportunities(offset, { silent: true });
+      const nextOffset =
+        opportunities.length <= 1 && offset > 0 ? Math.max(0, offset - PAGE_LIMIT) : offset;
+      if (nextOffset !== offset) setOffset(nextOffset);
+      await loadOpportunities(nextOffset, { silent: true });
     } catch (err) {
       setDrawerActionMsg({
         kind: "err",
@@ -1463,6 +1517,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
     if (filters.deadline !== "ALL") n += 1;
     if (!filters.openOnly) n += 1;
     if (filters.goodFitsOnly) n += 1;
+    if (filters.strongFitOnly) n += 1;
     return n;
   }, [filters]);
 
@@ -2721,9 +2776,10 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
         <section aria-label="RFP Summary Counters" className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
           <button
             type="button"
-            onClick={() => applyQueueShortcut("good_fits")}
+            onClick={applyStrongFitShortcut}
+            aria-pressed={subTab === "opportunities" && filters.strongFitOnly}
             className={`flex items-center justify-between gap-2 rounded-lg border bg-white dark:bg-[#111114] px-3 py-1.5 text-left transition-all hover:border-emerald-400 ${
-              subTab === "opportunities" && filters.goodFitsOnly
+              subTab === "opportunities" && filters.strongFitOnly
                 ? "border-emerald-600 ring-1 ring-emerald-500/30"
                 : "border-slate-200/85 dark:border-zinc-800"
             }`}
@@ -2744,6 +2800,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               subTab === "opportunities" &&
               queueView === "all_open" &&
               !filters.goodFitsOnly &&
+              !filters.strongFitOnly &&
               filters.deadline === "ALL"
                 ? "border-slate-900 dark:border-zinc-500 ring-1 ring-slate-900/20 dark:ring-zinc-500/30"
                 : "border-slate-200/85 dark:border-zinc-800"
