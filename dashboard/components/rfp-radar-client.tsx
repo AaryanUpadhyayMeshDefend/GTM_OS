@@ -43,6 +43,7 @@ import {
   OutreachLockBadge,
   useOutreachLocksMap,
 } from "@/components/outreach-lock-badge";
+import { MeshDefendAiPet } from "@/components/meshdefend-ai-pet";
 import { triggerNotificationRefresh } from "@/components/notification-bell";
 import {
   RFP_COUNTRY_LABELS,
@@ -1653,7 +1654,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
           </div>
 
           {/* DRAWER BODY */}
-          <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          <div className="flex-1 space-y-4 overflow-y-auto p-5 pb-24 text-xs">
             {detailLoading && !detail && inspectorTab !== "overview" ? (
               <div className="flex items-center justify-center py-12 text-slate-500 dark:text-zinc-400">
                 <Loader2 size={16} className="mr-2 animate-spin" /> Loading full opportunity details...
@@ -2477,6 +2478,13 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
             )}
           </div>
         </div>
+
+        <MeshDefendAiPet
+          scope="rfp"
+          entityId={opp.id}
+          title={opp.opportunity_title}
+          subtitle={`${opp.buyer_org} · ${opp.stable_notice_id}`}
+        />
       </div>
     );
   };

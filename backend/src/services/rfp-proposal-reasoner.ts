@@ -185,6 +185,24 @@ export type ClauseBatchLlmFn = (args: {
   systemPrompt: string;
 }) => Promise<Record<string, unknown>>;
 
+export const CANONICAL_RFP_CAPABILITY_LABELS = [
+  "Unified Observability",
+  "Application Dependency Mapping",
+  "Critical Service Mapping (Crown Jewels / MVC)",
+  "Agentic Troubleshooting",
+  "Agentic Remediation",
+  "Recovery Readiness Assessment",
+] as const;
+
+export const MESHDEFEND_SCORING_RUBRIC = [
+  "UNIFIED MESHDEFEND SCORE & ROUTE RUBRIC (0-98, identical across Stage-1 Notice Review & Stage-2 Deep Read):",
+  "- 8-15 (ARCHIVED_NO_FIT, is_enterprise_it_or_cyber=false): Physical construction/SCIF/facility/cleanroom/mechanical/aviation parts, electrical/HVAC, medical/lab, forestry/wildfire civil works, or manpower outside enterprise IT.",
+  "- 16-28 (ARCHIVED_NO_FIT): Enterprise/government IT or audit notice with NO real role for MeshDefend resilience operations (CPA SOC 1/2/3 financial audit, single web/mobile app development, L1 helpdesk staffing, dental/clinical EHR, hardware box supply only, penetration testing only).",
+  "- 36-49 (RESELLER_ADJACENCY): Commodity backup software capacity/license renewal OR narrow adjacent IT visibility without full BCDR/resilience operations scope (position only via partner/reseller overlay).",
+  "- 50-68 (MSP_PARTNER_COSELL): Substantive partial IT/security telemetry, SIEM/SOC integration, infrastructure monitoring, or strong resilience scope gated by partner blockers (local entity/PT/NIB, CERT-In empanelment, OEM MAF, security clearance, hardware-heavy BoQ, or prime/SI subcontracting).",
+  "- 70-95 (DIRECT_BID): Clear, substantive enterprise cyber resilience, multi-vendor backup/recovery observability (Veeam/Rubrik/Cohesity/Commvault), BCDR/DR readiness validation, BIA/MVC/Crown Jewels dependency mapping, or ResOC without disqualifying partner/hardware blockers.",
+].join("\n");
+
 export const MESHDEFEND_RFP_KNOWLEDGE_CORE = [
   "Brand & Category: MeshDefend (https://www.meshdefend.ai/) — Agentic Resilience Operations Platform powered by Agent Mesh™ (AI ResOps Engineer), defining ResOC™ (Resilience Operations Centre).",
   "Core Problem & Mission: Data restoration is a technical milestone; business recovery is a business outcome. Enterprises invest separately in backup, DR, cybersecurity, and IT infrastructure ops — creating a recovery readiness gap across TBs–PBs of heterogeneous hybrid-cloud, multi-cloud, and on-premises digital estates.",
@@ -1143,7 +1161,7 @@ export function reduceProposalClausesToFit(input: {
       directClauses.length === 0 &&
       partialClauses.length === 0 &&
       hasAdjacentResilienceClause &&
-      outClauses.length === 0
+      adjacentClauses.length >= outClauses.length
     ) {
       score = Math.max(score, 38);
     }
@@ -1377,4 +1395,214 @@ export function reduceProposalClausesToFit(input: {
       analyzed_at: new Date().toISOString(),
     },
   };
+}
+
+const DeepVerdictAiSchema = z.object({
+  is_enterprise_it_or_cyber: z.boolean().default(true),
+  fit_route: z
+    .enum(["DIRECT_BID", "MSP_PARTNER_COSELL", "RESELLER_ADJACENCY", "ARCHIVED_NO_FIT"])
+    .optional(),
+  fit_score: z.preprocess(
+    (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined),
+    z.number().int().min(0).max(98).optional(),
+  ),
+  buyer_need_summary: z.string().trim().max(550).default(""),
+  fit_summary_plain: z.string().trim().max(550).default(""),
+  meshdefend_fit_analysis: z.string().trim().max(900).default(""),
+  outreach_rationale: z.string().trim().max(450).default(""),
+  matched_capabilities: z.array(z.string().trim().max(120)).max(6).default([]),
+  relevant_tech_tags: z.array(z.string().trim().max(60)).max(12).default([]),
+});
+
+export type ProposalVerdictAiFn = (args: {
+  prompt: string;
+  systemPrompt: string;
+}) => Promise<Record<string, unknown>>;
+
+/**
+ * Synthesizes final Stage-2 Deep Read verdict, calibrated 0-98 score, and plain-English explanations
+ * via Gemini using parsed clause evidence and the unified MeshDefend rubric (replacing canned templates).
+ */
+export async function synthesizeProposalVerdictWithAi(input: {
+  opportunityTitle: string;
+  buyerOrg: string;
+  country: RfpCountry;
+  verificationTier: VerificationTier;
+  docsRead: number;
+  pagesRead: number;
+  clauses: RequirementClause[];
+  baselineScore: number;
+  baselineRoute: FitRoute;
+  eligibilityFlags: string[];
+  technicalEligibilityRisks: string;
+  buyerNeedSummary: string;
+  fitSummaryPlain: string;
+  meshdefendFitAnalysis: string;
+  outreachRationale: string;
+  matchedCapabilities: string[];
+  isNonItRejected: boolean;
+  snapshot: CapabilitySnapshot;
+  mockLlm?: boolean;
+  customVerdictFn?: ProposalVerdictAiFn;
+}): Promise<{
+  fit_score: number;
+  fit_route: FitRoute;
+  buyer_need_summary: string;
+  fit_summary_plain: string;
+  meshdefend_fit_analysis: string;
+  outreach_rationale: string;
+  matched_capabilities: string[];
+  relevant_tech_tags: string[] | null;
+  non_it_rejected: boolean;
+  usedAi: boolean;
+}> {
+  const fallback = {
+    fit_score: input.baselineScore,
+    fit_route: input.baselineRoute,
+    buyer_need_summary: input.buyerNeedSummary,
+    fit_summary_plain: input.fitSummaryPlain,
+    meshdefend_fit_analysis: input.meshdefendFitAnalysis,
+    outreach_rationale: input.outreachRationale,
+    matched_capabilities: input.matchedCapabilities,
+    relevant_tech_tags: input.isNonItRejected ? ([] as string[]) : null,
+    non_it_rejected: input.isNonItRejected,
+    usedAi: false,
+  };
+
+  if (input.mockLlm) return fallback;
+  const groqFallback = modelFor("fast");
+  if (!input.customVerdictFn && !isRfpLlmConfigured(process.env, groqFallback)) {
+    return fallback;
+  }
+
+  const systemPrompt = [
+    "You are MeshDefend's Senior RFP Bid & Solutions Architect reviewing Deep Read clause evidence.",
+    MESHDEFEND_RFP_KNOWLEDGE_CORE,
+    MESHDEFEND_SCORING_RUBRIC,
+    `Allowed capability labels ONLY: ${CANONICAL_RFP_CAPABILITY_LABELS.join(", ")}.`,
+    "RULES:",
+    "1. Write specific, concrete plain-English assessments grounded in the extracted clauses and pages below. Avoid generic canned marketing templates.",
+    "2. Never invent capabilities outside MeshDefend's verified catalog (never pitch Business Recovery Orchestration / automated cleanroom repair as GA).",
+    "3. If the solicitation is physical construction, turnkey SCIF/facility enclosure, lab cleanroom, mechanical hardware, CPA SOC 1/2/3 audit, or single-app dev, set is_enterprise_it_or_cyber=false (or ARCHIVED_NO_FIT), fit_score<=15, matched_capabilities=[], relevant_tech_tags=[].",
+    "4. Output ONLY valid JSON matching: {is_enterprise_it_or_cyber, fit_route, fit_score, buyer_need_summary, fit_summary_plain, meshdefend_fit_analysis, outreach_rationale, matched_capabilities, relevant_tech_tags}.",
+  ].join("\n\n");
+
+  const clauseDigest = input.clauses
+    .slice(0, 18)
+    .map((c, idx) => {
+      const ref = `${c.section_ref || c.clause_id || `REQ-${idx + 1}`}${c.page_number ? ` p.${c.page_number}` : ""}`;
+      return `- [${ref} | ${c.fit_status}] ${c.requirement.slice(0, 220)}${c.how_meshdefend_fits ? ` -> Fit: ${c.how_meshdefend_fits.slice(0, 160)}` : ""}`;
+    })
+    .join("\n");
+
+  const prompt = [
+    `Opportunity: ${input.opportunityTitle}`,
+    `Buyer: ${input.buyerOrg} (${input.country}) | Verification: ${input.verificationTier} | Coverage: ${input.docsRead} doc(s), ${input.pagesRead} page(s), ${input.clauses.length} clause(s)`,
+    `Eligibility Flags: ${input.eligibilityFlags.join(", ") || "None"} | Risks: ${input.technicalEligibilityRisks || "None"}`,
+    `Extracted Clause Evidence:\n${clauseDigest || "No clauses extracted."}`,
+  ].join("\n\n");
+
+  try {
+    let parsed: z.infer<typeof DeepVerdictAiSchema>;
+    if (input.customVerdictFn) {
+      parsed = DeepVerdictAiSchema.parse(await input.customVerdictFn({ prompt, systemPrompt }));
+    } else {
+      const enrichModels = resolveGroqEnrichModels();
+      parsed = await runRfpModelWithFallback(
+        { groqModel: enrichModels[0] || groqFallback, groqFallbackModels: enrichModels.slice(1) },
+        async (cfg) => {
+          const isGemini = cfg.provider === "gemini";
+          const llm = new ChatOpenAI({
+            model: cfg.model || groqFallback,
+            temperature: 0,
+            maxTokens: isGemini ? 1400 : 850,
+            timeout: 40_000,
+            maxRetries: isGemini ? 0 : 1,
+            modelKwargs: { response_format: { type: "json_object" } },
+            apiKey: cfg.apiKey,
+            configuration: { baseURL: cfg.baseURL },
+          });
+          const msg = await llm.invoke([
+            ["system", systemPrompt],
+            ["human", prompt],
+          ]);
+          const txt =
+            typeof msg.content === "string"
+              ? msg.content
+              : Array.isArray(msg.content)
+                ? msg.content.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("")
+                : String(msg.content ?? "");
+          return DeepVerdictAiSchema.parse(parseGroqJsonObjectPayload(stripReasoningBlocks(txt)));
+        },
+      );
+    }
+
+    const directCount = input.clauses.filter((c) => c.fit_status === "direct_fit").length;
+    const partialCount = input.clauses.filter((c) => c.fit_status === "partial_cosell").length;
+    const adjacentCount = input.clauses.filter((c) => c.fit_status === "adjacent_discovery").length;
+    const flagSet = new Set(input.eligibilityFlags);
+    const hasPartnerBlocker =
+      flagSet.has("LOCAL_ENTITY_REQUIRED") ||
+      flagSet.has("CLEARANCE_REQUIRED") ||
+      flagSet.has("OEM_AUTHORIZATION") ||
+      flagSet.has("TURNOVER_REQUIREMENT") ||
+      flagSet.has("HARDWARE_HEAVY_BOQ") ||
+      (input.country === "IN" && flagSet.has("CERTIFICATION_REQUIRED"));
+
+    const nonIt = input.isNonItRejected || !parsed.is_enterprise_it_or_cyber;
+    let route: FitRoute = parsed.fit_route ?? input.baselineRoute;
+    let score = typeof parsed.fit_score === "number" ? parsed.fit_score : input.baselineScore;
+
+    if (nonIt) {
+      route = "ARCHIVED_NO_FIT";
+      score = Math.min(18, Math.max(8, score));
+    } else if (directCount === 0 && partialCount === 0 && adjacentCount === 0 && input.clauses.length > 0) {
+      route = "ARCHIVED_NO_FIT";
+      score = Math.min(28, Math.max(10, score));
+    } else if (route === "DIRECT_BID" && directCount === 0) {
+      route = partialCount > 0 ? "MSP_PARTNER_COSELL" : adjacentCount > 0 ? "RESELLER_ADJACENCY" : "ARCHIVED_NO_FIT";
+    }
+    if (route === "DIRECT_BID" && hasPartnerBlocker) {
+      route = "MSP_PARTNER_COSELL";
+    }
+
+    if (route === "ARCHIVED_NO_FIT") {
+      score = Math.min(28, Math.max(8, score));
+    } else if (route === "RESELLER_ADJACENCY") {
+      score = Math.min(55, Math.max(36, score));
+    } else if (route === "MSP_PARTNER_COSELL") {
+      score = Math.min(86, Math.max(45, score));
+    } else if (route === "DIRECT_BID") {
+      score = Math.min(95, Math.max(64, score));
+    }
+
+    const validCaps =
+      route === "ARCHIVED_NO_FIT"
+        ? []
+        : parsed.matched_capabilities.filter((c) =>
+            (CANONICAL_RFP_CAPABILITY_LABELS as readonly string[]).includes(c),
+          );
+
+    return {
+      fit_score: Math.round(score),
+      fit_route: route,
+      buyer_need_summary: parsed.buyer_need_summary || input.buyerNeedSummary,
+      fit_summary_plain: parsed.fit_summary_plain || input.fitSummaryPlain,
+      meshdefend_fit_analysis:
+        parsed.meshdefend_fit_analysis || parsed.fit_summary_plain || input.meshdefendFitAnalysis,
+      outreach_rationale: parsed.outreach_rationale || input.outreachRationale,
+      matched_capabilities: validCaps.length > 0 ? validCaps : route === "ARCHIVED_NO_FIT" ? [] : input.matchedCapabilities,
+      relevant_tech_tags: nonIt
+        ? []
+        : parsed.relevant_tech_tags.length > 0
+          ? parsed.relevant_tech_tags.slice(0, 8)
+          : route === "ARCHIVED_NO_FIT"
+            ? []
+            : null,
+      non_it_rejected: nonIt,
+      usedAi: true,
+    };
+  } catch {
+    return fallback;
+  }
 }

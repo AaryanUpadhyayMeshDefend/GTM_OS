@@ -211,6 +211,396 @@ body::-webkit-scrollbar,
   animation: meshdefend-orbit-spin 2.05s linear infinite reverse;
 }
 
+@keyframes meshdefend-pet-bob {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(1.5px, -5px, 0) rotate(2.2deg);
+  }
+  50% {
+    transform: translate3d(0px, -7px, 0) rotate(0deg);
+  }
+  75% {
+    transform: translate3d(-1.5px, -3.5px, 0) rotate(-2.2deg);
+  }
+}
+
+@keyframes meshdefend-pet-open-bob {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0px, -2.5px, 0) rotate(-1.5deg);
+  }
+}
+
+@keyframes meshdefend-pet-excited-hop {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) scale(1, 1) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(0px, 1px, 0) scale(1.04, 0.95) rotate(-2deg);
+  }
+  45% {
+    transform: translate3d(0px, -9px, 0) scale(0.97, 1.04) rotate(2.5deg);
+  }
+  68% {
+    transform: translate3d(0px, -2px, 0) scale(1.02, 0.98) rotate(-1.5deg);
+  }
+  84% {
+    transform: translate3d(0px, -6px, 0) scale(0.99, 1.02) rotate(1.5deg);
+  }
+}
+
+@keyframes meshdefend-pet-thinking-hover {
+  0%, 100% {
+    transform: translate3d(0px, -2px, 0) rotate(-2.5deg);
+  }
+  50% {
+    transform: translate3d(0px, -5.5px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes meshdefend-pet-sleepy-bob {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(0px, -2px, 0) scaleY(1.025);
+  }
+}
+
+@keyframes meshdefend-pet-error-shake {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(-2.5px, 0px, 0) rotate(-2.5deg);
+  }
+  40% {
+    transform: translate3d(2.5px, -1px, 0) rotate(2.5deg);
+  }
+  60% {
+    transform: translate3d(-2px, 0px, 0) rotate(-1.8deg);
+  }
+  80% {
+    transform: translate3d(1.5px, 0px, 0) rotate(1.5deg);
+  }
+}
+
+@keyframes meshdefend-pet-shadow {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scaleX(0.8) scaleY(0.88);
+    opacity: 0.48;
+  }
+}
+
+@keyframes meshdefend-pet-flame {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1) skewX(0deg);
+    opacity: 0.96;
+  }
+  33% {
+    transform: scaleY(1.09) scaleX(0.95) skewX(-3deg);
+    opacity: 1;
+  }
+  66% {
+    transform: scaleY(0.96) scaleX(1.03) skewX(3deg);
+    opacity: 0.98;
+  }
+}
+
+@keyframes meshdefend-pet-flame-core {
+  0%, 100% {
+    transform: scaleY(1) skewX(1deg);
+  }
+  50% {
+    transform: scaleY(1.12) skewX(-3deg);
+  }
+}
+
+@keyframes meshdefend-pet-head-nod {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  30% {
+    transform: translateY(0.6px) rotate(-2.4deg);
+  }
+  70% {
+    transform: translateY(-0.5px) rotate(2.4deg);
+  }
+}
+
+@keyframes meshdefend-pet-arm-l {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+
+@keyframes meshdefend-pet-arm-r {
+  0%, 100% {
+    transform: rotate(4deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes meshdefend-pet-arm-wave {
+  0%, 100% {
+    transform: rotate(-8deg);
+  }
+  25% {
+    transform: rotate(-42deg) translateY(-1.5px);
+  }
+  50% {
+    transform: rotate(-16deg);
+  }
+  75% {
+    transform: rotate(-44deg) translateY(-1.5px);
+  }
+}
+
+@keyframes meshdefend-pet-foot-l {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2.4px) rotate(-6deg);
+  }
+}
+
+@keyframes meshdefend-pet-foot-r {
+  0%, 100% {
+    transform: translateY(-2.4px) rotate(6deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(0deg);
+  }
+}
+
+@keyframes meshdefend-pet-blink {
+  0%, 44%, 48%, 90%, 100% {
+    transform: scaleY(1);
+  }
+  46%, 94% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes meshdefend-pet-look {
+  0%, 22%, 100% {
+    transform: translate(0px, 0px);
+  }
+  30%, 46% {
+    transform: translate(-1.8px, -0.4px);
+  }
+  56%, 72% {
+    transform: translate(1.8px, -0.4px);
+  }
+  82% {
+    transform: translate(0px, 0.5px);
+  }
+}
+
+@keyframes meshdefend-pet-heart-beat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(1.16);
+  }
+  50% {
+    transform: scale(0.98);
+  }
+  75% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes meshdefend-pet-star-twinkle {
+  0%, 100% {
+    transform: scale(0.95) rotate(-8deg);
+  }
+  50% {
+    transform: scale(1.14) rotate(10deg);
+  }
+}
+
+@keyframes meshdefend-pet-visor-glint {
+  0%, 60% {
+    transform: translateX(-18px);
+    opacity: 0;
+  }
+  75% {
+    opacity: 0.72;
+  }
+  92%, 100% {
+    transform: translateX(46px);
+    opacity: 0;
+  }
+}
+
+@keyframes meshdefend-pet-zzz {
+  0% {
+    transform: translate(0px, 2px) scale(0.75);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(5px, -11px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes meshdefend-pet-sweat {
+  0% {
+    transform: translateY(-1px);
+    opacity: 0.95;
+  }
+  80% {
+    transform: translateY(5px);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(6.5px);
+    opacity: 0;
+  }
+}
+
+.meshdefend-pet-float {
+  animation: meshdefend-pet-bob 3s ease-in-out infinite;
+}
+
+.meshdefend-pet-open-bob {
+  animation: meshdefend-pet-open-bob 2.8s ease-in-out infinite;
+}
+
+.meshdefend-pet-excited-hop {
+  animation: meshdefend-pet-excited-hop 0.95s ease-in-out infinite;
+}
+
+.meshdefend-pet-thinking-hover {
+  animation: meshdefend-pet-thinking-hover 1.1s ease-in-out infinite;
+}
+
+.meshdefend-pet-sleepy-bob {
+  animation: meshdefend-pet-sleepy-bob 3.6s ease-in-out infinite;
+}
+
+.meshdefend-pet-error-shake {
+  animation: meshdefend-pet-error-shake 0.75s ease-in-out 2;
+}
+
+.meshdefend-pet-shadow {
+  transform-origin: center;
+  animation: meshdefend-pet-shadow 3s ease-in-out infinite;
+}
+
+.meshdefend-pet-flame {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: meshdefend-pet-flame 1.15s ease-in-out infinite;
+}
+
+.meshdefend-pet-flame-core {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: meshdefend-pet-flame-core 0.85s ease-in-out infinite;
+}
+
+.meshdefend-pet-head {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: meshdefend-pet-head-nod 3.4s ease-in-out infinite;
+}
+
+.meshdefend-pet-arm-l {
+  transform-box: fill-box;
+  transform-origin: right center;
+  animation: meshdefend-pet-arm-l 1.7s ease-in-out infinite;
+}
+
+.meshdefend-pet-arm-r {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: meshdefend-pet-arm-r 1.7s ease-in-out infinite;
+}
+
+.meshdefend-pet-arm-wave {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: meshdefend-pet-arm-wave 0.9s ease-in-out infinite;
+}
+
+.meshdefend-pet-foot-l {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: meshdefend-pet-foot-l 1.4s ease-in-out infinite;
+}
+
+.meshdefend-pet-foot-r {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: meshdefend-pet-foot-r 1.4s ease-in-out infinite;
+}
+
+.meshdefend-pet-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: meshdefend-pet-blink 4.4s ease-in-out infinite;
+}
+
+.meshdefend-pet-look {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: meshdefend-pet-look 3.6s ease-in-out infinite;
+}
+
+.meshdefend-pet-heart {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: meshdefend-pet-heart-beat 0.95s ease-in-out infinite;
+}
+
+.meshdefend-pet-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: meshdefend-pet-star-twinkle 0.85s ease-in-out infinite;
+}
+
+.meshdefend-pet-visor-glint {
+  animation: meshdefend-pet-visor-glint 2.6s ease-in-out infinite;
+}
+
+.meshdefend-pet-zzz-1 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: meshdefend-pet-zzz 2.1s ease-out infinite;
+}
+
+.meshdefend-pet-zzz-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: meshdefend-pet-zzz 2.1s ease-out 0.9s infinite;
+}
+
+.meshdefend-pet-sweat {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: meshdefend-pet-sweat 1.5s ease-in infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .login-reveal-1,
   .login-reveal-2,
@@ -218,7 +608,30 @@ body::-webkit-scrollbar,
   .login-orb-1,
   .nav-progress-bar,
   .meshdefend-orbit-cw,
-  .meshdefend-orbit-ccw {
+  .meshdefend-orbit-ccw,
+  .meshdefend-pet-float,
+  .meshdefend-pet-open-bob,
+  .meshdefend-pet-excited-hop,
+  .meshdefend-pet-thinking-hover,
+  .meshdefend-pet-sleepy-bob,
+  .meshdefend-pet-error-shake,
+  .meshdefend-pet-shadow,
+  .meshdefend-pet-flame,
+  .meshdefend-pet-flame-core,
+  .meshdefend-pet-head,
+  .meshdefend-pet-arm-l,
+  .meshdefend-pet-arm-r,
+  .meshdefend-pet-arm-wave,
+  .meshdefend-pet-foot-l,
+  .meshdefend-pet-foot-r,
+  .meshdefend-pet-eye,
+  .meshdefend-pet-look,
+  .meshdefend-pet-heart,
+  .meshdefend-pet-star,
+  .meshdefend-pet-visor-glint,
+  .meshdefend-pet-zzz-1,
+  .meshdefend-pet-zzz-2,
+  .meshdefend-pet-sweat {
     animation: none !important;
   }
 }

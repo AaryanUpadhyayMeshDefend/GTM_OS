@@ -11,6 +11,7 @@ import {
   runVerificationClassifier,
 } from "./rfp-graph.js";
 import { MAX_RFP_LLM_WINDOW_CHARS } from "./rfp-graph.js";
+import { loadProposalCapabilitySnapshot, synthesizeProposalVerdictWithAi } from "./rfp-proposal-reasoner.js";
 
 test("isOfficialGovtDomain recognizes US/IN/ID official procurement domains and rejects third-party blogs", () => {
   assert.equal(isOfficialGovtDomain("https://sam.gov/opp/abc123/view"), true);
@@ -536,4 +537,126 @@ test("runMeshDefendFitAnalyst filters cleanroom labs, flight displays, SOC 1 CPA
   assert.equal(semanticVeto.fit_route, "ARCHIVED_NO_FIT");
   assert.equal(semanticVeto.fit_score, 12);
   assert.equal(semanticVeto.buyer_need_summary, "Physical cleanroom containment room maintenance contract.");
+});
+
+test("Stage-1 AI assessment sets score/route/prose directly without heuristic leakage and rejects physical SCIF builds", async () => {
+  // 1. Offline physical SCIF / turnkey secure enclosure construction must fail closed immediately
+  const scifOffline = await runMeshDefendFitAnalyst({
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "Interior Secure Area Enclosure",
+    requirementsVerified:
+      "Planning, design, build, delivery, installation, integration, and accreditation support of a turnkey secure space (see NIST definition of Sensitive Compartmented Information Facility) inside Building 16003.",
+    statedTechIncumbent: "",
+    techTags: ["NIST", "backup"],
+    incumbentName: "",
+    estateSummary: "",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://sam.gov/opp/scif-1/view",
+    aggregatorUrl: "",
+    rawText: "Turnkey SCIF interior secure space construction inside Building 16003.",
+    workspaceDocs: [],
+  });
+  assert.equal(scifOffline.fit_route, "ARCHIVED_NO_FIT");
+  assert.equal(scifOffline.fit_score, 12);
+  assert.deepEqual(scifOffline.tech_tags, []);
+
+  // 2. Stage-1 LLM receives NO Heuristic Route/score bias and controls final fit_score/route/statements
+  let receivedPrompt = "";
+  const aiStage1 = await runMeshDefendFitAnalyst({
+    country: "US",
+    rawLanguage: "en",
+    opportunityTitle: "7A--Commvault Renewal - FY 26",
+    requirementsVerified: "Commvault enterprise backup renewal and recovery posture monitoring at Southwestern Power Administration.",
+    statedTechIncumbent: "Commvault",
+    techTags: ["Commvault"],
+    incumbentName: "Commvault",
+    estateSummary: "",
+    verificationTier: "PRIMARY_VERIFIED",
+    isLateDiscovery: false,
+    officialSourceUrl: "https://sam.gov/opp/commvault/view",
+    aggregatorUrl: "",
+    rawText: "Commvault license renewal and multi-site backup monitoring.",
+    workspaceDocs: [],
+    llmFitFn: async ({ prompt }) => {
+      receivedPrompt = prompt;
+      return {
+        is_enterprise_it_or_cyber: true,
+        fit_route: "RESELLER_ADJACENCY",
+        fit_score: 48,
+        buyer_need_summary: "Department of Energy is renewing existing Commvault backup software licensing for FY 26.",
+        fit_summary_plain: "MeshDefend does not resell Commvault licenses directly, so position Unified Observability as an overlay via the prime partner.",
+        meshdefend_fit_analysis: "Partner Overlay (48/100): Commvault license renewal creates an observability overlay hook without direct software-bid replacement.",
+        outreach_rationale: "Qualify through an authorized Commvault partner rather than bidding on the storage license SKU directly.",
+        matched_capabilities: ["Unified Observability", "Recovery Readiness Assessment"],
+        relevant_tech_tags: ["Commvault", "Backup & Recovery"],
+      };
+    },
+  });
+  assert.equal(/Heuristic Route/i.test(receivedPrompt), false);
+  assert.equal(aiStage1.fit_route, "RESELLER_ADJACENCY");
+  assert.equal(aiStage1.fit_score, 48);
+  assert.match(aiStage1.meshdefend_fit_analysis, /Partner Overlay \(48\/100\)/);
+  assert.doesNotMatch(aiStage1.meshdefend_fit_analysis, /Directly matches MeshDefend Unified Observability and Recovery Readiness Assessment for enterprise/);
+});
+
+test("synthesizeProposalVerdictWithAi uses AI verdict prose & score while enforcing no-fit and partner guardrails", async () => {
+  const snapshot = await loadProposalCapabilitySnapshot(null);
+  const res = await synthesizeProposalVerdictWithAi({
+    opportunityTitle: "Interior Secure Area Enclosure",
+    buyerOrg: "DEPT OF DEFENSE",
+    country: "US",
+    verificationTier: "PRIMARY_VERIFIED",
+    docsRead: 1,
+    pagesRead: 4,
+    clauses: [
+      {
+        clause_id: "REQ-1",
+        section_ref: "SEC-1 Document Overview",
+        doc_name: "SOW.pdf",
+        page_number: 1,
+        requirement: "Planning, design, build, and accreditation of a turnkey secure space inside Building 16003.",
+        category: "technical",
+        mandatory: true,
+        raw_language: "en",
+        fit_status: "out_of_scope",
+        matched_capabilities: [],
+        how_meshdefend_fits: "Physical SCIF construction outside software scope.",
+        gap_or_boundary: "Physical construction contract.",
+        confidence: "high",
+        quote_verified: true,
+        citations: [],
+      },
+    ],
+    baselineScore: 12,
+    baselineRoute: "ARCHIVED_NO_FIT",
+    eligibilityFlags: [],
+    technicalEligibilityRisks: "None",
+    buyerNeedSummary: "Turnkey SCIF construction.",
+    fitSummaryPlain: "Out of scope.",
+    meshdefendFitAnalysis: "Low fit.",
+    outreachRationale: "Archive.",
+    matchedCapabilities: [],
+    isNonItRejected: true,
+    snapshot,
+    customVerdictFn: async () => ({
+      is_enterprise_it_or_cyber: false,
+      fit_route: "DIRECT_BID",
+      fit_score: 80,
+      buyer_need_summary: "195th Wing seeks design-build delivery of a physical SCIF enclosure in Building 16003.",
+      fit_summary_plain: "Turnkey physical SCIF construction and accreditation sit completely outside MeshDefend enterprise cyber resilience software.",
+      meshdefend_fit_analysis: "All 4 pages cover physical SCIF construction and pricing under $7M with zero IT backup or cyber resilience scope.",
+      outreach_rationale: "Archive this facility construction notice.",
+      matched_capabilities: ["Unified Observability"],
+      relevant_tech_tags: ["backup"],
+    }),
+  });
+
+  // Non-IT physical guardrail overrides any stray high route/score/tags while keeping clear AI explanation
+  assert.equal(res.fit_route, "ARCHIVED_NO_FIT");
+  assert.ok(res.fit_score <= 18);
+  assert.deepEqual(res.matched_capabilities, []);
+  assert.deepEqual(res.relevant_tech_tags, []);
+  assert.match(res.fit_summary_plain, /Turnkey physical SCIF construction/);
 });

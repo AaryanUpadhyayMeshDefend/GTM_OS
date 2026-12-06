@@ -30,6 +30,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { OutreachLockBadge } from "@/components/outreach-lock-badge";
+import { MeshDefendAiPet } from "@/components/meshdefend-ai-pet";
 import { TeamCollabPanel } from "@/components/team-collab-panel";
 import { Button } from "@/components/ui/button";
 import {
@@ -885,7 +886,7 @@ export function IncidentDetailDrawer({
         </div>
 
         {/* DRAWER BODY */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 pb-24 text-xs">
           {dossierLoading && !dossier && (activeTab !== "overview" || !(inc.verified_attack_facts || inc.summary || inc.factual_summary_short)) ? (
             <div className="flex items-center justify-center py-14 text-slate-500 dark:text-zinc-400">
               <LoaderCircle size={18} className="mr-2 animate-spin" /> Loading structured dossier...
@@ -1942,6 +1943,13 @@ export function IncidentDetailDrawer({
           )}
         </div>
       </div>
+
+      <MeshDefendAiPet
+        scope="incident"
+        entityId={inc.id}
+        title={inc.victim}
+        subtitle={inc.title}
+      />
     </div>
   );
 }

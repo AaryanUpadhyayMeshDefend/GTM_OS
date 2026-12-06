@@ -20,6 +20,14 @@ import {
 } from "../services/incident-pipeline.js";
 import type { ActorContext } from "../lib/team-rbac.js";
 import {
+  askIncidentContextualAi,
+  clearContextualAskHistory,
+  loadContextualAskHistory,
+  parseContextualAskRequest,
+  type ContextualAskLlmFn,
+  type ContextualWebSearchFn,
+} from "../services/contextual-ask.js";
+import {
   handleCyberIncidentsV2Route,
   handleV2CsvExport,
   hydrateSalesQueueRows,
@@ -59,6 +67,9 @@ export type CyberIncidentRouteDeps = {
   generatePendingBriefs?: typeof generatePendingDeepBriefs;
   getBackfillStatus?: typeof getBackfill180dStatus;
   startBackfill180d?: typeof startBackfill180dBackground;
+  askAiFn?: ContextualAskLlmFn;
+  askWebSearchFn?: ContextualWebSearchFn;
+  fetchFn?: typeof fetch;
   triggeredByName?: string;
   actor?: ActorContext;
 };
@@ -1272,6 +1283,49 @@ export async function handleCyberIncidents(
       visibility,
       followUpAt,
       savedAt: ins.rows[0]?.saved_at ?? new Date().toISOString(),
+    });
+  }
+
+  // 10e. GET / POST / DELETE /api/cyber-incidents/:id/ask-ai — Scoped Groq Q&A + live web search + persistent thread
+  const askAiMatch = path.match(/^\/api\/cyber-incidents\/([^/]+)\/ask-ai$/);
+  if (askAiMatch && (method === "GET" || method === "POST" || method === "DELETE")) {
+    const db = requirePool(pool);
+    const incidentId = decodeURIComponent(askAiMatch[1]);
+    if (method === "GET") {
+      const messages = await loadContextualAskHistory(db, "incident", incidentId, ownerOid);
+      return sendJson(response, 200, {
+        ok: true,
+        entityId: incidentId,
+        messages,
+        webSearchAvailable: Boolean(process.env.SERPER_API_KEY?.trim()),
+      });
+    }
+    if (method === "DELETE") {
+      await clearContextualAskHistory(db, "incident", incidentId, ownerOid);
+      return sendJson(response, 200, { ok: true, entityId: incidentId, messages: [] });
+    }
+    const body = await readJson(request, 64_000);
+    const { messages, webSearch } = parseContextualAskRequest(body);
+    const result = await askIncidentContextualAi({
+      pool: db,
+      incidentId,
+      ownerOid,
+      messages,
+      webSearch,
+      llmFn: deps.askAiFn,
+      webSearchFn: deps.askWebSearchFn,
+      fetchFn: deps.fetchFn,
+    });
+    return sendJson(response, 200, {
+      ok: true,
+      entityId: incidentId,
+      reply: result.reply,
+      provider: result.provider,
+      modelUsed: result.modelUsed,
+      webSources: result.webSources,
+      webSearchUsed: result.webSearchUsed,
+      webSearchQuery: result.webSearchQuery,
+      messages: result.messages,
     });
   }
 

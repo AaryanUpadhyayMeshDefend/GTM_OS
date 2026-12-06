@@ -169,7 +169,8 @@ async function enforceRbacAndQuota(
     } else if (
       /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat)$/.test(pathname) ||
       /^\/api\/founder-hub\/(drafts\/generate|chat)$/.test(pathname) ||
-      /^\/api\/super-intelligence\/sessions\/[^/]+\/messages(\/stream)?$/i.test(pathname)
+      /^\/api\/super-intelligence\/sessions\/[^/]+\/messages(\/stream)?$/i.test(pathname) ||
+      /^\/api\/(rfps|cyber-incidents)\/[^/]+\/ask-ai$/i.test(pathname)
     ) {
       await consumeUserQuota(db, actor.oid, "ai_generate", Number(process.env.QUOTA_AI_GENERATE_HOURLY ?? 50));
     } else if (
@@ -307,6 +308,7 @@ async function initialize() {
     ["033_personal_todos_time_recurrence", "../db/033_personal_todos_time_recurrence.sql"],
     ["034_personal_notes", "../db/034_personal_notes.sql"],
     ["035_rfp_fit_clarity", "../db/035_rfp_fit_clarity.sql"],
+    ["036_contextual_ask_threads", "../db/036_contextual_ask_threads.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

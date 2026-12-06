@@ -55,6 +55,14 @@ import {
 } from "../services/rfp-graph.js";
 import { analyzeOpportunityProposal } from "../services/rfp-proposal-orchestrator.js";
 import {
+  askRfpContextualAi,
+  clearContextualAskHistory,
+  loadContextualAskHistory,
+  parseContextualAskRequest,
+  type ContextualAskLlmFn,
+  type ContextualWebSearchFn,
+} from "../services/contextual-ask.js";
+import {
   harvestManualUrl,
   probeIndiaGemCppp,
   runCountryHarvest,
@@ -85,6 +93,8 @@ export type RfpRouteDeps = {
   analyzeAndPersist?: typeof analyzeAndPersistRfp;
   analyzeProposal?: typeof analyzeOpportunityProposal;
   llmFn?: RfpLlmExtractorFn;
+  askAiFn?: ContextualAskLlmFn;
+  askWebSearchFn?: ContextualWebSearchFn;
   mockLlm?: boolean;
 };
 
@@ -2482,6 +2492,54 @@ export async function handleRfpRoutes(input: {
       });
       return true;
     }
+  }
+
+  // 10c. GET / POST / DELETE /api/rfps/:id/ask-ai — Scoped Gemini Q&A + live web search + persistent thread
+  const askAiMatch = path.match(/^\/api\/rfps\/([^/]+)\/ask-ai$/);
+  if (askAiMatch && (method === "GET" || method === "POST" || method === "DELETE")) {
+    const rfpId = assertUuid(decodeURIComponent(askAiMatch[1]));
+    const db = requirePool(pool);
+    if (method === "GET") {
+      const messages = await loadContextualAskHistory(db, "rfp", rfpId, actor.oid);
+      sendJson(response, 200, {
+        ok: true,
+        entityId: rfpId,
+        messages,
+        webSearchAvailable: Boolean(process.env.SERPER_API_KEY?.trim()),
+      });
+      return true;
+    }
+    if (method === "DELETE") {
+      assertCanWrite(actor);
+      await clearContextualAskHistory(db, "rfp", rfpId, actor.oid);
+      sendJson(response, 200, { ok: true, entityId: rfpId, messages: [] });
+      return true;
+    }
+    assertCanWrite(actor);
+    const body = await readJson(request, 64_000);
+    const { messages, webSearch } = parseContextualAskRequest(body);
+    const result = await askRfpContextualAi({
+      pool: db,
+      rfpId,
+      ownerOid: actor.oid,
+      messages,
+      webSearch,
+      llmFn: deps?.askAiFn,
+      webSearchFn: deps?.askWebSearchFn,
+      fetchFn: deps?.fetchFn,
+    });
+    sendJson(response, 200, {
+      ok: true,
+      entityId: rfpId,
+      reply: result.reply,
+      provider: result.provider,
+      modelUsed: result.modelUsed,
+      webSources: result.webSources,
+      webSearchUsed: result.webSearchUsed,
+      webSearchQuery: result.webSearchQuery,
+      messages: result.messages,
+    });
+    return true;
   }
 
   // 11. /api/rfps/:id — GET, PATCH, DELETE

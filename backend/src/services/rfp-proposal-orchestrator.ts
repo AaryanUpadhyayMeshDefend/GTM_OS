@@ -31,7 +31,9 @@ import {
   analyzeProposalClausesMapPhase,
   loadProposalCapabilitySnapshot,
   reduceProposalClausesToFit,
+  synthesizeProposalVerdictWithAi,
   type ClauseBatchLlmFn,
+  type ProposalVerdictAiFn,
 } from "./rfp-proposal-reasoner.js";
 
 const DEFAULT_UA =
@@ -55,6 +57,7 @@ export type AnalyzeOpportunityProposalOpts = {
   fetchFn?: typeof fetch;
   dnsLookup?: DnsLookupFn;
   customClauseLlmFn?: ClauseBatchLlmFn;
+  customVerdictLlmFn?: ProposalVerdictAiFn;
   ownerOid?: string;
 };
 
@@ -932,6 +935,43 @@ export async function analyzeOpportunityProposal(
     corrigendumDiffNotes: corrigendumNotes,
   });
 
+  const verdict = await synthesizeProposalVerdictWithAi({
+    opportunityTitle: existing.opportunity_title,
+    buyerOrg: existing.buyer_org,
+    country: existing.country,
+    verificationTier:
+      docsRead > 0 && existing.verification_tier === "AGGREGATOR_ONLY"
+        ? "PRIMARY_VERIFIED"
+        : existing.verification_tier,
+    docsRead,
+    pagesRead: totalPagesRead,
+    clauses: reduced.clauses,
+    baselineScore: reduced.fit_score,
+    baselineRoute: reduced.fit_route,
+    eligibilityFlags: reduced.eligibility_flags,
+    technicalEligibilityRisks: reduced.technical_eligibility_risks,
+    buyerNeedSummary: reduced.buyer_need_summary,
+    fitSummaryPlain: reduced.fit_summary_plain,
+    meshdefendFitAnalysis: reduced.meshdefend_fit_analysis,
+    outreachRationale: reduced.outreach_rationale,
+    matchedCapabilities: reduced.matched_capabilities,
+    isNonItRejected: Boolean(reduced.summary.score_breakdown?.non_it_rejected),
+    snapshot: capabilitySnapshot,
+    mockLlm: opts.mockLlm,
+    customVerdictFn: opts.customVerdictLlmFn,
+  });
+
+  const finalSummary: RfpDeepAnalysisSummary = {
+    ...reduced.summary,
+    score_breakdown: {
+      direct_fit_count: reduced.summary.score_breakdown?.direct_fit_count ?? reduced.summary.direct_fit_count,
+      partial_cosell_count: reduced.summary.score_breakdown?.partial_cosell_count ?? reduced.summary.partial_cosell_count,
+      adjacent_count: reduced.summary.score_breakdown?.adjacent_count ?? reduced.summary.adjacent_count,
+      out_of_scope_count: reduced.summary.score_breakdown?.out_of_scope_count ?? reduced.summary.out_of_scope_count,
+      non_it_rejected: verdict.non_it_rejected,
+    },
+  };
+
   const finalStatus: RfpDeepAnalysisStatus =
     reduced.clauses.length > 0
       ? "completed"
@@ -943,9 +983,18 @@ export async function analyzeOpportunityProposal(
 
   const mergedFlags = [...new Set([...(existing.eligibility_flags ?? []), ...reduced.eligibility_flags])];
   const mergedAttachmentUrls = [...new Set([...(existing.attachment_urls ?? []), ...candidateUrlSet])].slice(0, 20);
-  const clearNonItTags = Boolean(reduced.summary.score_breakdown?.non_it_rejected);
+  const clearNoFitTags =
+    verdict.non_it_rejected ||
+    (verdict.fit_route === "ARCHIVED_NO_FIT" &&
+      reduced.summary.direct_fit_count === 0 &&
+      reduced.summary.partial_cosell_count === 0);
+  const nextTechTags = clearNoFitTags
+    ? []
+    : verdict.relevant_tech_tags !== null
+      ? verdict.relevant_tech_tags
+      : existing.tech_tags ?? [];
 
-  // Persist analyzed clauses, upgraded score/route, and document coverage summary
+  // Persist analyzed clauses, AI verdict/score/route, and document coverage summary
   const updRes = await db.query<RfpOpportunityRecord>(
     `UPDATE rfp_opportunities
         SET requirement_clauses_json = $2::jsonb,
@@ -960,7 +1009,7 @@ export async function analyzeOpportunityProposal(
             deep_analysis_summary_json = $11::jsonb,
             deep_analysis_at = NOW(),
             attachment_urls = $12::text[],
-            tech_tags = CASE WHEN $13 THEN '{}'::text[] ELSE tech_tags END,
+            tech_tags = $13::text[],
             buyer_need_summary = CASE WHEN $14 <> '' THEN $14 ELSE buyer_need_summary END,
             fit_summary_plain = CASE WHEN $15 <> '' THEN $15 ELSE fit_summary_plain END,
             matched_capabilities = $16::text[],
@@ -972,19 +1021,19 @@ export async function analyzeOpportunityProposal(
       opportunityId,
       JSON.stringify(reduced.clauses),
       reduced.requirements_verified,
-      reduced.meshdefend_fit_analysis,
-      reduced.fit_route,
-      reduced.fit_score,
-      reduced.outreach_rationale,
+      verdict.meshdefend_fit_analysis,
+      verdict.fit_route,
+      verdict.fit_score,
+      verdict.outreach_rationale,
       mergedFlags,
       reduced.technical_eligibility_risks,
       finalStatus,
-      JSON.stringify(reduced.summary),
+      JSON.stringify(finalSummary),
       mergedAttachmentUrls,
-      clearNonItTags,
-      reduced.buyer_need_summary,
-      reduced.fit_summary_plain,
-      reduced.matched_capabilities,
+      nextTechTags,
+      verdict.buyer_need_summary,
+      verdict.fit_summary_plain,
+      verdict.matched_capabilities,
     ],
   );
 
@@ -999,17 +1048,18 @@ export async function analyzeOpportunityProposal(
     ...existing,
     requirement_clauses_json: reduced.clauses,
     requirements_verified: reduced.requirements_verified,
-    buyer_need_summary: reduced.buyer_need_summary,
-    fit_summary_plain: reduced.fit_summary_plain,
-    matched_capabilities: reduced.matched_capabilities,
-    meshdefend_fit_analysis: reduced.meshdefend_fit_analysis,
-    fit_route: reduced.fit_route,
-    fit_score: reduced.fit_score,
-    outreach_rationale: reduced.outreach_rationale,
+    buyer_need_summary: verdict.buyer_need_summary,
+    fit_summary_plain: verdict.fit_summary_plain,
+    matched_capabilities: verdict.matched_capabilities,
+    tech_tags: nextTechTags,
+    meshdefend_fit_analysis: verdict.meshdefend_fit_analysis,
+    fit_route: verdict.fit_route,
+    fit_score: verdict.fit_score,
+    outreach_rationale: verdict.outreach_rationale,
     eligibility_flags: mergedFlags,
     technical_eligibility_risks: reduced.technical_eligibility_risks,
     deep_analysis_status: finalStatus,
-    deep_analysis_summary_json: reduced.summary,
+    deep_analysis_summary_json: finalSummary,
     deep_analysis_at: new Date().toISOString(),
     attachment_urls: mergedAttachmentUrls,
   };
@@ -1017,7 +1067,7 @@ export async function analyzeOpportunityProposal(
   return {
     opportunity: updatedOpp,
     documents: latestDocsAfterFetch.rows,
-    summary: reduced.summary,
+    summary: finalSummary,
     status: finalStatus,
     reusedCache: false,
     warnings,

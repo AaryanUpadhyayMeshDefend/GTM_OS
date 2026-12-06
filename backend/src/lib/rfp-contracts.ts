@@ -1135,6 +1135,22 @@ export function detectNonItPhysicalHomonym(title: string, text: string): {
     };
   }
 
+  if (
+    !hasExplicitItCyber &&
+    /\b(?:sensitive\s+compartmented\s+information\s+facility|\bt?-?scif\b|turnkey\s+secure\s+(?:space|facility|room|enclosure)|secure\s+area\s+enclosure|modular\s+(?:vault|scif|enclosure))\b/i.test(
+      combined,
+    ) &&
+    /\b(?:interior|building|planning,?\s*design,?\s*build|design[\s,-]+build|turnkey|construction|accreditation|acoustic|tempest)\b/i.test(
+      combined,
+    )
+  ) {
+    return {
+      isNonIt: true,
+      reason:
+        "Physical SCIF / turnkey secure-space facility construction & accreditation scope — not enterprise IT cyber resilience software.",
+    };
+  }
+
   return { isNonIt: false, reason: "" };
 }
 
