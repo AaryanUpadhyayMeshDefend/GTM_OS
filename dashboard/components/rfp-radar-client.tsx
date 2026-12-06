@@ -2976,17 +2976,17 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
               </div>
             ) : (
               <div className={`min-h-0 flex-1 overflow-auto feed-scrollbar transition-opacity ${filtering ? "opacity-65" : ""}`}>
-                <table className="w-full min-w-[950px] table-fixed border-collapse text-left text-xs">
+                <table className="w-full min-w-[900px] table-fixed border-collapse text-left text-xs">
                   <thead className="sticky top-0 z-10 border-b border-slate-100 dark:border-zinc-800/70 bg-[#FAFAFB] dark:bg-[#17171B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
                       <tr>
-                        <th className="w-[44px] px-2 py-2.5 text-center">Save</th>
-                        <th className="w-[195px] xl:w-[225px] px-2.5 py-2.5">Buyer &amp; Portal</th>
+                        <th className="w-[42px] px-1.5 py-2.5 text-center">Save</th>
+                        <th className="w-[175px] xl:w-[200px] px-2.5 py-2.5">Buyer &amp; Portal</th>
                         <th className="w-auto px-3 py-2.5">Opportunity &amp; Scope</th>
-                        <th className="w-[210px] xl:w-[250px] px-3 py-2.5">MeshDefend Fit</th>
-                        <th className="w-[92px] px-2 py-2.5">Deadline</th>
-                        <th className="w-[114px] px-2 py-2.5">Value / Method</th>
-                        <th className="w-[104px] px-2 py-2.5">Claim</th>
-                        <th className="w-[46px] px-2 py-2.5 pr-4 text-right">Notice</th>
+                        <th className="w-[195px] xl:w-[225px] px-3 py-2.5">MeshDefend Fit</th>
+                        <th className="w-[84px] px-2 py-2.5">Deadline</th>
+                        <th className="w-[108px] px-2 py-2.5">Value / Method</th>
+                        <th className="w-[136px] px-2 py-2.5 whitespace-nowrap">Claim</th>
+                        <th className="w-[66px] px-2 py-2.5 text-center whitespace-nowrap">Notice</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
@@ -3016,7 +3016,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                                   : "bg-white dark:bg-[#111114] hover:bg-slate-50/85 dark:hover:bg-zinc-900/70"
                             }`}
                           >
-                            <td className="px-2.5 py-3 align-top text-center">
+                            <td className="px-1.5 py-3 align-top text-center">
                               <button
                                 type="button"
                                 disabled={!canEdit || bookmarkBusyId === opp.id}
@@ -3115,7 +3115,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               )}
                             </td>
 
-                            <td className="px-2.5 py-3 align-top">
+                            <td className="px-2 py-3 align-top">
                               <span
                                 className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${deadlineBadgeClass(deadline.tone)}`}
                               >
@@ -3126,7 +3126,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               </div>
                             </td>
 
-                            <td className="px-2.5 py-3 align-top">
+                            <td className="px-2 py-3 align-top">
                               <div
                                 className="truncate text-[11.5px] font-medium text-slate-800 dark:text-zinc-200"
                                 title={opp.budget_emd_text || "Not disclosed"}
@@ -3140,7 +3140,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               </div>
                             </td>
 
-                            <td className="px-2.5 py-3 align-top">
+                            <td className="px-2 py-3 align-top">
                               <CompactOutreachClaimButton
                                 company={opp.buyer_org}
                                 sourceEntityType="rfp_opportunity"
@@ -3149,7 +3149,7 @@ export function RfpRadarClient({ canEdit, canDelete, isPreview }: RfpRadarClient
                               />
                             </td>
 
-                            <td className="px-2.5 py-3 pr-4 align-top text-right">
+                            <td className="px-2 py-3 align-top text-center">
                               {primaryUrl && (
                                 <a
                                   href={primaryUrl}

@@ -200,7 +200,7 @@ export function CompactOutreachClaimButton({
     if (lock.isMine) {
       return (
         <div
-          className="inline-flex items-center gap-1"
+          className="inline-flex max-w-full items-center gap-1"
           onClick={(e) => e.stopPropagation()}
           title={localError || `Claimed by you (${lock.status}) until ${new Date(lock.cooldownUntil).toLocaleDateString()}`}
         >
@@ -209,7 +209,7 @@ export function CompactOutreachClaimButton({
             value={lock.status}
             disabled={busy}
             onChange={(e) => void handleStage(e.target.value as OutreachLock["status"])}
-            className="h-7 cursor-pointer rounded-md border border-emerald-200/90 bg-emerald-50 px-1.5 text-[11px] font-medium text-emerald-800 outline-none focus:border-emerald-400 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+            className="h-7 max-w-[88px] cursor-pointer rounded-md border border-emerald-200/90 bg-emerald-50 px-1 text-[11px] font-medium text-emerald-800 outline-none focus:border-emerald-400 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
           >
             <option value="claimed">Claimed</option>
             <option value="contacted">Contacted</option>
@@ -223,7 +223,7 @@ export function CompactOutreachClaimButton({
             onClick={() => void handleRelease()}
             title="Release outreach claim"
             aria-label={`Release claim on ${cleanCompany}`}
-            className="grid size-7 cursor-pointer place-items-center rounded-md border border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:border-zinc-800 dark:bg-[#111114] dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:border-zinc-800 dark:bg-[#111114] dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
           >
             {busy ? <LoaderCircle size={11} className="animate-spin" /> : <Unlock size={11} />}
           </button>

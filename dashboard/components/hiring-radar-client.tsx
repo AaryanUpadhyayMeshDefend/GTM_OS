@@ -1149,9 +1149,9 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                         <th className="w-auto px-3 py-2.5">Role &amp; Hiring Context</th>
                         <th className="w-[126px] px-2.5 py-2.5">Seniority &amp; Family</th>
                         <th className="w-[110px] px-2.5 py-2.5">Source</th>
-                        <th className="w-[102px] px-2.5 py-2.5">Claim</th>
+                        <th className="w-[128px] px-2 py-2.5 whitespace-nowrap">Claim</th>
                         <th className="w-[82px] px-2.5 py-2.5 text-right">Posted</th>
-                        <th className="w-[42px] px-2 py-2.5 pr-3 text-right">Link</th>
+                        <th className="w-[52px] px-2 py-2.5 pr-3 text-center whitespace-nowrap">Link</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80">
@@ -1314,7 +1314,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                               </div>
                             </td>
 
-                            <td className="px-2.5 py-3 align-top">
+                            <td className="px-2 py-3 align-top">
                               <CompactOutreachClaimButton
                                 company={signal.company_name}
                                 sourceEntityType="hiring_signal"
@@ -1327,7 +1327,7 @@ export function HiringRadarClient({ canEdit, canDelete, isPreview }: HiringRadar
                               {formatDate(signal.posted_at || signal.first_seen_at)}
                             </td>
 
-                            <td className="px-2.5 py-3 pr-4 align-top text-right">
+                            <td className="px-2 py-3 pr-3 align-top text-center">
                               <a
                                 href={signal.direct_apply_url || signal.canonical_url}
                                 target="_blank"
