@@ -9,7 +9,7 @@ import {
   type ActorContext,
   type TeamRole,
 } from "../lib/team-rbac.js";
-import { isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
+import { findOutreachLockForUpdate, isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
 import { runFollowUpReminderSweeper, runMorningTeamDigest } from "../services/team-digests.js";
 
 type Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">;
@@ -916,23 +916,7 @@ export async function handleTeamRoutes(params: {
 
       await tx.query("BEGIN");
       try {
-        const existingRes = await tx.query<{
-          id: string;
-          claimed_by_oid: string;
-          claimed_by_name: string | null;
-          claim_status: string;
-          cooldown_until: string;
-        }>(
-          `SELECT l.id::text, l.claimed_by_oid,
-                  COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
-                  l.claim_status, l.cooldown_until::text
-             FROM account_outreach_locks l
-             LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
-            WHERE l.normalized_company = $1
-            FOR UPDATE`,
-          [key],
-        );
-        const existing = existingRes.rows[0];
+        const existing = await findOutreachLockForUpdate(tx, key);
         if (
           existing &&
           existing.claimed_by_oid !== actor.oid &&

@@ -17,7 +17,7 @@ import {
 import { saveMemory } from "../lib/skills/memory.js";
 import { memoryPaths } from "../lib/skills/catalog.js";
 import { ingestCompanyDocumentToKb } from "../lib/skills/ingest-document.js";
-import { isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
+import { findOutreachLockForUpdate, isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
 import { recordAuditEvent } from "../lib/team-rbac.js";
 import { enqueueTejasStudioDraft } from "../workers/linkedin-ingestion-worker.js";
 import { runDailyBlogSync } from "../routes/blog-intelligence.js";
@@ -1002,22 +1002,7 @@ export async function executeSuperAction(input: {
       await tx.query("BEGIN");
       let up: { rows: Array<{ id: string; cooldown_until: string }> };
       try {
-        const existingRes = await tx.query<{
-          claimed_by_oid: string;
-          claimed_by_name: string | null;
-          claim_status: string;
-          cooldown_until: string;
-        }>(
-          `SELECT l.claimed_by_oid,
-                  COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name,
-                  l.claim_status, l.cooldown_until::text
-             FROM account_outreach_locks l
-             LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
-            WHERE l.normalized_company = $1
-            FOR UPDATE`,
-          [key],
-        );
-        const existing = existingRes.rows[0];
+        const existing = await findOutreachLockForUpdate(tx, key);
         if (existing && existing.claimed_by_oid !== ownerOid && isCooldownActive(existing.cooldown_until, existing.claim_status)) {
           await tx.query("ROLLBACK").catch(() => {});
           throw new ApiError(

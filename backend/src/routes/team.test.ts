@@ -710,7 +710,7 @@ test("POST /api/team/outreach-locks uses single pooled FOR UPDATE transaction an
   assert.equal(conflictRes.status, 409);
   assert.equal(releaseCount, 1);
   assert.ok(clientSqls.includes("BEGIN"));
-  assert.ok(clientSqls.some((s) => s.includes("FOR UPDATE")));
+  assert.ok(clientSqls.some((s) => s.includes("FOR UPDATE OF l")));
   assert.ok(clientSqls.includes("ROLLBACK"));
 
   simulateConflict = false;

@@ -17,7 +17,7 @@ import {
   type RelevanceLevel,
 } from "../lib/incident-qualification.js";
 import { hasAnyRole, recordAuditEvent, type ActorContext } from "../lib/team-rbac.js";
-import { isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
+import { findOutreachLockForUpdate, isCooldownActive, normalizeCompanyKey } from "../lib/team-outreach.js";
 import {
   formatGtmOpportunitiesCsv,
   formatIncidentEvidenceCsv,
@@ -1085,16 +1085,7 @@ export async function handleCyberIncidentsV2Route(ctx: {
 
     await tx.query(`BEGIN`);
     try {
-      const existingLockRes = await tx.query<any>(
-        `SELECT l.id, l.claimed_by_oid, l.claim_status, l.cooldown_until::text,
-                COALESCE(NULLIF(u.display_name, ''), u.email, l.claimed_by_oid) AS claimed_by_name
-           FROM account_outreach_locks l
-           LEFT JOIN app_users u ON u.entra_oid = l.claimed_by_oid
-          WHERE l.normalized_company = $1
-          FOR UPDATE`,
-        [companyKey],
-      );
-      const exLock = existingLockRes.rows[0];
+      const exLock = await findOutreachLockForUpdate(tx, companyKey);
       if (exLock && exLock.claimed_by_oid !== ownerOid && isCooldownActive(exLock.cooldown_until, exLock.claim_status)) {
         await tx.query(`ROLLBACK`).catch(() => {});
         return sendJson(response, 409, {

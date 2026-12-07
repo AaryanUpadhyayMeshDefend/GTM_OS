@@ -807,6 +807,7 @@ test("Super Intelligence claim_outreach_lock uses single pooled tx client (BEGIN
   );
   assert.equal(released, 1);
   assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.some((s) => s.includes("FOR UPDATE OF l")));
   assert.ok(clientSqls.includes("ROLLBACK"));
   assert.equal(clientSqls.some((s) => s.includes("INSERT INTO account_outreach_locks")), false);
 

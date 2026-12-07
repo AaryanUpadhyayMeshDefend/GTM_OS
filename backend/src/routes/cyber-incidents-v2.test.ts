@@ -704,6 +704,7 @@ test("POST /api/cyber-incidents/:id/claim uses single pooled tx client and relea
   assert.equal(conflictRes.json().status, 409);
   assert.equal(releaseCount, 1);
   assert.ok(clientSqls.includes("BEGIN"));
+  assert.ok(clientSqls.some((s) => s.includes("FOR UPDATE OF l")));
   assert.ok(clientSqls.includes("ROLLBACK"));
   assert.ok(!poolSqls.some((s) => s === "BEGIN" || s === "COMMIT" || s === "ROLLBACK"));
 
