@@ -22,7 +22,9 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileText,
+  Globe,
   ListTree,
   LoaderCircle,
   Maximize2,
@@ -40,6 +42,9 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BlogPublishDrawer } from "@/components/blog-publish-drawer";
+import { resolveWebsitePreviewUrl } from "@/components/website-media-field";
+import { WebsiteBlogPreview } from "@/components/website-blog-preview";
 import { MarkdownMessage } from "@/components/markdown-message";
 import {
   STUDIO_PAPER_TONE_CLASS,
@@ -54,6 +59,12 @@ import {
   tipTapDocToMarkdown,
 } from "@/lib/personal-notes-utils";
 import type { BlogArticle } from "@/lib/blog-types";
+import {
+  estimateReadTimeMinutes,
+  extractFirstMarkdownImageUrl,
+  getDefaultWebsiteBlogCover,
+  type WebsiteBlogPost,
+} from "@/lib/website-cms-types";
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: "no-store", ...init });
@@ -87,7 +98,7 @@ type ChatMessage = {
   model?: string;
 };
 
-type SideTab = "saved" | "chat" | "drafts";
+type SideTab = "saved" | "chat" | "drafts" | "website";
 type ArticleScope = "saved" | "attached" | "all";
 
 const BLOG_STARTER_TEMPLATES: Array<{ label: string; title: string; markdown: string }> = [
@@ -165,6 +176,11 @@ function CreateBlogWorkspaceContent() {
   // Articles & Saved Drafts Data
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [drafts, setDrafts] = useState<ManualBlogDraft[]>([]);
+  const [websiteBlogs, setWebsiteBlogs] = useState<WebsiteBlogPost[]>([]);
+  const [activeWebsiteBlogId, setActiveWebsiteBlogId] = useState<string | null>(null);
+  const [websiteStatusFilter, setWebsiteStatusFilter] = useState<"all" | "published" | "draft" | "archived">("all");
+  const [editingWebsiteBlog, setEditingWebsiteBlog] = useState<WebsiteBlogPost | null>(null);
+  const [websiteBusyId, setWebsiteBusyId] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(true);
 
   // Manual Writing Pad State (Rich TipTap Stationery Sheet <-> Markdown sync)
@@ -183,7 +199,7 @@ function CreateBlogWorkspaceContent() {
   });
 
   const [attachedArticleIds, setAttachedArticleIds] = useState<string[]>(urlRefIds);
-  const [padMode, setPadMode] = useState<"write" | "raw">("write");
+  const [padMode, setPadMode] = useState<"write" | "preview" | "raw">("write");
   const [padExpanded, setPadExpanded] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [showOutlineMenu, setShowOutlineMenu] = useState(false);
@@ -191,6 +207,7 @@ function CreateBlogWorkspaceContent() {
   const [dirty, setDirty] = useState(false);
 
   const [savingDraft, setSavingDraft] = useState(false);
+  const [publishDrawerOpen, setPublishDrawerOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [copiedPad, setCopiedPad] = useState(false);
 
@@ -217,8 +234,19 @@ function CreateBlogWorkspaceContent() {
   const padInsertRef = useRef<((markdownSnippet: string) => void) | null>(null);
   const jumpToHeadingRef = useRef<((headingIndex: number) => void) | null>(null);
   const rawEditorRef = useRef<HTMLTextAreaElement | null>(null);
+  const padTitleInputRef = useRef<HTMLInputElement | null>(null);
   const sheetMenuRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const activeWebsiteBlog = useMemo(
+    () =>
+      websiteBlogs.find((b) => b.id === activeWebsiteBlogId) ||
+      (activeDraftId
+        ? websiteBlogs.find((b) => b.sourceDraftId === activeDraftId)
+        : undefined) ||
+      null,
+    [activeDraftId, activeWebsiteBlogId, websiteBlogs],
+  );
 
   const loadMarkdownIntoPad = useCallback((md: string) => {
     setDraftMarkdown(md);
@@ -302,17 +330,34 @@ function CreateBlogWorkspaceContent() {
     }
   });
 
+  const refreshWebsiteBlogs = useCallback(async () => {
+    try {
+      const res = await fetch("/api/website/blogs", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json().catch(() => ({}))) as { blogs?: WebsiteBlogPost[] };
+      if (Array.isArray(json.blogs)) {
+        setWebsiteBlogs(json.blogs);
+      }
+    } catch {
+      // Ignore transient refresh failure.
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [articlesRes, draftsRes] = await Promise.all([
+      const [articlesRes, draftsRes, websiteRes] = await Promise.all([
         apiJson<{ articles: BlogArticle[] }>("/api/blog-intelligence/articles"),
         apiJson<{ drafts: ManualBlogDraft[] }>("/api/blog-intelligence/drafts"),
+        fetch("/api/website/blogs", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : { blogs: [] }))
+          .catch(() => ({ blogs: [] })),
       ]);
       const loadedArticles = articlesRes.articles || [];
       const loadedDrafts = draftsRes.drafts || [];
       setArticles(loadedArticles);
       setDrafts(loadedDrafts);
+      setWebsiteBlogs(Array.isArray(websiteRes?.blogs) ? websiteRes.blogs : []);
 
       if (urlDraftId) {
         const requestedDraft = loadedDrafts.find((d) => d.id === urlDraftId);
@@ -430,12 +475,18 @@ function CreateBlogWorkspaceContent() {
   }, [articles, savedArticles, attachedArticles, articleScope, articleSearch]);
 
   const wordCount = useMemo(() => {
-    if (padMode === "write" && padWordCount > 0) return padWordCount;
-    const words = draftMarkdown.trim().split(/\s+/).filter(Boolean);
-    return words.length;
-  }, [draftMarkdown, padMode, padWordCount]);
+    const cleanText = draftMarkdown
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/<img[^>]*>/gi, " ")
+      .trim();
+    if (!cleanText) return 0;
+    return cleanText.split(/\s+/).filter(Boolean).length;
+  }, [draftMarkdown]);
 
-  const estimatedMinutes = Math.max(1, Math.round(wordCount / 220));
+  const estimatedMinutes = useMemo(
+    () => estimateReadTimeMinutes(draftMarkdown),
+    [draftMarkdown],
+  );
   const outlineHeadings = useMemo(() => extractHeadingsOutline(markdownToTipTapDoc(draftMarkdown)), [draftMarkdown]);
 
   const toggleAttachArticle = (articleId: string) => {
@@ -486,10 +537,10 @@ function CreateBlogWorkspaceContent() {
     insertAtCursor(citation);
   };
 
-  const handleSaveDraft = async () => {
+  const handleSaveDraft = async (): Promise<string | null> => {
     if (!draftTitle.trim() && !draftMarkdown.trim()) {
       setSaveNotice({ type: "error", text: "Enter a headline or body text before saving." });
-      return;
+      return null;
     }
     setSavingDraft(true);
     setSaveNotice(null);
@@ -513,6 +564,7 @@ function CreateBlogWorkspaceContent() {
         );
         setDirty(false);
         setSaveNotice({ type: "ok", text: `Updated draft (v${res.draft.version}).` });
+        return res.draft.id;
       } else {
         const res = await apiJson<{ draft: ManualBlogDraft }>(
           "/api/blog-intelligence/drafts",
@@ -526,12 +578,14 @@ function CreateBlogWorkspaceContent() {
         setDrafts((prev) => [res.draft, ...prev]);
         setDirty(false);
         setSaveNotice({ type: "ok", text: "Saved new blog draft." });
+        return res.draft.id;
       }
     } catch (err) {
       setSaveNotice({
         type: "error",
         text: err instanceof Error ? err.message : "Failed to save draft.",
       });
+      return null;
     } finally {
       setSavingDraft(false);
     }
@@ -539,6 +593,8 @@ function CreateBlogWorkspaceContent() {
 
   const handleLoadDraft = (draft: ManualBlogDraft) => {
     setActiveDraftId(draft.id);
+    const linked = websiteBlogs.find((b) => b.sourceDraftId === draft.id) || null;
+    setActiveWebsiteBlogId(linked?.id ?? null);
     setDraftTitle(draft.title);
     loadMarkdownIntoPad(draft.markdown_content);
     setAttachedArticleIds(draft.reference_article_ids || []);
@@ -549,6 +605,7 @@ function CreateBlogWorkspaceContent() {
 
   const handleNewBlankDraft = () => {
     setActiveDraftId(null);
+    setActiveWebsiteBlogId(null);
     setDraftTitle("");
     loadMarkdownIntoPad("");
     setPadMode("write");
@@ -588,6 +645,150 @@ function CreateBlogWorkspaceContent() {
       }),
     });
     triggerNotificationRefresh();
+  };
+
+  const handleLoadWebsiteBlogIntoPad = (blog: WebsiteBlogPost) => {
+    setActiveWebsiteBlogId(blog.id);
+    setActiveDraftId(blog.sourceDraftId);
+    setDraftTitle(blog.title);
+    loadMarkdownIntoPad(blog.contentMarkdown || "");
+    setPadMode("write");
+    setDirty(false);
+    setSaveNotice({
+      type: "ok",
+      text: `Loaded "${blog.title}" into Note Pad. Edit directly below or open "Edit Cover & Meta" for cover/author details.`,
+    });
+    requestAnimationFrame(() => {
+      padTitleInputRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      padTitleInputRef.current?.focus();
+    });
+  };
+
+  const handleToggleWebsiteBlogStatus = async (blog: WebsiteBlogPost) => {
+    setWebsiteBusyId(blog.id);
+    try {
+      const nextStatus = blog.status === "published" ? "draft" : "published";
+      const res = await fetch("/api/website/blogs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: blog.id,
+          sourceDraftId: blog.sourceDraftId,
+          title: blog.title,
+          slug: blog.slug,
+          excerpt: blog.excerpt,
+          category: blog.category,
+          tags: blog.tags,
+          contentMarkdown: blog.contentMarkdown,
+          coverImageUrl: blog.coverImageUrl,
+          coverImageAlt: blog.coverImageAlt,
+          authorName: blog.authorName,
+          authorRole: blog.authorRole,
+          authorAvatarUrl: blog.authorAvatarUrl,
+          readTimeMinutes: blog.readTimeMinutes,
+          layoutTemplate: blog.layoutTemplate,
+          showToc: blog.showToc,
+          isFeatured: blog.isFeatured,
+          allowIndex: blog.allowIndex,
+          seoTitle: blog.seoTitle,
+          seoDescription: blog.seoDescription,
+          status: nextStatus,
+          sortOrder: blog.sortOrder,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; blog?: WebsiteBlogPost };
+      if (!res.ok || !json.blog) throw new Error(json.error || `Failed (${res.status})`);
+      await refreshWebsiteBlogs();
+      setSaveNotice({
+        type: "ok",
+        text:
+          nextStatus === "published"
+            ? `Published "${json.blog.title}" live to website!`
+            : `Unpublished "${json.blog.title}" (moved to draft).`,
+      });
+    } catch (err) {
+      setSaveNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to update blog status.",
+      });
+    } finally {
+      setWebsiteBusyId(null);
+    }
+  };
+
+  const handlePushActiveWebsiteBlogUpdate = async (blog: WebsiteBlogPost) => {
+    const cleanTitle = draftTitle.trim() || blog.title;
+    if (!cleanTitle) {
+      setSaveNotice({ type: "error", text: "Enter a blog headline before updating the website." });
+      return;
+    }
+    setWebsiteBusyId(blog.id);
+    try {
+      const res = await fetch("/api/website/blogs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: blog.id,
+          sourceDraftId: activeDraftId ?? blog.sourceDraftId,
+          title: cleanTitle,
+          slug: blog.slug,
+          excerpt: blog.excerpt,
+          category: blog.category,
+          tags: blog.tags,
+          contentMarkdown: draftMarkdown,
+          coverImageUrl: blog.coverImageUrl,
+          coverImageAlt: blog.coverImageAlt || cleanTitle,
+          authorName: blog.authorName,
+          authorRole: blog.authorRole,
+          authorAvatarUrl: blog.authorAvatarUrl,
+          readTimeMinutes: estimateReadTimeMinutes(draftMarkdown),
+          layoutTemplate: blog.layoutTemplate,
+          showToc: blog.showToc,
+          isFeatured: blog.isFeatured,
+          allowIndex: blog.allowIndex,
+          seoTitle: blog.seoTitle,
+          seoDescription: blog.seoDescription,
+          status: blog.status,
+          sortOrder: blog.sortOrder,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; blog?: WebsiteBlogPost };
+      if (!res.ok || !json.blog) throw new Error(json.error || `Failed (${res.status})`);
+      setDirty(false);
+      await refreshWebsiteBlogs();
+      setSaveNotice({
+        type: "ok",
+        text: `Saved & synced "${json.blog.title}" to website.`,
+      });
+    } catch (err) {
+      setSaveNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to push blog update.",
+      });
+    } finally {
+      setWebsiteBusyId(null);
+    }
+  };
+
+  const handleDeleteWebsiteBlog = async (blog: WebsiteBlogPost) => {
+    if (!window.confirm(`Remove "${blog.title}" permanently from the website?`)) return;
+    setWebsiteBusyId(blog.id);
+    try {
+      const res = await fetch(`/api/website/blogs?id=${encodeURIComponent(blog.id)}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(json.error || `Failed (${res.status})`);
+      setWebsiteBlogs((prev) => prev.filter((item) => item.id !== blog.id));
+      setSaveNotice({ type: "ok", text: `Removed "${blog.title}" from website.` });
+    } catch (err) {
+      setSaveNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to remove blog from website.",
+      });
+    } finally {
+      setWebsiteBusyId(null);
+    }
   };
 
   const handleDeleteDraft = async (draftId: string) => {
@@ -786,6 +987,26 @@ function CreateBlogWorkspaceContent() {
                     ? "Update Draft"
                     : "Save Draft"}
               </Button>
+
+              <Button
+                size="sm"
+                onClick={() => {
+                  setEditingWebsiteBlog(
+                    activeWebsiteBlog
+                      ? {
+                          ...activeWebsiteBlog,
+                          title: draftTitle.trim() || activeWebsiteBlog.title,
+                          contentMarkdown: draftMarkdown,
+                        }
+                      : null,
+                  );
+                  setPublishDrawerOpen(true);
+                }}
+                className="h-8 gap-1.5 bg-violet-600 px-3.5 text-xs font-medium text-white hover:bg-violet-700"
+              >
+                <Globe size={13} />
+                {activeWebsiteBlog ? "Update Website Blog" : "Publish to Website"}
+              </Button>
             </div>
           </header>
         )}
@@ -835,7 +1056,7 @@ function CreateBlogWorkspaceContent() {
           >
             {padMode === "write" ? (
               <WriterPadEditor
-                noteId={activeDraftId ?? "blog-pad"}
+                noteId={activeDraftId ?? (activeWebsiteBlogId ? `web-${activeWebsiteBlogId}` : "blog-pad")}
                 docVersion={padSyncVersion}
                 initialDoc={padDocSeed}
                 paperTone={paperPrefs.paperTone}
@@ -866,6 +1087,15 @@ function CreateBlogWorkspaceContent() {
                       </div>
 
                       <div ref={sheetMenuRef} className="relative flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPadMode("preview")}
+                          title="Preview exact MeshDefend website layout"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-violet-500/25 bg-violet-500/[0.08] px-2 text-[11px] font-medium text-violet-700 hover:bg-violet-500/15 dark:text-violet-300"
+                        >
+                          <Eye size={12} />
+                          Website Preview
+                        </button>
                         <button
                           type="button"
                           onClick={() => setPadMode("raw")}
@@ -972,6 +1202,7 @@ function CreateBlogWorkspaceContent() {
                     </div>
 
                     <input
+                      ref={padTitleInputRef}
                       type="text"
                       value={draftTitle}
                       onChange={(e) => {
@@ -981,6 +1212,128 @@ function CreateBlogWorkspaceContent() {
                       placeholder="Write your blog headline..."
                       className="w-full bg-transparent text-2xl font-bold tracking-tight outline-none placeholder:opacity-35 sm:text-3xl"
                     />
+
+                    {activeWebsiteBlog && (
+                      <div className="no-print flex flex-wrap items-start gap-3 rounded-xl border border-violet-500/25 bg-violet-500/[0.05] p-3 text-xs">
+                        {(() => {
+                          const bannerImg =
+                            activeWebsiteBlog.coverImageUrl ||
+                            extractFirstMarkdownImageUrl(draftMarkdown || activeWebsiteBlog.contentMarkdown);
+                          const isDefaultCover = !bannerImg;
+                          const displaySrc = bannerImg
+                            ? resolveWebsitePreviewUrl(bannerImg)
+                            : getDefaultWebsiteBlogCover(activeWebsiteBlog.slug || activeWebsiteBlog.id);
+                          return (
+                            <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-current/10 bg-slate-100 dark:bg-zinc-900">
+                              <img
+                                src={displaySrc}
+                                alt={activeWebsiteBlog.coverImageAlt || activeWebsiteBlog.title}
+                                className="h-full w-full object-cover"
+                              />
+                              {isDefaultCover && (
+                                <span className="absolute right-1 bottom-1 rounded bg-black/65 px-1 py-0.5 text-[9px] font-medium text-white">
+                                  Default
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold uppercase text-white">
+                              {activeWebsiteBlog.status}
+                            </span>
+                            <span className="font-semibold opacity-90">{activeWebsiteBlog.category}</span>
+                            <span className="opacity-50">·</span>
+                            <span className="opacity-80">
+                              {activeWebsiteBlog.authorName} ({activeWebsiteBlog.authorRole})
+                            </span>
+                            <span className="opacity-50">·</span>
+                            <span className="font-mono text-[10.5px] opacity-70">
+                              /resources/blog/{activeWebsiteBlog.slug}
+                            </span>
+                          </div>
+                          {activeWebsiteBlog.excerpt && (
+                            <p className="line-clamp-2 text-[11px] opacity-75">
+                              {activeWebsiteBlog.excerpt}
+                            </p>
+                          )}
+                          {activeWebsiteBlog.tags.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {activeWebsiteBlog.tags.map((t) => (
+                                <span
+                                  key={t}
+                                  className="rounded-full border border-current/15 px-2 py-0.5 text-[10px] opacity-75"
+                                >
+                                  {t}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              disabled={websiteBusyId === activeWebsiteBlog.id}
+                              onClick={() => void handlePushActiveWebsiteBlogUpdate(activeWebsiteBlog)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-violet-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-violet-700 disabled:opacity-50"
+                            >
+                              <Globe size={10.5} />
+                              {websiteBusyId === activeWebsiteBlog.id
+                                ? "Syncing..."
+                                : dirty
+                                  ? "Save & Push Live*"
+                                  : "Save & Push Live"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingWebsiteBlog({
+                                  ...activeWebsiteBlog,
+                                  title: draftTitle.trim() || activeWebsiteBlog.title,
+                                  contentMarkdown: draftMarkdown,
+                                });
+                                setPublishDrawerOpen(true);
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-current/20 bg-white/70 px-2 py-0.5 text-[11px] font-medium hover:bg-white dark:bg-zinc-900/70 dark:hover:bg-zinc-900"
+                            >
+                              <PenSquare size={10.5} />
+                              Edit Cover, Meta &amp; Summary
+                            </button>
+                            <button
+                              type="button"
+                              disabled={websiteBusyId === activeWebsiteBlog.id}
+                              onClick={() => void handleToggleWebsiteBlogStatus(activeWebsiteBlog)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-current/20 px-2 py-0.5 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
+                            >
+                              {activeWebsiteBlog.status === "published" ? "Unpublish" : "Publish"}
+                            </button>
+                            <a
+                              href={
+                                typeof window !== "undefined" &&
+                                (window.location.hostname === "localhost" ||
+                                  window.location.hostname === "127.0.0.1")
+                                  ? `http://localhost:3001/resources/blog/${encodeURIComponent(activeWebsiteBlog.slug)}`
+                                  : `https://www.meshdefend.ai/resources/blog/read?slug=${encodeURIComponent(activeWebsiteBlog.slug)}`
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-current/20 px-2 py-0.5 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                            >
+                              <ExternalLink size={10.5} />
+                              View on Site
+                            </a>
+                            <button
+                              type="button"
+                              title="Unlink the Note Pad from this website post so you can write a new separate blog (does not delete anything from the website)"
+                              onClick={() => setActiveWebsiteBlogId(null)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] opacity-65 hover:opacity-100"
+                            >
+                              Unlink Pad
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {!draftMarkdown.trim() && (
                       <div className="no-print flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -1040,23 +1393,88 @@ function CreateBlogWorkspaceContent() {
                   ) : null
                 }
               />
+            ) : padMode === "preview" ? (
+              <div className="flex min-h-0 flex-1 flex-col bg-[#fefdfd]">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-1.5 text-xs">
+                  <span className="font-medium text-slate-600 dark:text-zinc-400">
+                    Website Preview (Read-only mirror of meshdefend.ai · {wordCount} words · {estimatedMinutes} min read)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPadMode("raw")}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-700 px-2.5 text-[11px] font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800"
+                    >
+                      <Code size={12} />
+                      Raw MD
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPadMode("write")}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950"
+                    >
+                      <PenSquare size={12} />
+                      Back to Edit Pad
+                    </button>
+                  </div>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <WebsiteBlogPreview
+                    slug={activeWebsiteBlog?.slug}
+                    title={draftTitle}
+                    markdown={draftMarkdown}
+                    excerpt={activeWebsiteBlog?.excerpt}
+                    category={activeWebsiteBlog?.category}
+                    coverImageUrl={activeWebsiteBlog?.coverImageUrl}
+                    coverImageAlt={activeWebsiteBlog?.coverImageAlt}
+                    authorName={activeWebsiteBlog?.authorName}
+                    authorRole={activeWebsiteBlog?.authorRole}
+                    authorAvatarUrl={activeWebsiteBlog?.authorAvatarUrl}
+                    readTimeMinutes={
+                      activeWebsiteBlog && !dirty
+                        ? activeWebsiteBlog.readTimeMinutes
+                        : estimatedMinutes
+                    }
+                    publishedLabel={activeWebsiteBlog?.publishedLabel}
+                    tags={activeWebsiteBlog?.tags}
+                    layoutTemplate={activeWebsiteBlog?.layoutTemplate}
+                    showToc={activeWebsiteBlog?.showToc}
+                    relatedPosts={websiteBlogs.filter(
+                      (b) => b.id !== activeWebsiteBlog?.id && b.status === "published",
+                    )}
+                  />
+                </div>
+              </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-1.5 text-xs">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-1.5 text-xs">
                   <span className="font-medium text-slate-600 dark:text-zinc-400">
                     Raw Markdown View (Synced · {wordCount} words)
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadMarkdownIntoPad(draftMarkdown);
-                      setPadMode("write");
-                    }}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950"
-                  >
-                    <PenSquare size={12} />
-                    Back to Stationery Pad
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadMarkdownIntoPad(draftMarkdown);
+                        setPadMode("preview");
+                      }}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-violet-500/25 bg-violet-500/[0.08] px-2.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+                    >
+                      <Eye size={12} />
+                      Website Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadMarkdownIntoPad(draftMarkdown);
+                        setPadMode("write");
+                      }}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-slate-900 dark:bg-white px-2.5 text-[11px] font-medium text-white dark:text-zinc-950"
+                    >
+                      <PenSquare size={12} />
+                      Back to Stationery Pad
+                    </button>
+                  </div>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5 sm:px-4 sm:py-3.5">
                   <div
@@ -1093,18 +1511,18 @@ function CreateBlogWorkspaceContent() {
               className="no-print flex min-h-[480px] flex-col rounded-2xl border border-slate-200/85 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xs overflow-hidden lg:h-full lg:min-h-0"
             >
               {/* Side Screen Tabs */}
-              <div className="grid grid-cols-3 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-[#17171B] p-1 text-xs">
+              <div className="grid grid-cols-4 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-[#17171B] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setSideTab("saved")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
+                  className={`flex items-center justify-center gap-1 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "saved"
                       ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
                       : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
-                  <Bookmark size={13} />
-                  <span>Saved Blogs</span>
+                  <Bookmark size={12.5} />
+                  <span>Saved</span>
                   <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                     {savedArticles.length}
                   </span>
@@ -1113,32 +1531,45 @@ function CreateBlogWorkspaceContent() {
                 <button
                   type="button"
                   onClick={() => setSideTab("chat")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
+                  className={`flex items-center justify-center gap-1 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "chat"
                       ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
                       : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
-                  <MessageSquare size={13} />
+                  <MessageSquare size={12.5} />
                   <span>AI Chat</span>
-                  <span className="rounded-full bg-emerald-50 dark:bg-emerald-500/12 border border-emerald-200 dark:border-emerald-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    Groq
-                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSideTab("drafts")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-all ${
+                  className={`flex items-center justify-center gap-1 rounded-lg py-2 font-medium transition-all ${
                     sideTab === "drafts"
                       ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
                       : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
                   }`}
                 >
-                  <FileText size={13} />
-                  <span>My Drafts</span>
+                  <FileText size={12.5} />
+                  <span>Drafts</span>
                   <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                     {drafts.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSideTab("website")}
+                  className={`flex items-center justify-center gap-1 rounded-lg py-2 font-medium transition-all ${
+                    sideTab === "website"
+                      ? "bg-white dark:bg-[#111114] text-slate-900 dark:text-zinc-100 shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+                  }`}
+                >
+                  <Globe size={12.5} className="text-violet-600 dark:text-violet-400" />
+                  <span>Website</span>
+                  <span className="rounded-full bg-violet-50 dark:bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                    {websiteBlogs.filter((b) => b.status === "published").length}
                   </span>
                 </button>
               </div>
@@ -1660,10 +2091,210 @@ function CreateBlogWorkspaceContent() {
                   )}
                 </div>
               )}
+              {/* TAB 4: WEBSITE PUBLISHED & DRAFT BLOGS */}
+              {sideTab === "website" && (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-100 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#17171B] px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(["all", "published", "draft", "archived"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setWebsiteStatusFilter(st)}
+                          className={`h-6 cursor-pointer rounded-md border px-2 text-[10.5px] font-medium capitalize ${
+                            websiteStatusFilter === st
+                              ? "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200"
+                              : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-slate-600 dark:text-zinc-300"
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void refreshWebsiteBlogs()}
+                      className="text-[11px] font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800/80">
+                    {(() => {
+                      const visibleBlogs = websiteBlogs.filter(
+                        (b) => websiteStatusFilter === "all" || b.status === websiteStatusFilter,
+                      );
+                      if (visibleBlogs.length === 0) {
+                        return (
+                          <div className="p-6 text-center space-y-1.5">
+                            <Globe size={20} className="mx-auto text-slate-300 dark:text-zinc-600" />
+                            <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                              No website blogs in this filter
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                              Write on the pad and click Publish to Website above.
+                            </p>
+                          </div>
+                        );
+                      }
+                      return visibleBlogs.map((blog, idx) => {
+                        const busy = websiteBusyId === blog.id;
+                        const isLoadedInPad = activeWebsiteBlogId === blog.id;
+                        return (
+                          <div
+                            key={blog.id}
+                            className={`p-3.5 space-y-2 transition-colors ${
+                              isLoadedInPad
+                                ? "bg-violet-50/70 dark:bg-violet-500/10 border-l-2 border-l-violet-500"
+                                : "hover:bg-slate-50/70 dark:hover:bg-zinc-900/65"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2.5">
+                              {(() => {
+                                const cardImg =
+                                  blog.coverImageUrl ||
+                                  extractFirstMarkdownImageUrl(blog.contentMarkdown);
+                                const thumbSrc = cardImg
+                                  ? resolveWebsitePreviewUrl(cardImg)
+                                  : getDefaultWebsiteBlogCover(blog.slug || blog.id, idx);
+                                return (
+                                  <img
+                                    src={thumbSrc}
+                                    alt={blog.coverImageAlt || blog.title}
+                                    className="mt-0.5 h-12 w-16 shrink-0 rounded-md border border-slate-200 dark:border-zinc-700 object-cover"
+                                  />
+                                );
+                              })()}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                      blog.status === "published"
+                                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                        : "bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300"
+                                    }`}
+                                  >
+                                    {blog.status}
+                                  </span>
+                                  {isLoadedInPad && (
+                                    <span className="rounded-full bg-violet-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                      Loaded in Pad
+                                    </span>
+                                  )}
+                                  <span className="truncate text-[10.5px] text-slate-500 dark:text-zinc-400">
+                                    {blog.category}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleLoadWebsiteBlogIntoPad(blog)}
+                                  className="mt-1 block w-full cursor-pointer text-left text-xs font-semibold text-slate-900 dark:text-zinc-100 hover:text-violet-600 dark:hover:text-violet-400 line-clamp-2"
+                                >
+                                  {blog.title}
+                                </button>
+                                <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                                  {blog.excerpt || blog.contentMarkdown.slice(0, 120)}
+                                </p>
+                                <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                                  {blog.authorName} · /resources/blog/{blog.slug}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button
+                                variant={isLoadedInPad ? "default" : "outline"}
+                                size="xs"
+                                onClick={() => handleLoadWebsiteBlogIntoPad(blog)}
+                              >
+                                {isLoadedInPad ? "Reload Pad" : "Load in Pad"}
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() => {
+                                  setEditingWebsiteBlog(blog);
+                                  setPublishDrawerOpen(true);
+                                }}
+                              >
+                                Edit All Details
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() => void handleToggleWebsiteBlogStatus(blog)}
+                              >
+                                {busy ? "..." : blog.status === "published" ? "Unpublish" : "Publish"}
+                              </Button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleDeleteWebsiteBlog(blog)}
+                                aria-label={`Remove ${blog.title} from website`}
+                                title="Remove permanently from website"
+                                className="inline-flex h-6 items-center gap-1 rounded border border-rose-200 dark:border-rose-500/30 px-2 text-[10.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 disabled:opacity-50"
+                              >
+                                <Trash2 size={11} />
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
             </aside>
           )}
         </div>
       </div>
+
+      <BlogPublishDrawer
+        open={publishDrawerOpen}
+        onClose={() => {
+          setPublishDrawerOpen(false);
+          setEditingWebsiteBlog(null);
+        }}
+        draftId={activeDraftId}
+        title={draftTitle}
+        markdown={draftMarkdown}
+        websiteBlog={editingWebsiteBlog}
+        onEnsureDraftSaved={handleSaveDraft}
+        onOpenInPad={handleLoadWebsiteBlogIntoPad}
+        onPublished={(blog) => {
+          void refreshWebsiteBlogs();
+          if (!editingWebsiteBlog || activeWebsiteBlogId === blog.id || !activeWebsiteBlogId) {
+            setActiveWebsiteBlogId(blog.id);
+            if (blog.title && blog.title !== draftTitle) {
+              setDraftTitle(blog.title);
+            }
+            if (blog.contentMarkdown !== draftMarkdown) {
+              loadMarkdownIntoPad(blog.contentMarkdown);
+            }
+            setDirty(false);
+          }
+          setSaveNotice({
+            type: "ok",
+            text:
+              blog.status === "published"
+                ? `Published "${blog.title}" to website!`
+                : `Saved website draft "${blog.title}".`,
+          });
+        }}
+        onDeleted={(deletedId) => {
+          setWebsiteBlogs((prev) => prev.filter((item) => item.id !== deletedId));
+          if (activeWebsiteBlogId === deletedId) {
+            setActiveWebsiteBlogId(null);
+          }
+          setSaveNotice({
+            type: "ok",
+            text: "Removed blog from website.",
+          });
+        }}
+      />
     </div>
   );
 }

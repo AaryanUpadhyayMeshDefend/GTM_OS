@@ -118,7 +118,8 @@ const navSections: Array<{ id: string; label?: string; items: NavItem[] }> = [
           p.startsWith("/blog-intelligence/create-newsletter") ||
           p.startsWith("/writing-knowledge") ||
           p.startsWith("/subscribers") ||
-          p.startsWith("/company"),
+          p.startsWith("/company") ||
+          p.startsWith("/podcast"),
       },
       {
         id: "teams-personal",

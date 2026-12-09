@@ -636,11 +636,14 @@ export async function recomputeIncidentQualification(
     hasUnresolvedConflict,
   });
 
-  const isLegacyInsufficient = inc.backfill_status === "legacy_insufficient_evidence";
+  const hasVerifiedEvidenceOrBrief =
+    inc.deep_brief_status === "ready" || evidence.length > 0 || independentSourceCount > 0;
+  const isLegacyInsufficient =
+    inc.backfill_status === "legacy_insufficient_evidence" && !hasVerifiedEvidenceOrBrief;
   const processingStatus: "completed" | "pending" | "failed" | "legacy_insufficient_evidence" =
     isLegacyInsufficient
       ? "legacy_insufficient_evidence"
-      : inc.backfill_status === "legacy_pending" && evidence.length === 0
+      : inc.backfill_status === "legacy_pending" && !hasVerifiedEvidenceOrBrief
         ? "pending"
         : "completed";
 
@@ -903,7 +906,7 @@ export async function recomputeIncidentQualification(
             independent_source_count = $16,
             article_count = $17,
             backfill_status = CASE
-              WHEN backfill_status = 'legacy_insufficient_evidence' THEN 'legacy_insufficient_evidence'
+              WHEN $26 THEN 'legacy_insufficient_evidence'
               WHEN $18 THEN 'manual_reviewed'
               ELSE 'recomputed'
             END,
@@ -945,6 +948,7 @@ export async function recomputeIncidentQualification(
       cleanedPeopleToContact,
       JSON.stringify(cleanedUnknowns),
       effectiveRoutingCategory,
+      isLegacyInsufficient,
     ],
   );
 

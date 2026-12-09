@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Trash2,
   UserCheck,
+  Wand2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -174,6 +175,9 @@ export function CyberIncidentsClient() {
   const [autoRefreshBrief, setAutoRefreshBrief] = useState(true);
   const [autoBriefReady, setAutoBriefReady] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkAction, setBulkAction] = useState<"save" | "archive" | "unarchive" | "assign" | "recompute" | "refresh_ai" | null>(null);
+  const [bulkAiProgress, setBulkAiProgress] = useState<{ done: number; total: number; updated: number; failed: number } | null>(null);
+  const bulkCancelRef = useRef(false);
   const [notice, setNotice] = useState<{ kind: "info" | "success" | "error"; text: string } | null>(null);
 
   // Modals / Popovers
@@ -602,6 +606,7 @@ export function CyberIncidentsClient() {
     const target = Math.max(1, Math.min(totalPages, p));
     setCurrentPage(target);
     setPageJumpInput(String(target));
+    setCheckedIds(new Set());
   };
 
   const [pinnedDrawerIncident, setPinnedDrawerIncident] = useState<CyberIncident | null>(null);
@@ -790,23 +795,132 @@ export function CyberIncidentsClient() {
     }
   };
 
+  const handleBulkRefreshAi = async () => {
+    const ids = [...checkedIds];
+    if (ids.length === 0) return;
+    bulkCancelRef.current = false;
+    setBulkBusy(true);
+    setBulkAction("refresh_ai");
+    setBulkAiProgress({ done: 0, total: ids.length, updated: 0, failed: 0 });
+    setNotice({ kind: "info", text: `Refreshing ${ids.length} incident(s) with AI (0/${ids.length})...` });
+
+    const CHUNK_SIZE = 3;
+    let updatedTotal = 0;
+    let failedTotal = 0;
+    let processedTotal = 0;
+    let lastErrorText = "";
+    let quotaStopped = false;
+
+    try {
+      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+        if (bulkCancelRef.current) break;
+        const chunk = ids.slice(i, i + CHUNK_SIZE);
+        try {
+          const res = await apiFetch<{ updatedCount?: number; failedCount?: number; errors?: string[] }>(
+            "/api/cyber-incidents/bulk",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ incidentIds: chunk, action: "refresh_ai" }),
+            },
+          );
+          const okCnt = Number(res?.updatedCount ?? chunk.length);
+          const failCnt = Number(res?.failedCount ?? 0);
+          updatedTotal += okCnt;
+          failedTotal += failCnt;
+          if (res?.errors?.[0]) lastErrorText = res.errors[0];
+          if (failCnt === chunk.length && /TPD|RPD|tokens per day|requests per day/i.test(lastErrorText)) {
+            quotaStopped = true;
+          }
+        } catch (err) {
+          failedTotal += chunk.length;
+          lastErrorText = err instanceof Error ? err.message : "AI refresh batch failed.";
+          if (/TPD|RPD|tokens per day|requests per day/i.test(lastErrorText)) {
+            quotaStopped = true;
+          }
+        }
+        processedTotal += chunk.length;
+        setBulkAiProgress({ done: processedTotal, total: ids.length, updated: updatedTotal, failed: failedTotal });
+        setNotice({
+          kind: "info",
+          text: `Refreshing with AI: ${processedTotal}/${ids.length} processed (${updatedTotal} updated${failedTotal > 0 ? `, ${failedTotal} failed` : ""})...`,
+        });
+        await loadData({ silent: true });
+        if (quotaStopped) break;
+      }
+
+      if (bulkCancelRef.current) {
+        setNotice({
+          kind: "info",
+          text: `Stopped AI refresh after ${processedTotal}/${ids.length} (${updatedTotal} updated${failedTotal > 0 ? `, ${failedTotal} failed` : ""}).`,
+        });
+      } else if (quotaStopped) {
+        setNotice({
+          kind: "error",
+          text: `AI refresh updated ${updatedTotal} incident(s) and paused at ${processedTotal}/${ids.length} because Groq daily quota (TPD/RPD) was reached on active keys.`,
+        });
+      } else if (failedTotal > 0 && updatedTotal === 0) {
+        setNotice({
+          kind: "error",
+          text: `AI refresh failed for all ${ids.length} selected incident(s)${lastErrorText ? `: ${lastErrorText}` : "."}`,
+        });
+      } else if (failedTotal > 0) {
+        setNotice({
+          kind: "info",
+          text: `AI refresh updated ${updatedTotal} incident(s); ${failedTotal} could not refresh${lastErrorText ? ` (${lastErrorText})` : "."}`,
+        });
+        setCheckedIds(new Set());
+      } else {
+        setNotice({
+          kind: "success",
+          text: `Refreshed ${updatedTotal} incident(s) with latest AI brief & qualification scores.`,
+        });
+        setCheckedIds(new Set());
+      }
+    } finally {
+      setBulkBusy(false);
+      setBulkAction(null);
+      setBulkAiProgress(null);
+    }
+  };
+
   const handleBulkAction = async (action: "save" | "archive" | "unarchive" | "assign" | "recompute") => {
     const ids = [...checkedIds];
     if (ids.length === 0) return;
     setBulkBusy(true);
+    setBulkAction(action);
     try {
-      await apiFetch("/api/cyber-incidents/bulk", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ incidentIds: ids, action }),
-      });
-      setNotice({ kind: "success", text: `Completed bulk ${action} on ${ids.length} incident(s).` });
+      const res = await apiFetch<{ ok?: boolean; updatedCount?: number; failedCount?: number }>(
+        "/api/cyber-incidents/bulk",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ incidentIds: ids, action }),
+        },
+      );
+      const updatedCount = Number(res?.updatedCount ?? ids.length);
+      const failedCount = Number(res?.failedCount ?? 0);
+      if (failedCount > 0) {
+        setNotice({
+          kind: "info",
+          text: `${action === "recompute" ? "Recomputed gates on" : `Completed ${action} on`} ${updatedCount} incident(s); ${failedCount} could not be updated.`,
+        });
+      } else {
+        setNotice({
+          kind: "success",
+          text:
+            action === "recompute"
+              ? `Recomputed qualification gates on ${updatedCount} incident(s).`
+              : `Completed bulk ${action} on ${updatedCount} incident(s).`,
+        });
+      }
       setCheckedIds(new Set());
       await loadData({ silent: true });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Bulk action failed." });
     } finally {
       setBulkBusy(false);
+      setBulkAction(null);
     }
   };
 
@@ -1141,13 +1255,19 @@ export function CyberIncidentsClient() {
           </button>
         </section>
 
-        {notice?.kind === "error" && (
+        {notice && (
           <div
             role="status"
-            className="flex shrink-0 items-center justify-between rounded-lg border border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 px-3 py-1.5 text-xs text-rose-800 dark:text-rose-300"
+            className={`flex shrink-0 items-center justify-between rounded-lg border px-3 py-1.5 text-xs ${
+              notice.kind === "error"
+                ? "border-rose-200 dark:border-rose-500/25 bg-rose-50 dark:bg-rose-500/12 text-rose-800 dark:text-rose-300"
+                : notice.kind === "success"
+                  ? "border-emerald-200 dark:border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                  : "border-indigo-200 dark:border-indigo-500/25 bg-indigo-50 dark:bg-indigo-500/12 text-indigo-800 dark:text-indigo-200"
+            }`}
           >
             <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} className="ml-3 font-semibold">
+            <button type="button" onClick={() => setNotice(null)} className="ml-3 font-semibold" aria-label="Dismiss notice">
               ×
             </button>
           </div>
@@ -1526,11 +1646,30 @@ export function CyberIncidentsClient() {
                       size="sm"
                       variant="secondary"
                       disabled={bulkBusy}
-                      onClick={() => void handleBulkAction("recompute")}
-                      className="h-7 text-[11px]"
+                      onClick={() => void handleBulkRefreshAi()}
+                      className="h-7 gap-1 text-[11px]"
                     >
-                      Recompute Gates
+                      {bulkBusy && bulkAction === "refresh_ai" ? (
+                        <LoaderCircle size={12} className="animate-spin" />
+                      ) : (
+                        <Wand2 size={12} />
+                      )}
+                      {bulkBusy && bulkAction === "refresh_ai"
+                        ? `Refreshing AI (${bulkAiProgress?.done ?? 0}/${bulkAiProgress?.total ?? checkedIds.size})...`
+                        : "Refresh with AI"}
                     </Button>
+                    {bulkBusy && bulkAction === "refresh_ai" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          bulkCancelRef.current = true;
+                        }}
+                        className="h-7 border-slate-600 bg-slate-800 text-[11px] text-white hover:bg-slate-700"
+                      >
+                        Stop
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="secondary"
@@ -1603,7 +1742,7 @@ export function CyberIncidentsClient() {
                           <input
                             type="checkbox"
                             aria-label="Select all incidents on page"
-                            checked={incidents.length > 0 && checkedIds.size === incidents.length}
+                            checked={incidents.length > 0 && incidents.every((i) => checkedIds.has(i.id))}
                             onChange={(e) => {
                               if (e.target.checked) setCheckedIds(new Set(incidents.map((i) => i.id)));
                               else setCheckedIds(new Set());

@@ -306,6 +306,22 @@ const CREATE_AND_PUBLISH_CARDS: HubCardItem[] = [
     href: "/company",
     logo: <CompanyCareersLogo />,
   },
+  {
+    id: "podcast",
+    label: "Podcast",
+    href: "/podcast",
+    logo: (
+      <svg viewBox="0 0 200 130" className="h-[84px] w-full max-w-[144px]" fill="none" aria-hidden="true">
+        <rect x="44" y="22" width="112" height="86" rx="16" fill="#F5F3FF" className="stroke-[#E2E0F5] dark:stroke-transparent" strokeWidth="1.5" />
+        <rect x="86" y="34" width="28" height="44" rx="14" fill="#6D28D9" />
+        <path d="M74 60C74 74.3594 85.6406 86 100 86C114.359 86 126 74.3594 126 60" stroke="#7C3AED" strokeWidth="5" strokeLinecap="round" />
+        <line x1="100" y1="86" x2="100" y2="96" stroke="#7C3AED" strokeWidth="5" strokeLinecap="round" />
+        <line x1="86" y1="96" x2="114" y2="96" stroke="#C4B5FD" strokeWidth="5" strokeLinecap="round" />
+        <path d="M62 48C58 55 58 65 62 72" stroke="#C4B5FD" strokeWidth="3.5" strokeLinecap="round" />
+        <path d="M138 48C142 55 142 65 138 72" stroke="#C4B5FD" strokeWidth="3.5" strokeLinecap="round" />
+      </svg>
+    ),
+  },
 ];
 
 export function CreatePublishHub() {

@@ -8,7 +8,7 @@ import {
   resolveSitemapDateWindow,
   extractPublishedDateFromHtml,
 } from "./blog-crawler.js";
-import { generateTechnicalBlog, generateNewsletterEmailHtml } from "./blog-generator.js";
+import { generateTechnicalBlog, generateNewsletterEmailHtml, prepareMarkdownForSummary } from "./blog-generator.js";
 import { handleBlogIntelligence } from "../routes/blog-intelligence.js";
 
 test("SSRF guard blocks insecure, internal, and cloud metadata targets", () => {
@@ -388,6 +388,7 @@ test("Blog Chat route validates messages and reports 503 cleanly without an LLM 
     referenceArticleIds: [],
   });
   const badRes = mockResponse();
+
   await assert.rejects(
     () =>
       handleBlogIntelligence(
@@ -422,6 +423,7 @@ test("Blog Chat route validates messages and reports 503 cleanly without an LLM 
       currentDraft: { title: "Zero Trust Notes", markdown: "## Intro\nInitial thoughts." },
     });
     const res = mockResponse();
+
     await assert.rejects(
       () =>
         handleBlogIntelligence(
@@ -674,4 +676,23 @@ test("Blog SSRF blocks mapped IPv6, CGNAT, credentials, and single-label hosts; 
   assert.ok(updateQ);
   assert.ok(updateQ.sql.includes("COALESCE($6"));
   assert.equal(updateQ.params[5], null);
+
+  const cleanedBody = prepareMarkdownForSummary(
+    "Hello world ![img](data:image/webp;base64,AAAA1234==) and <img src='data:image/png;base64,BBBB'> end.",
+  );
+  assert.equal(cleanedBody.includes("data:image/"), false);
+  assert.ok(cleanedBody.includes("Hello world"));
+
+  await assert.rejects(
+    () =>
+      handleBlogIntelligence(
+        mockRequest("POST", "/api/blog-intelligence/summarize", { title: "   ", contentMarkdown: "" }),
+        mockResponse(),
+        new URL("http://127.0.0.1:4100/api/blog-intelligence/summarize"),
+        "owner-1",
+        mockPool as any,
+        null,
+      ),
+    /Add a headline or article content/i,
+  );
 });

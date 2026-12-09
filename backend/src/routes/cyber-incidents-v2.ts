@@ -22,7 +22,9 @@ import {
   formatGtmOpportunitiesCsv,
   formatIncidentEvidenceCsv,
   formatIncidentUpdatesCsv,
+  generateDeepIncidentDossier,
 } from "../services/incident-dossier.js";
+import { groqApiKeys } from "../lib/llm.js";
 import {
   createCapabilityDefinition,
   deleteCapabilityDefinition,
@@ -48,6 +50,51 @@ function actorCanApprove(actor?: ActorContext): boolean {
 function actorCanWrite(actor?: ActorContext): boolean {
   if (!actor) return true; // Backward-compat when invoked directly in isolated unit tests without RBAC middleware
   return hasAnyRole(actor, ["admin", "approver", "member"]);
+}
+
+/** Executes an async worker across incident IDs with bounded concurrency and isolated per-ID failure tracking. */
+async function runIncidentBatch(
+  ids: string[],
+  concurrency: number,
+  workerFn: (id: string) => Promise<unknown>,
+): Promise<{ updatedCount: number; failedIds: string[]; errors: string[] }> {
+  if (ids.length === 0) return { updatedCount: 0, failedIds: [], errors: [] };
+  let cursor = 0;
+  let updatedCount = 0;
+  const failedIds: string[] = [];
+  const errors: string[] = [];
+  let firstError: unknown = null;
+  const workerCount = Math.min(Math.max(1, concurrency), ids.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < ids.length) {
+        const id = ids[cursor++];
+        try {
+          await workerFn(id);
+          updatedCount += 1;
+        } catch (err) {
+          failedIds.push(id);
+          const msg = err instanceof Error ? err.message : String(err);
+          if (errors.length < 5) errors.push(msg.slice(0, 180));
+          if (!firstError) firstError = err;
+        }
+      }
+    }),
+  );
+  if (updatedCount === 0 && firstError) {
+    throw firstError;
+  }
+  return { updatedCount, failedIds, errors };
+}
+
+/** Runs qualification gate recomputation across multiple incidents with bounded concurrency and isolated per-ID failure tracking. */
+async function recomputeIncidentBatch(
+  db: Pool,
+  ids: string[],
+  opts: { reviewerOid: string; notifyOnTransitions?: boolean },
+): Promise<{ updatedCount: number; failedIds: string[] }> {
+  const res = await runIncidentBatch(ids, 6, (id) => recomputeIncidentQualification(db, id, opts));
+  return { updatedCount: res.updatedCount, failedIds: res.failedIds };
 }
 
 /** Hydrates paginated incident rows with v2 company, assessment, outreach workflow, claim lock, and per-user unread counts. */
@@ -445,8 +492,10 @@ export async function handleCyberIncidentsV2Route(ctx: {
   ownerOid: string;
   actor?: ActorContext;
   db: Pool;
+  generateDeepBrief?: typeof generateDeepIncidentDossier;
 }): Promise<boolean> {
   const { request, response, path, method, url, ownerOid, actor, db } = ctx;
+  const generateDeepBrief = ctx.generateDeepBrief ?? generateDeepIncidentDossier;
 
   // 1. Workspace GTM Configuration (GET / PATCH)
   if (path === "/api/cyber-incidents/config") {
@@ -652,7 +701,7 @@ export async function handleCyberIncidentsV2Route(ctx: {
     if (!actorCanWrite(actor)) throw new ApiError(403, "Read-only viewers cannot run bulk updates.");
     const schema = z.object({
       incidentIds: z.array(z.string().trim().min(1)).min(1).max(100),
-      action: z.enum(["archive", "unarchive", "save", "assign", "recompute"]),
+      action: z.enum(["archive", "unarchive", "save", "assign", "recompute", "refresh_ai"]),
       reason: z.string().trim().max(300).optional(),
       assignToOid: z.string().trim().optional(),
     });
@@ -660,6 +709,9 @@ export async function handleCyberIncidentsV2Route(ctx: {
     if (!parsed.success) throw new ApiError(400, "Invalid bulk operation payload.");
 
     const { incidentIds, action, reason, assignToOid } = parsed.data;
+    let updatedCount = incidentIds.length;
+    let failedIds: string[] = [];
+    let errors: string[] = [];
     if (action === "archive") {
       await db.query(
         `UPDATE cyber_incidents
@@ -677,9 +729,9 @@ export async function handleCyberIncidentsV2Route(ctx: {
         `UPDATE cyber_incidents SET manual_archived = false, manual_archive_reason = NULL WHERE id = ANY($1::text[])`,
         [incidentIds],
       );
-      for (const id of incidentIds) {
-        await recomputeIncidentQualification(db, id, { reviewerOid: ownerOid });
-      }
+      const res = await recomputeIncidentBatch(db, incidentIds, { reviewerOid: ownerOid });
+      updatedCount = res.updatedCount;
+      failedIds = res.failedIds;
     } else if (action === "save") {
       for (const id of incidentIds) {
         await db.query(
@@ -700,9 +752,17 @@ export async function handleCyberIncidentsV2Route(ctx: {
         ).catch(() => {});
       }
     } else if (action === "recompute") {
-      for (const id of incidentIds) {
-        await recomputeIncidentQualification(db, id, { reviewerOid: ownerOid });
-      }
+      const res = await recomputeIncidentBatch(db, incidentIds, { reviewerOid: ownerOid });
+      updatedCount = res.updatedCount;
+      failedIds = res.failedIds;
+    } else if (action === "refresh_ai") {
+      const aiConcurrency = Math.min(3, Math.max(2, groqApiKeys().length || 2));
+      const res = await runIncidentBatch(incidentIds, aiConcurrency, async (id) => {
+        await generateDeepBrief(db, id);
+      });
+      updatedCount = res.updatedCount;
+      failedIds = res.failedIds;
+      errors = res.errors;
     }
 
     await recordAuditEvent(db, {
@@ -710,9 +770,9 @@ export async function handleCyberIncidentsV2Route(ctx: {
       action: `cyber_incidents.bulk_${action}`,
       entityType: "cyber_incidents",
       entityId: incidentIds.slice(0, 5).join(","),
-      details: { count: incidentIds.length, action, reason },
+      details: { count: incidentIds.length, updatedCount, failedCount: failedIds.length, action, reason },
     });
-    return sendJson(response, 200, { ok: true, updatedCount: incidentIds.length, action }), true;
+    return sendJson(response, 200, { ok: true, updatedCount, failedCount: failedIds.length, failedIds, errors, action }), true;
   }
 
   // 7. Company Profile / Suppression / Exception Update (recomputes linked incidents immediately!)
@@ -795,12 +855,11 @@ export async function handleCyberIncidentsV2Route(ctx: {
       `SELECT id FROM cyber_incidents WHERE company_id = $1 AND merged_into_incident_id IS NULL`,
       [companyId],
     );
-    for (const row of linkedRes.rows) {
-      await recomputeIncidentQualification(db, row.id, {
-        reviewerOid: ownerOid,
-        notifyOnTransitions: true,
-      });
-    }
+    const linkedBatch = await recomputeIncidentBatch(
+      db,
+      linkedRes.rows.map((r) => r.id),
+      { reviewerOid: ownerOid, notifyOnTransitions: true },
+    );
     await recordAuditEvent(db, {
       actorOid: ownerOid,
       action: "cyber_company.updated",
@@ -808,7 +867,7 @@ export async function handleCyberIncidentsV2Route(ctx: {
       entityId: companyId,
       details: body,
     });
-    return sendJson(response, 200, { company: upd.rows[0], recomputedIncidents: linkedRes.rowCount }), true;
+    return sendJson(response, 200, { company: upd.rows[0], recomputedIncidents: linkedBatch.updatedCount }), true;
   }
 
   // 8. Full Incident Dossier Detail Endpoint (Overview, Fit, Timeline, Outreach, Evidence, Sibling Incidents)

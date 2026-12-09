@@ -951,6 +951,14 @@ function CreateNewsletterStudioContent() {
                 Blog Pad
               </Link>
 
+              <Link
+                href="/subscribers"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
+              >
+                <Mail size={13} className="text-violet-600 dark:text-violet-400" />
+                WTR Subscribers
+              </Link>
+
               <Button
                 variant="outline"
                 size="sm"

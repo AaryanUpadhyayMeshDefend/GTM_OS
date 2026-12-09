@@ -812,3 +812,112 @@ test("Company suppression binds ownerOid cleanly, save_draft invalidates APPROVE
   assert.ok(angleIdx >= 0, "expected approved_outreach_angle update before gate evaluation");
   assert.ok(incRecomputeIdx >= 0);
 });
+
+test("POST /api/cyber-incidents/bulk action=recompute isolates failures and clears legacy_insufficient_evidence when deep brief ready", async () => {
+  const executed: Array<{ sql: string; params: unknown[] }> = [];
+  const mockPool = {
+    async query(sql: string, params: unknown[] = []) {
+      executed.push({ sql, params });
+      if (sql.includes("FROM cyber_incidents WHERE id = $1")) {
+        if (params[0] === "inc-ready-legacy") {
+          return {
+            rows: [{
+              id: "inc-ready-legacy",
+              victim: "Alpha Manufacturing",
+              kind: "incident",
+              attack_type: "ransomware",
+              country: "US",
+              sector: "Manufacturing",
+              backfill_status: "legacy_insufficient_evidence",
+              deep_brief_status: "ready",
+              verification_status: "CONFIRMED",
+              business_impact_status: "CONFIRMED",
+              business_impact_short: "Production ERP offline for 2 days.",
+              recovery_status_enum: "RESTORED",
+              factual_summary_short: "CONFIRMED: Alpha Manufacturing suffered ransomware disrupting ERP; now restored.",
+              reported_date: "2026-08-10",
+            }],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes("FROM workspace_config") || sql.includes("FROM capability_registry")) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  // Partial failure: 1 valid + 1 missing
+  const partialReq = makeReq("POST", "/api/cyber-incidents/bulk", {
+    incidentIds: ["inc-ready-legacy", "inc-missing"],
+    action: "recompute",
+  });
+  const partialRes = makeRes();
+  await handleCyberIncidents(partialReq.req, partialRes.res, partialReq.url, "member-1", mockPool, { actor: MEMBER_ACTOR });
+  const payload = partialRes.json().data;
+  assert.equal(partialRes.json().status, 200);
+  assert.equal(payload.updatedCount, 1);
+  assert.equal(payload.failedCount, 1);
+  assert.deepEqual(payload.failedIds, ["inc-missing"]);
+
+  // Verify $26 (isLegacyInsufficient) is false when deep_brief_status === "ready"
+  const updCall = executed.find((q) => q.sql.includes("UPDATE cyber_incidents") && q.sql.includes("recommended_next_action"))!;
+  assert.ok(updCall, "expected UPDATE cyber_incidents from recomputeIncidentQualification");
+  assert.equal(updCall.params[25], false);
+
+  // Total failure rejects cleanly instead of silently returning 200
+  const allFailReq = makeReq("POST", "/api/cyber-incidents/bulk", {
+    incidentIds: ["inc-missing"],
+    action: "recompute",
+  });
+  await assert.rejects(
+    () => handleCyberIncidents(allFailReq.req, makeRes().res, allFailReq.url, "member-1", mockPool, { actor: MEMBER_ACTOR }),
+    /Incident not found/,
+  );
+});
+
+test("POST /api/cyber-incidents/bulk action=refresh_ai runs AI dossier brief across selected IDs and isolates partial failures", async () => {
+  const calledIds: string[] = [];
+  const mockPool = {
+    async query() {
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const req = makeReq("POST", "/api/cyber-incidents/bulk", {
+    incidentIds: ["inc-ai-1", "inc-ai-bad", "inc-ai-2"],
+    action: "refresh_ai",
+  });
+  const res = makeRes();
+  await handleCyberIncidents(req.req, res.res, req.url, "member-1", mockPool, {
+    actor: MEMBER_ACTOR,
+    generateDeepBrief: (async (_pool: Pool, id: string) => {
+      calledIds.push(id);
+      if (id === "inc-ai-bad") {
+        throw new Error("Simulated Groq 429 rate limit");
+      }
+      return { incidentId: id, dossier: {} as any };
+    }) as any,
+  });
+
+  const out = res.json();
+  assert.equal(out.status, 200);
+  assert.equal(out.data.ok, true);
+  assert.equal(out.data.action, "refresh_ai");
+  assert.equal(out.data.updatedCount, 2);
+  assert.equal(out.data.failedCount, 1);
+  assert.deepEqual(out.data.failedIds, ["inc-ai-bad"]);
+  assert.match(out.data.errors[0], /Simulated Groq 429/);
+  assert.equal(calledIds.length, 3);
+
+  const viewerReq = makeReq("POST", "/api/cyber-incidents/bulk", {
+    incidentIds: ["inc-ai-1"],
+    action: "refresh_ai",
+  });
+  await assert.rejects(
+    () => handleCyberIncidents(viewerReq.req, makeRes().res, viewerReq.url, "viewer-1", mockPool, { actor: VIEWER_ACTOR }),
+    (err: any) => err instanceof ApiError && err.status === 403,
+  );
+});

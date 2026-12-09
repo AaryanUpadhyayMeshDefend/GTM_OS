@@ -274,6 +274,101 @@ ${extraGuidance ? `Guidelines: ${extraGuidance}\n` : ""}${brainSection}=== SAVED
   }
 }
 
+/** Removes inline data-URI images and code blocks so blog summaries fit fast model budgets. */
+export function prepareMarkdownForSummary(markdown: string): string {
+  return markdown
+    .replace(/!\[([^\]]*)\]\(data:image\/[^)]+\)/gi, " ")
+    .replace(/<img[^>]*src=["']data:image\/[^"']+["'][^>]*>/gi, " ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, " ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 4200);
+}
+
+/** Generates a concise 1-2 sentence editorial excerpt grounded in the blog title and body. */
+export async function generateBlogSummary(input: {
+  title?: string;
+  category?: string;
+  contentMarkdown?: string;
+}): Promise<{ summary: string; model: string }> {
+  const title = (input.title ?? "").trim().slice(0, 220);
+  const category = (input.category ?? "").trim().slice(0, 80);
+  const body = prepareMarkdownForSummary(input.contentMarkdown ?? "");
+  if (!title && !body) {
+    throw new Error("Add a headline or article content before generating a summary.");
+  }
+
+  const model = modelFor("fast");
+  const config = chatClientConfig(process.env, model);
+  if (!config) {
+    throw new Error("Configure GROQ_API_KEY (or LLM provider) in .env to generate AI summaries.");
+  }
+
+  const systemPrompt = [
+    "You are an editorial assistant for MeshDefend.",
+    "Write one crisp 1 to 2 sentence summary for a blog card & SEO meta description (target 120-160 characters, hard max 165 characters).",
+    "End as a complete sentence with no trailing ellipsis ('...'), no brackets ('[ ]'), no '//' dividers, and avoid calling posts 'dispatches' or 'articles' (use 'blog' if needed).",
+    "Ground every statement strictly in the provided headline and blog draft. Do not invent metrics or claims.",
+    "Return ONLY the plain-text summary sentences with no quotation marks, markdown headers, labels, or preamble.",
+  ].join(" ");
+
+  const humanPrompt = [
+    title ? `Headline: ${title}` : "",
+    category ? `Category: ${category}` : "",
+    body ? `Blog Content:\n${body}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const isGroq = config.baseURL.includes("api.groq.com");
+  const invokeSummary = async (cfg: { apiKey: string; baseURL: string; model: string }) => {
+    const client = new ChatOpenAI({
+      model: cfg.model,
+      temperature: 0.25,
+      maxTokens: 120,
+      apiKey: cfg.apiKey,
+      configuration: { baseURL: cfg.baseURL },
+      timeout: 30_000,
+      maxRetries: cfg.baseURL.includes("api.groq.com") ? 0 : 1,
+    });
+    const res = await client.invoke([
+      ["system", systemPrompt],
+      ["human", humanPrompt],
+    ]);
+    const raw = extractModelTextContent(res.content);
+    const cleaned = stripReasoningBlocks(raw)
+      .replace(/^(summary|excerpt)\s*:\s*/i, "")
+      .replace(/^["'“]+|["'”]+$/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/\.{3,}$/g, "")
+      .trim();
+    if (!cleaned) {
+      throw new Error("AI summary model returned empty output.");
+    }
+    let bounded = cleaned;
+    if (bounded.length > 165) {
+      const slice = bounded.slice(0, 165);
+      const sentenceEnd = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+      if (sentenceEnd >= 80) {
+        bounded = slice.slice(0, sentenceEnd + 1).trim();
+      } else {
+        const spaceIdx = slice.lastIndexOf(" ");
+        bounded = (spaceIdx > 60 ? slice.slice(0, spaceIdx) : slice).replace(/[,;:\-–—]+$/g, "").trim();
+      }
+    }
+    return { summary: bounded, model: cfg.model };
+  };
+
+  try {
+    return isGroq
+      ? await runWithGroqPool({ model, fallbackModels: resolveGroqEnrichModels() }, invokeSummary)
+      : await invokeSummary({ ...config, model });
+  } catch (err) {
+    throw normalizeChatRateLimitError(err);
+  }
+}
+
 function escapeEmailHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")

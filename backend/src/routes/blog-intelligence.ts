@@ -4,7 +4,7 @@ import { type PgBoss } from "pg-boss";
 import { randomUUID } from "node:crypto";
 import { ApiError, readJson, sendJson } from "../http/json.js";
 import { discoverAndExtractBlog, fetchFullArticleContent, validatePublicHttpsUrl } from "../services/blog-crawler.js";
-import { generateTechnicalBlog, generateNewsletterEmailHtml, renderManualNewsletterHtml, chatWithBlogAssistant } from "../services/blog-generator.js";
+import { generateTechnicalBlog, generateNewsletterEmailHtml, renderManualNewsletterHtml, chatWithBlogAssistant, generateBlogSummary } from "../services/blog-generator.js";
 import { queryUnifiedKnowledge } from "../services/super-knowledge.js";
 import { buildBudgetedBrainContext, loadBrandBrain, SHARED_WORKSPACE_OID } from "../services/knowledge-brain.js";
 
@@ -1059,6 +1059,23 @@ export async function handleBlogIntelligence(
       return sendJson(response, 200, chatRes);
     } catch (err) {
       throw new ApiError(503, err instanceof Error ? err.message : "AI chat request failed.");
+    }
+  }
+
+  // 7g. POST /api/blog-intelligence/summarize (AI 1-2 sentence blog excerpt generator)
+  if (method === "POST" && path === "/api/blog-intelligence/summarize") {
+    const body: any = await readJson(request, 2_000_000);
+    const title = typeof body?.title === "string" ? body.title.trim() : "";
+    const category = typeof body?.category === "string" ? body.category.trim() : "";
+    const contentMarkdown = typeof body?.contentMarkdown === "string" ? body.contentMarkdown : "";
+    if (!title && !contentMarkdown.trim()) {
+      throw new ApiError(400, "Add a headline or article content before generating a summary.");
+    }
+    try {
+      const result = await generateBlogSummary({ title, category, contentMarkdown });
+      return sendJson(response, 200, { ok: true, ...result });
+    } catch (err) {
+      throw new ApiError(503, err instanceof Error ? err.message : "Failed to generate AI summary.");
     }
   }
 

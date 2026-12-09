@@ -169,7 +169,7 @@ async function enforceRbacAndQuota(
     } else if (/^\/api\/blog-intelligence\/(scrape-live|schedule\/trigger)$/.test(pathname)) {
       await consumeUserQuota(db, actor.oid, "blog_scrape", Number(process.env.QUOTA_BLOG_SCRAPE_HOURLY ?? 25));
     } else if (
-      /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat)$/.test(pathname) ||
+      /^\/api\/blog-intelligence\/(generate-blog|generate-newsletter|chat|summarize)$/.test(pathname) ||
       /^\/api\/founder-hub\/(drafts\/generate|chat)$/.test(pathname) ||
       pathname === "/api/knowledge-brain/promote-edits" ||
       /^\/api\/linkedin-skills\/sessions\/[^/]+\/messages$/i.test(pathname) ||
@@ -315,6 +315,7 @@ async function initialize() {
     ["035_rfp_fit_clarity", "../db/035_rfp_fit_clarity.sql"],
     ["036_contextual_ask_threads", "../db/036_contextual_ask_threads.sql"],
     ["037_global_pet_copilot", "../db/037_global_pet_copilot.sql"],
+    ["038_website_cms", "../db/038_website_cms.sql"],
   ];
 
   for (const [name, relPath] of migrations) {

@@ -204,6 +204,46 @@ function renderInlineMarkdown(nodes: JsonNode[] | undefined): string {
     .join("");
 }
 
+function renderQuotedBlocks(nodes: JsonNode[] | undefined): string {
+  if (!nodes || nodes.length === 0) return "> ";
+  const raw = nodes.map(renderBlockMarkdown).join("").trim();
+  if (!raw) return "> ";
+  return raw
+    .split("\n")
+    .map((line) => (line.trim() ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+function renderListNodeMarkdown(node: JsonNode, ordered: boolean, indent = 0): string {
+  const pad = "  ".repeat(indent);
+  const start = Math.max(1, Number(node.attrs?.start ?? 1));
+  const items = (node.content ?? []).map((li, idx) => {
+    const marker = ordered ? `${start + idx}. ` : "- ";
+    const childNodes = li.content ?? [];
+    const lines: string[] = [];
+    for (const child of childNodes) {
+      if (child.type === "bulletList") {
+        lines.push(renderListNodeMarkdown(child, false, indent + 1).trimEnd());
+      } else if (child.type === "orderedList") {
+        lines.push(renderListNodeMarkdown(child, true, indent + 1).trimEnd());
+      } else {
+        const txt = renderBlockMarkdown(child).trim();
+        if (txt) {
+          lines.push(
+            txt
+              .split("\n")
+              .map((l, lIdx) => (lines.length === 0 && lIdx === 0 ? `${pad}${marker}${l}` : `${pad}  ${l}`))
+              .join("\n"),
+          );
+        }
+      }
+    }
+    if (lines.length === 0) return `${pad}${marker}`;
+    return lines.join("\n");
+  });
+  return `${items.join("\n")}\n\n`;
+}
+
 function renderBlockMarkdown(node: JsonNode): string {
   switch (node.type) {
     case "heading": {
@@ -212,22 +252,11 @@ function renderBlockMarkdown(node: JsonNode): string {
     }
     case "paragraph":
       return `${renderInlineMarkdown(node.content)}\n\n`;
-    case "blockquote": {
-      const inner = (node.content ?? []).map(renderBlockMarkdown).join("").trim();
-      const quoted = inner
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-      return `${quoted}\n\n`;
-    }
+    case "blockquote":
+      return `${renderQuotedBlocks(node.content)}\n\n`;
     case "calloutBlock": {
       const tone = String(node.attrs?.tone ?? "note").toUpperCase();
-      const inner = (node.content ?? []).map(renderBlockMarkdown).join("").trim();
-      const quoted = inner
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-      return `> [!${tone}]\n${quoted}\n\n`;
+      return `> [!${tone}]\n${renderQuotedBlocks(node.content)}\n\n`;
     }
     case "codeBlock": {
       const lang = String(node.attrs?.language ?? "");
@@ -237,16 +266,9 @@ function renderBlockMarkdown(node: JsonNode): string {
     case "horizontalRule":
       return `---\n\n`;
     case "bulletList":
-      return `${(node.content ?? [])
-        .map((li) => `- ${(li.content ?? []).map(renderBlockMarkdown).join("").trim().replace(/\n+/g, "\n  ")}`)
-        .join("\n")}\n\n`;
+      return renderListNodeMarkdown(node, false, 0);
     case "orderedList":
-      return `${(node.content ?? [])
-        .map(
-          (li, idx) =>
-            `${idx + 1}. ${(li.content ?? []).map(renderBlockMarkdown).join("").trim().replace(/\n+/g, "\n   ")}`,
-        )
-        .join("\n")}\n\n`;
+      return renderListNodeMarkdown(node, true, 0);
     case "taskList":
       return `${(node.content ?? [])
         .map((ti) => {
@@ -295,7 +317,7 @@ function parseInlineMarkdown(line: string): JsonNode[] {
   if (!line) return [];
   const nodes: JsonNode[] = [];
   const pattern =
-    /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|==[^=]+==|~~[^~]+~~|<u>[^<]+<\/u>|\*[^*\s][^*]*?\*|_[^_\s][^_]*?_)/g;
+    /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|==[^=]+==|~~[^~]+~~|<u>[\s\S]*?<\/u>|\*[^*\s][^*]*?\*|(?<![\w])_[^_\s][^_]*?_(?![\w]))/g;
   let lastIndex = 0;
 
   for (const match of line.matchAll(pattern)) {
@@ -397,12 +419,19 @@ export function markdownToTipTapDoc(markdown: string): Record<string, unknown> {
       continue;
     }
 
-    // Standalone image ![alt](url)
-    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-    if (imgMatch) {
+    // Standalone image ![alt](url) or HTML <img src="..." ...>
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/);
+    const htmlImgMatch = !imgMatch
+      ? trimmed.match(/^<img\s+[^>]*src=["']([^"']+)["'][^>]*\/?>$/i)
+      : null;
+    if (imgMatch || htmlImgMatch) {
+      const altMatch = htmlImgMatch ? trimmed.match(/alt=["']([^"']*)["']/i) : null;
       blocks.push({
         type: "image",
-        attrs: { src: imgMatch[2]!.trim(), alt: imgMatch[1]!.trim() || "image" },
+        attrs: {
+          src: imgMatch ? imgMatch[2]!.trim() : htmlImgMatch![1]!.trim(),
+          alt: imgMatch ? imgMatch[1]!.trim() || "image" : altMatch?.[1]?.trim() || "image",
+        },
       });
       i++;
       continue;
@@ -510,6 +539,8 @@ export function markdownToTipTapDoc(markdown: string): Record<string, unknown> {
 
     // Ordered list
     if (/^\d+\.\s+/.test(trimmed)) {
+      const firstMatch = trimmed.match(/^(\d+)\.\s+/);
+      const startNum = firstMatch ? Math.max(1, Number(firstMatch[1])) : 1;
       const items: JsonNode[] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i]!.trim())) {
         const text = lines[i]!.trim().replace(/^\d+\.\s+/, "");
@@ -519,7 +550,11 @@ export function markdownToTipTapDoc(markdown: string): Record<string, unknown> {
         });
         i++;
       }
-      blocks.push({ type: "orderedList", content: items });
+      blocks.push({
+        type: "orderedList",
+        ...(startNum !== 1 ? { attrs: { start: startNum } } : {}),
+        content: items,
+      });
       continue;
     }
 

@@ -451,6 +451,7 @@ export async function handleCyberIncidents(
       ownerOid,
       actor: deps.actor,
       db: pool,
+      generateDeepBrief,
     })
   ) {
     return;
