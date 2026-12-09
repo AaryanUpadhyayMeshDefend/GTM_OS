@@ -376,43 +376,49 @@ export async function handleV2CsvExport(input: {
     targetConditions = ["ci.merged_into_incident_id IS NULL"];
   }
 
-  targetParams.push(scope === "all" ? 10_000 : 5_000);
-  const incRes = await db.query<any>(
-    `SELECT ci.id, ci.company_id, ci.victim AS company_name, ci.country, ci.sector AS industry,
-            ci.attack_type, ci.incident_type_v2, ci.verification_status,
-            to_char(COALESCE(ci.event_date_start, ci.incident_date), 'YYYY-MM-DD') AS event_date,
-            ci.first_disclosure_at, ci.last_material_update_at,
-            COALESCE(NULLIF(ci.factual_summary_short, ''), ci.summary) AS summary,
-            COALESCE(NULLIF(ci.extra_info, ''), '') AS extra_info,
-            ci.business_impact_status, ci.business_impact_short AS business_impact,
-            ci.affected_services, ci.affected_systems, ci.downtime_minutes,
-            ci.recovery_status_enum, ci.recovery_as_of,
-            ci.current_relevance, ci.strategic_relevance,
-            ci.commercial_priority, ci.why_meshdefend, ci.evidence_confidence,
-            COALESCE(ci.outreach_sensitivity_v2, ci.outreach_sensitivity) AS outreach_sensitivity,
-            ci.recommended_next_action, ci.action_blocker_reasons AS blocked_reasons,
-            ci.engagement_status, ci.buyer_role_suggested AS suggested_buyer_roles,
-            ci.approved_outreach_angle, ci.official_source_url AS primary_source_url,
-            ci.additional_source_urls, ci.material_update_count,
-            cc.verified_domain AS company_domain, cc.employee_band, cc.icp_fit,
-            wf.owner_name AS owner, wf.outreach_route,
-            aol.cooldown_until AS claim_expires_at,
-            fj.next_review_at
-       FROM cyber_incidents ci
-       LEFT JOIN cyber_companies cc ON cc.id = ci.company_id
-       LEFT JOIN cyber_incident_outreach_workflows wf ON wf.incident_id = ci.id
-       LEFT JOIN account_outreach_locks aol ON aol.normalized_company = COALESCE(cc.normalized_name, ci.victim_normalized)
-       LEFT JOIN cyber_followup_jobs fj ON fj.incident_id = ci.id
-      WHERE ${targetConditions.join(" AND ")}
-      ORDER BY ${orderBy}
-      LIMIT $${targetParams.length}`,
-    targetParams,
-  );
+  targetParams.push(scope === "all" ? 15_000 : 10_000);
+  const incSql =
+    exportType === "opportunities"
+      ? `SELECT ci.id, ci.company_id, ci.victim AS company_name, ci.country, ci.sector AS industry,
+                ci.attack_type, ci.incident_type_v2, ci.verification_status,
+                to_char(COALESCE(ci.event_date_start, ci.incident_date), 'YYYY-MM-DD') AS event_date,
+                ci.first_disclosure_at, ci.last_material_update_at,
+                COALESCE(NULLIF(ci.factual_summary_short, ''), ci.summary) AS summary,
+                COALESCE(NULLIF(ci.extra_info, ''), '') AS extra_info,
+                ci.business_impact_status, ci.business_impact_short AS business_impact,
+                ci.affected_services, ci.affected_systems, ci.downtime_minutes,
+                ci.recovery_status_enum, ci.recovery_as_of,
+                ci.current_relevance, ci.strategic_relevance,
+                ci.commercial_priority, ci.why_meshdefend, ci.evidence_confidence,
+                COALESCE(ci.outreach_sensitivity_v2, ci.outreach_sensitivity) AS outreach_sensitivity,
+                ci.recommended_next_action, ci.action_blocker_reasons AS blocked_reasons,
+                ci.engagement_status, ci.buyer_role_suggested AS suggested_buyer_roles,
+                ci.approved_outreach_angle, ci.official_source_url AS primary_source_url,
+                ci.additional_source_urls, ci.material_update_count,
+                cc.verified_domain AS company_domain, cc.employee_band, cc.icp_fit,
+                wf.owner_name AS owner, wf.outreach_route,
+                aol.cooldown_until AS claim_expires_at,
+                fj.next_review_at
+           FROM cyber_incidents ci
+           LEFT JOIN cyber_companies cc ON cc.id = ci.company_id
+           LEFT JOIN cyber_incident_outreach_workflows wf ON wf.incident_id = ci.id
+           LEFT JOIN account_outreach_locks aol ON aol.normalized_company = COALESCE(cc.normalized_name, ci.victim_normalized)
+           LEFT JOIN cyber_followup_jobs fj ON fj.incident_id = ci.id
+          WHERE ${targetConditions.join(" AND ")}
+          ORDER BY ${orderBy}
+          LIMIT $${targetParams.length}`
+      : `SELECT ci.id
+           FROM cyber_incidents ci
+          WHERE ${targetConditions.join(" AND ")}
+          ORDER BY ${orderBy}
+          LIMIT $${targetParams.length}`;
+  const incRes = await db.query<any>(incSql, targetParams);
 
   const incRows = incRes.rows;
   const incIds = incRows.map((r) => r.id);
 
   let csv = "";
+  let rowCount = 0;
   let filename = `meshdefend-cyber-${exportType}-${dateStamp}.csv`;
 
   if (exportType === "opportunities") {
@@ -440,6 +446,7 @@ export async function handleV2CsvExport(input: {
         best_available_source_url: r.primary_source_url || bestAdditional,
       };
     });
+    rowCount = enriched.length;
     csv = formatGtmOpportunitiesCsv(enriched);
   } else if (exportType === "updates") {
     const updRes =
@@ -456,6 +463,7 @@ export async function handleV2CsvExport(input: {
             [incIds],
           )
         : { rows: [] };
+    rowCount = updRes.rows.length;
     csv = formatIncidentUpdatesCsv(updRes.rows);
   } else {
     const evRes =
@@ -470,12 +478,14 @@ export async function handleV2CsvExport(input: {
             [incIds],
           )
         : { rows: [] };
+    rowCount = evRes.rows.length;
     csv = formatIncidentEvidenceCsv(evRes.rows);
   }
 
   response.writeHead(200, {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": `attachment; filename="${filename}"`,
+    "X-Export-Row-Count": String(rowCount),
     "Cache-Control": "no-store",
   });
   response.end(csv);

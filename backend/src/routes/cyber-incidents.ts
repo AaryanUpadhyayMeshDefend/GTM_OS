@@ -197,7 +197,7 @@ export async function handleCyberIncidents(
       ci.last_seen_at DESC`;
   };
 
-  const buildFilterQuery = (opts?: { maxLimit?: number; defaultLimit?: number; ignoreView?: boolean }) => {
+  const buildFilterQuery = (opts?: { maxLimit?: number; defaultLimit?: number; ignoreView?: boolean; ignoreExportType?: boolean }) => {
     const rawFrom = parseIsoDateParam("from");
     const rawTo = parseIsoDateParam("to");
     let dateFrom = rawFrom;
@@ -222,7 +222,13 @@ export async function handleCyberIncidents(
     const hasDateFilter =
       hasCustomRange || isRange30To90 || isRange90To180 || isRange180Plus || (!isAllDays && days > 0);
     const kind = url.searchParams.get("kind")?.trim() || "all";
-    const type = url.searchParams.get("type")?.trim() || "all";
+    const rawTypeParam = url.searchParams.get("type")?.trim() || "all";
+    const explicitAttackType = url.searchParams.get("attackType")?.trim();
+    const type =
+      explicitAttackType ||
+      (opts?.ignoreExportType && ["opportunities", "updates", "evidence", "legacy"].includes(rawTypeParam.toLowerCase())
+        ? "all"
+        : rawTypeParam);
     const country = url.searchParams.get("country")?.trim().toUpperCase() || "ALL";
     const sector = url.searchParams.get("sector")?.trim() || "all";
     const severity = url.searchParams.get("severity")?.trim() || "all";
@@ -467,7 +473,11 @@ export async function handleCyberIncidents(
     const idsParam = (url.searchParams.get("ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
 
     if (exportTypeParam === "opportunities" || exportTypeParam === "updates" || exportTypeParam === "evidence") {
-      const { conditions, params } = buildFilterQuery({ maxLimit: 5000, defaultLimit: 5000 });
+      const { conditions, params } = buildFilterQuery({
+        maxLimit: 10_000,
+        defaultLimit: 10_000,
+        ignoreExportType: true,
+      });
       await handleV2CsvExport({
         db,
         exportType: exportTypeParam,
@@ -527,22 +537,39 @@ export async function handleCyberIncidents(
       response.writeHead(200, {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="meshdefend-incident-sources-${dateStamp}.csv"`,
+        "X-Export-Row-Count": String(srcRowsRes.rows.length),
         "Cache-Control": "no-store",
       });
       response.end(`\uFEFF${lines.join("\r\n")}\r\n`);
       return;
     }
 
-    const { conditions, params, limit } = buildFilterQuery({ maxLimit: 10000, defaultLimit: 10000 });
-    params.push(limit);
+    const legacyScope = exportScopeParam === "selected" ? "selected" : exportScopeParam === "all" ? "all" : "filtered";
+    const { conditions, params, limit } = buildFilterQuery({
+      maxLimit: 15_000,
+      defaultLimit: 10_000,
+      ignoreExportType: true,
+    });
+    let targetConditions = conditions;
+    let targetParams = [...params];
+    if (legacyScope === "selected") {
+      if (idsParam.length === 0) throw new ApiError(400, "Select at least one incident to export selected rows.");
+      targetConditions = ["ci.id = ANY($1::text[])"];
+      targetParams = [idsParam, 10_000];
+    } else if (legacyScope === "all") {
+      targetConditions = ["ci.merged_into_incident_id IS NULL"];
+      targetParams = [15_000];
+    } else {
+      targetParams.push(limit);
+    }
 
     const incidentsRes = await db.query<CyberIncidentCsvRow>(
       `SELECT ${INCIDENT_SELECT_FIELDS}
          FROM cyber_incidents ci
-        WHERE ${conditions.join(" AND ")}
+        WHERE ${targetConditions.join(" AND ")}
         ORDER BY ${resolveOrderByClause()}
-        LIMIT $${params.length}`,
-      params,
+        LIMIT $${targetParams.length}`,
+      targetParams,
     );
 
     const incidentIds = incidentsRes.rows.map((r) => r.id).filter((id): id is string => Boolean(id));
@@ -591,6 +618,7 @@ export async function handleCyberIncidents(
     response.writeHead(200, {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="${filename}"`,
+      "X-Export-Row-Count": String(enrichedRows.length),
       "Cache-Control": "no-store",
     });
     response.end(csv);

@@ -632,3 +632,44 @@ test("POST /api/cyber-incidents/sync-24h runs 2-day collect with autoDeepBrief a
   assert.match(stOut.json().data.autoSchedule, /Daily 08:00 IST/);
   assert.equal(stOut.json().data.lastAutoSyncAt !== null, true);
 });
+
+test("GET /api/cyber-incidents/export.csv type=legacy ignores export type in attack_type filter and supports selected/all scopes", async () => {
+  let capturedSql = "";
+  let capturedParams: any[] = [];
+  const mockPool = {
+    async query(sql: string, params: any[] = []) {
+      if (sql.includes("FROM cyber_incidents ci")) {
+        capturedSql = sql;
+        capturedParams = params;
+        return {
+          rows: [{ id: "inc-legacy-1", reported_date: "2026-11-27", victim: "Beta Corp", country: "US", sector: "Tech" }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("FROM cyber_incident_sources")) return { rows: [], rowCount: 0 };
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  } as unknown as Pool;
+
+  // Filtered legacy ignores type=legacy and limit defaults to 10000 when frontend omits limit
+  const filteredReq = makeReq("GET", "/api/cyber-incidents/export.csv?type=legacy&scope=filtered&days=90-180");
+  const filteredOut = makeRes();
+  await handleCyberIncidents(filteredReq.req, filteredOut.res, filteredReq.url, "owner-1", mockPool, {
+    seedSources: async () => {},
+  });
+  assert.equal(filteredOut.raw().status, 200);
+  assert.equal(capturedSql.includes("ci.attack_type ="), false);
+  assert.equal(capturedParams.includes("legacy"), false);
+  assert.match(filteredOut.raw().body, /Beta Corp/);
+
+  // Selected legacy respects ids
+  const selectedReq = makeReq("GET", "/api/cyber-incidents/export.csv?type=legacy&scope=selected&ids=inc-legacy-1");
+  const selectedOut = makeRes();
+  await handleCyberIncidents(selectedReq.req, selectedOut.res, selectedReq.url, "owner-1", mockPool, {
+    seedSources: async () => {},
+  });
+  assert.equal(selectedOut.raw().status, 200);
+  assert.equal(capturedSql.includes("ci.id = ANY($1::text[])"), true);
+  assert.deepEqual(capturedParams[0], ["inc-legacy-1"]);
+  assert.equal(selectedOut.raw().headers["X-Export-Row-Count"], "1");
+});

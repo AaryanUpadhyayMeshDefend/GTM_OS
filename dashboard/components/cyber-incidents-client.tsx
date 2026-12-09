@@ -186,6 +186,25 @@ export function CyberIncidentsClient() {
   const [exportType, setExportType] = useState<"opportunities" | "updates" | "evidence" | "legacy">("opportunities");
   const [exportScope, setExportScope] = useState<"filtered" | "selected" | "all">("filtered");
   const [exporting, setExporting] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (exportMenuRef.current && ev.target instanceof Node && !exportMenuRef.current.contains(ev.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setExportMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [exportMenuOpen]);
 
   // Custom Source form
   const [showAddSource, setShowAddSource] = useState(false);
@@ -763,6 +782,8 @@ export function CyberIncidentsClient() {
     setExporting(true);
     try {
       const qs = buildFeedParams();
+      qs.delete("limit");
+      qs.delete("offset");
       if (subTab === "sources") {
         qs.set("view", "sources");
       } else {
@@ -774,20 +795,40 @@ export function CyberIncidentsClient() {
         }
       }
       const res = await fetch(`/api/cyber-incidents/export.csv?${qs.toString()}`, { cache: "no-store" });
-      if (!res.ok) {
-        const b = await res.json().catch(() => ({}));
-        throw new Error(b?.error || `Export failed (${res.status})`);
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok || contentType.includes("application/json")) {
+        const rawText = await res.text().catch(() => "");
+        let errMsg = `Export failed (${res.status})`;
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed?.error) errMsg = parsed.error;
+        } catch {
+          if (rawText && !rawText.trim().startsWith("<")) errMsg = rawText.slice(0, 180);
+        }
+        throw new Error(errMsg);
       }
       const blob = await res.blob();
+      const disposition = res.headers.get("content-disposition") || "";
+      const filenameMatch = disposition.match(/filename="([^"]+)"/i);
+      const filename =
+        filenameMatch?.[1] ||
+        `meshdefend-cyber-${subTab === "sources" ? "sources" : exportType}-${new Date().toISOString().slice(0, 10)}.csv`;
+      const rowCountHeader = res.headers.get("x-export-row-count");
       const objUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = `meshdefend-cyber-${subTab === "sources" ? "sources" : exportType}-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(objUrl);
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 15_000);
       setExportMenuOpen(false);
+      setNotice({
+        kind: "success",
+        text: rowCountHeader !== null
+          ? `Exported ${Number(rowCountHeader).toLocaleString()} row(s) to ${filename}.`
+          : `Downloaded ${filename}.`,
+      });
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : "Export failed." });
     } finally {
@@ -1085,7 +1126,7 @@ export function CyberIncidentsClient() {
             </Button>
 
             {/* Export CSV Type & Scope Selector */}
-            <div className="relative">
+            <div ref={exportMenuRef} className="relative">
               <Button
                 variant="outline"
                 size="sm"
@@ -1098,44 +1139,65 @@ export function CyberIncidentsClient() {
                 <ChevronDown size={12} />
               </Button>
               {exportMenuOpen && (
-                <div className="absolute right-0 z-30 mt-1.5 w-72 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3.5 text-xs shadow-lg">
-                  <div className="font-semibold text-slate-900 dark:text-zinc-100">Export Dataset (UTF-8 CSV)</div>
+                <div className="absolute right-0 z-30 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-3.5 text-xs shadow-lg">
+                  <div className="font-semibold text-slate-900 dark:text-zinc-100">
+                    {subTab === "sources" ? "Export Sources Registry (UTF-8 CSV)" : "Export Dataset (UTF-8 CSV)"}
+                  </div>
                   <div className="mt-2 space-y-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">Export Type</label>
-                      <select
-                        aria-label="Export CSV Type"
-                        value={exportType}
-                        onChange={(e) => setExportType(e.target.value as any)}
-                        className="h-8 w-full rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
-                      >
-                        <option value="opportunities">GTM Opportunities (Structured)</option>
-                        <option value="updates">Incident Timeline Updates</option>
-                        <option value="evidence">Claim &amp; Evidence Citations</option>
-                        <option value="legacy">Legacy 18-Column Intelligence Sheet</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">Scope</label>
-                      <select
-                        aria-label="Export CSV Scope"
-                        value={exportScope}
-                        onChange={(e) => setExportScope(e.target.value as any)}
-                        className="h-8 w-full rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
-                      >
-                        <option value="filtered">Current Filtered View</option>
-                        <option value="selected">Selected Rows ({checkedIds.size})</option>
-                        <option value="all">All Authorized Incidents</option>
-                      </select>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                      Private notes, team comments, and private bookmarks are excluded by default.
-                    </p>
+                    {subTab === "sources" ? (
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        Downloads all active and paused intelligence feeds with health, fail count, and last success time.
+                      </p>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">Export Type</label>
+                          <select
+                            aria-label="Export CSV Type"
+                            value={exportType}
+                            onChange={(e) => setExportType(e.target.value as any)}
+                            className="h-8 w-full rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                          >
+                            <option value="opportunities">GTM Opportunities (Structured)</option>
+                            <option value="updates">Incident Timeline Updates</option>
+                            <option value="evidence">Claim &amp; Evidence Citations</option>
+                            <option value="legacy">Legacy 18-Column Intelligence Sheet</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-zinc-400">Scope</label>
+                          <select
+                            aria-label="Export CSV Scope"
+                            value={exportScope}
+                            onChange={(e) => setExportScope(e.target.value as any)}
+                            className="h-8 w-full rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-2 text-xs"
+                          >
+                            <option value="filtered">Current Filtered View</option>
+                            <option value="selected">Selected Rows ({checkedIds.size})</option>
+                            <option value="all">All Authorized Incidents</option>
+                          </select>
+                        </div>
+                        {exportScope === "selected" && checkedIds.size === 0 ? (
+                          <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                            Check at least one row in the table before downloading Selected Rows.
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                            Private notes, team comments, and private bookmarks are excluded by default.
+                          </p>
+                        )}
+                      </>
+                    )}
                     <div className="flex justify-end gap-2 pt-1">
                       <Button size="sm" variant="outline" onClick={() => setExportMenuOpen(false)} className="h-7 text-[11px]">
                         Cancel
                       </Button>
-                      <Button size="sm" onClick={() => void handleExportCsv()} disabled={exporting} className="h-7 text-[11px]">
+                      <Button
+                        size="sm"
+                        onClick={() => void handleExportCsv()}
+                        disabled={exporting || (subTab !== "sources" && exportScope === "selected" && checkedIds.size === 0)}
+                        className="h-7 text-[11px]"
+                      >
                         {exporting ? "Downloading..." : "Download CSV"}
                       </Button>
                     </div>

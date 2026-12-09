@@ -921,3 +921,39 @@ test("POST /api/cyber-incidents/bulk action=refresh_ai runs AI dossier brief acr
     (err: any) => err instanceof ApiError && err.status === 403,
   );
 });
+
+test("CSV export never mistakes ?type=opportunities|updates|evidence|legacy for ci.attack_type filter", async () => {
+  for (const exportType of ["opportunities", "updates", "evidence"] as const) {
+    let seenSql = "";
+    let seenParams: any[] = [];
+    const mockPool = {
+      async query(sql: string, params: any[] = []) {
+        if (sql.includes("FROM cyber_incidents ci")) {
+          seenSql = sql;
+          seenParams = params;
+          return {
+            rows: [{ id: "inc-exp-1", victim: "Acme", company_name: "Acme" }],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Pool;
+
+    const { req, url } = makeReq(
+      "GET",
+      `/api/cyber-incidents/export.csv?type=${exportType}&scope=filtered&days=90-180&view=qualified`,
+    );
+    const res = makeRes();
+    await handleCyberIncidents(req, res.res, url, "admin-1", mockPool, {
+      seedSources: async () => {},
+      actor: ADMIN_ACTOR,
+    });
+    assert.equal(res.raw().status, 200);
+    assert.equal(seenSql.includes("ci.attack_type ="), false, `${exportType} should not inject ci.attack_type filter`);
+    assert.equal(seenParams.includes(exportType), false, `${exportType} should not appear in SQL params`);
+    if (exportType !== "opportunities") {
+      assert.equal(seenSql.includes("LEFT JOIN cyber_companies"), false, `${exportType} uses lightweight ID query`);
+    }
+  }
+});
