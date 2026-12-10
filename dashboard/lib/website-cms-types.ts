@@ -1,5 +1,6 @@
 export type WebsitePublishStatus = "draft" | "published" | "archived";
 export type WebsiteBlogLayoutTemplate = "editorial" | "split-hero" | "with-toc";
+export type WebsiteNewsroomKind = "announcement" | "in_the_news";
 
 export const DEFAULT_WEBSITE_BLOG_COVERS = [
   "/images/blog/default-cover-1.jpg",
@@ -197,6 +198,22 @@ export type WebsitePodcastEpisode = {
   showNotesMarkdown: string;
   chapters: WebsitePodcastChapter[];
   isFeatured: boolean;
+  status: WebsitePublishStatus;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WebsiteNewsroomItem = {
+  id: string;
+  slug: string;
+  kind: WebsiteNewsroomKind;
+  title: string;
+  dateLabel: string;
+  publication: string;
+  summary: string;
+  ctaLabel: string;
+  url: string;
   status: WebsitePublishStatus;
   sortOrder: number;
   createdAt: string;
@@ -532,6 +549,120 @@ export const DEFAULT_SEED_PODCASTS: Array<Omit<WebsitePodcastEpisode, "id" | "cr
     isFeatured: false,
     status: "published",
     sortOrder: 30,
+  },
+];
+
+export const DEFAULT_SEED_NEWSROOM: Array<Omit<WebsiteNewsroomItem, "id" | "createdAt" | "updatedAt">> = [
+  {
+    slug: "kalaari-seed-funding",
+    kind: "announcement",
+    title: "MeshDefend Emerges from Stealth with $2.3M Led by Kalaari Capital",
+    dateLabel: "November 2025",
+    publication: "MeshDefend",
+    summary:
+      "Secured $2.3 million in funding to translate enterprise data protection investments into continuous business resilience.",
+    ctaLabel: "Read announcement",
+    url: "https://mediabrief.com/meshdefend-emerges-from-stealth-with-2-3-million-pre-seed-funding/",
+    status: "published",
+    sortOrder: 10,
+  },
+  {
+    slug: "resoc-agent-mesh-platform",
+    kind: "announcement",
+    title: "Introducing Agent Mesh™ and the Resilience Operations Centre (ResOC™)",
+    dateLabel: "2026",
+    publication: "ResOC™ Platform",
+    summary:
+      "Unifying Business, IT, and Security with the world's first AI ResOps Engineer to bring agentic AI into enterprise resilience operations.",
+    ctaLabel: "Explore ResOC™",
+    url: "/platform/cyber-resilience",
+    status: "published",
+    sortOrder: 20,
+  },
+  {
+    slug: "wtr-briefing-series",
+    kind: "announcement",
+    title: "What The Resilience (WTR): Engineering Conversations & Briefings",
+    dateLabel: "2026",
+    publication: "WTR Series",
+    summary:
+      "Exploring cleanroom recovery verification, multi-vendor telemetry, and autonomous resilience operations across enterprise infrastructure.",
+    ctaLabel: "Listen to WTR",
+    url: "/resources/podcast",
+    status: "published",
+    sortOrder: 30,
+  },
+  {
+    slug: "news-economic-times",
+    kind: "in_the_news",
+    title: "AI enterprise ops startup MeshDefend raises $2.3 million in round led by Kalaari Capital",
+    dateLabel: "November 6, 2025",
+    publication: "The Economic Times",
+    summary: "",
+    ctaLabel: "Read coverage",
+    url: "https://economictimes.indiatimes.com/tech/funding/ai-enterprise-ops-startup-meshdefend-raises-2-3-million-in-round-led-by-kalaari-capital/articleshow/125111852.cms",
+    status: "published",
+    sortOrder: 10,
+  },
+  {
+    slug: "news-business-standard",
+    kind: "in_the_news",
+    title: "MeshDefend raises $2.3 million to bring AI intelligence to enterprise data",
+    dateLabel: "November 6, 2025",
+    publication: "Business Standard",
+    summary: "",
+    ctaLabel: "Read coverage",
+    url: "https://www.business-standard.com/companies/start-ups/meshdefend-raises-2-3-million-to-bring-ai-intelligence-to-enterprise-data-125110501583_1.html",
+    status: "published",
+    sortOrder: 20,
+  },
+  {
+    slug: "news-bw-disrupt",
+    kind: "in_the_news",
+    title: "MeshDefend Raises $2.3 Mn In Its Maiden External Funding Round",
+    dateLabel: "November 6, 2025",
+    publication: "BW Disrupt",
+    summary: "",
+    ctaLabel: "Read coverage",
+    url: "https://www.bwdisrupt.com/article/meshdefend-raises-2-3-mn-in-its-maiden-external-funding-round-578586",
+    status: "published",
+    sortOrder: 30,
+  },
+  {
+    slug: "news-mediabrief",
+    kind: "in_the_news",
+    title: "MeshDefend emerges from stealth with $2.3 million pre-seed funding to pioneer Agent Mesh™",
+    dateLabel: "November 7, 2025",
+    publication: "MediaBrief",
+    summary: "",
+    ctaLabel: "Read coverage",
+    url: "https://mediabrief.com/meshdefend-emerges-from-stealth-with-2-3-million-pre-seed-funding/",
+    status: "published",
+    sortOrder: 40,
+  },
+  {
+    slug: "news-kalaari-insights",
+    kind: "in_the_news",
+    title: "Why We Invested in MeshDefend — Autonomous Enterprise Resilience",
+    dateLabel: "November 10, 2025",
+    publication: "Kalaari Capital",
+    summary: "",
+    ctaLabel: "Read coverage",
+    url: "https://kalaari.com/portfolio/mesh-defend",
+    status: "published",
+    sortOrder: 50,
+  },
+  {
+    slug: "news-indian-startup-news",
+    kind: "in_the_news",
+    title: "Bengaluru-based MeshDefend raises $2.3M from Kalaari Capital & others",
+    dateLabel: "November 6, 2025",
+    publication: "Indian Startup News",
+    summary: "",
+    ctaLabel: "Read coverage",
+    url: "https://indianstartupnews.com/funding/bengaluru-based-meshdefend-raises-23-million-from-kalaari-capital-others-10626680",
+    status: "published",
+    sortOrder: 60,
   },
 ];
 

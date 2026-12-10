@@ -14,11 +14,14 @@ import {
 import {
   buildWebsitePublicCorsHeaders,
   createWebsitePreviewToken,
+  deleteWebsiteNewsroomItem,
   fetchYoutubeMetadata,
   getPublicWebsiteData,
+  listAdminWebsiteNewsroomItems,
   requireWebsiteCmsAccess,
   resetWebsiteCmsSeedCacheForTest,
   upsertWebsiteBlog,
+  upsertWebsiteNewsroomItem,
   upsertWebsitePodcast,
   verifyWebsitePreviewToken,
   type QueryFn,
@@ -228,4 +231,97 @@ test("fetchYoutubeMetadata hydrates via oEmbed and upsert helpers validate input
   assert.ok(derived.length <= 160);
   assert.equal(derived.endsWith("..."), false);
   assert.equal(getDefaultWebsiteBlogCover("any-slug", 1), "/images/blog/default-cover-2.jpg");
+});
+
+test("newsroom CMS validates URLs/publication, persists items cleanly, and enforces delete RBAC", async () => {
+  resetWebsiteCmsSeedCacheForTest();
+  const memberUser: CurrentUser = {
+    oid: "member-1",
+    name: "Editor Member",
+    email: "editor@meshdefend.ai",
+    department: "GTM",
+    roles: ["member"],
+  };
+
+  const insertedRow = {
+    id: "00000000-0000-4000-8000-000000000099",
+    slug: "series-a-news-123456",
+    kind: "announcement",
+    title: "MeshDefend Announces Platform Expansion",
+    date_label: "December 2026",
+    publication: "MeshDefend",
+    summary: "Expanded multi-cloud cleanroom validation.",
+    cta_label: "Read announcement",
+    url: "/platform/cyber-resilience",
+    status: "published",
+    sort_order: 10,
+  };
+
+  const newsroomDb: QueryFn = (async (sql: string) => {
+    if (sql.includes("UPDATE website_layout_settings") || sql.includes("SELECT count")) {
+      return { rows: [{ cnt: 1 }], rowCount: 0 } as any;
+    }
+    if (sql.includes("INSERT INTO website_newsroom_items")) {
+      return { rows: [insertedRow], rowCount: 1 } as any;
+    }
+    if (sql.includes("FROM website_newsroom_items") && sql.includes("SELECT")) {
+      return { rows: [insertedRow], rowCount: 1 } as any;
+    }
+    if (sql.includes("DELETE FROM website_newsroom_items")) {
+      return { rows: [{ id: insertedRow.id }], rowCount: 1 } as any;
+    }
+    return { rows: [], rowCount: 0 } as any;
+  }) as unknown as QueryFn;
+
+  const badUrlRes = await upsertWebsiteNewsroomItem(
+    adminUser,
+    {
+      kind: "announcement",
+      title: "Bad Link Test",
+      url: "javascript:alert(1)",
+    },
+    newsroomDb,
+  );
+  assert.equal(badUrlRes.status, 400);
+
+  const missingPubRes = await upsertWebsiteNewsroomItem(
+    adminUser,
+    {
+      kind: "in_the_news",
+      title: "Press Coverage Missing Pub",
+      url: "https://economictimes.indiatimes.com/example",
+    },
+    newsroomDb,
+  );
+  assert.equal(missingPubRes.status, 400);
+
+  const createdRes = await upsertWebsiteNewsroomItem(
+    memberUser,
+    {
+      kind: "announcement",
+      title: insertedRow.title,
+      dateLabel: insertedRow.date_label,
+      summary: insertedRow.summary,
+      url: insertedRow.url,
+      status: "published",
+      sortOrder: 10,
+    },
+    newsroomDb,
+  );
+  assert.equal(createdRes.status, 201);
+  assert.equal((createdRes.body as any).item.publication, "MeshDefend");
+
+  const listRes = await listAdminWebsiteNewsroomItems(viewerUser, newsroomDb);
+  assert.equal(listRes.status, 200);
+  assert.equal((listRes.body as any).items.length, 1);
+
+  const pubRes = await getPublicWebsiteData(newsroomDb);
+  assert.equal(pubRes.status, 200);
+  assert.equal((pubRes.body as any).newsroom.length, 1);
+
+  const deniedDel = await deleteWebsiteNewsroomItem(memberUser, insertedRow.id, newsroomDb);
+  assert.equal(deniedDel.status, 403);
+
+  const okDel = await deleteWebsiteNewsroomItem(adminUser, insertedRow.id, newsroomDb);
+  assert.equal(okDel.status, 200);
 });

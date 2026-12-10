@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { QueryResult, QueryResultRow } from "pg";
 import { z } from "zod";
 import { canUserDeleteCompany, canUserEditCompany } from "./company";
@@ -6,6 +6,7 @@ import { isLoopbackDevOrigin } from "./newsletter";
 import type { CurrentUser } from "./types";
 import {
   DEFAULT_SEED_BLOGS,
+  DEFAULT_SEED_NEWSROOM,
   DEFAULT_SEED_PODCASTS,
   DEFAULT_WEBSITE_LAYOUT_CONFIG,
   deriveExcerptFromMarkdown,
@@ -21,6 +22,8 @@ import {
   type WebsiteBlogPost,
   type WebsiteLayoutConfig,
   type WebsiteLayoutRevision,
+  type WebsiteNewsroomItem,
+  type WebsiteNewsroomKind,
   type WebsitePodcastChapter,
   type WebsitePodcastEpisode,
   type WebsitePublishStatus,
@@ -98,6 +101,19 @@ export const websitePodcastUpsertSchema = z.object({
   isFeatured: z.boolean().optional().default(false),
   status: blogStatusSchema.optional().default("draft"),
   sortOrder: z.coerce.number().int().min(0).max(99999).optional().default(0),
+});
+
+export const websiteNewsroomUpsertSchema = z.object({
+  id: z.string().uuid("Invalid newsroom item ID.").optional(),
+  kind: z.enum(["announcement", "in_the_news"]),
+  title: z.string().trim().min(2, "Title must be at least 2 characters.").max(260),
+  dateLabel: z.string().trim().max(80).optional().default(""),
+  publication: z.string().trim().max(120).optional().default(""),
+  summary: z.string().trim().max(1_000).optional().default(""),
+  ctaLabel: z.string().trim().max(80).optional().default("Read announcement"),
+  url: z.string().trim().min(1, "Enter a destination URL or site path.").max(1_000),
+  status: blogStatusSchema.optional().default("published"),
+  sortOrder: z.coerce.number().int().min(0).max(99999).optional().default(100),
 });
 
 const resourceNavItemSchema = z.object({
@@ -283,12 +299,37 @@ CREATE TABLE IF NOT EXISTS website_layout_settings (
   published_config JSONB NOT NULL DEFAULT '{}'::jsonb,
   blogs_seeded BOOLEAN NOT NULL DEFAULT false,
   podcasts_seeded BOOLEAN NOT NULL DEFAULT false,
+  newsroom_seeded BOOLEAN NOT NULL DEFAULT false,
   published_version INTEGER NOT NULL DEFAULT 1,
   published_by_oid TEXT NOT NULL DEFAULT '',
   published_at TIMESTAMPTZ,
   updated_by_oid TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS website_newsroom_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('announcement', 'in_the_news')),
+  title TEXT NOT NULL,
+  date_label TEXT NOT NULL DEFAULT '',
+  publication TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  cta_label TEXT NOT NULL DEFAULT 'Read announcement',
+  url TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'archived')),
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_by_oid TEXT NOT NULL DEFAULT '',
+  updated_by_oid TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_website_newsroom_status_order
+  ON website_newsroom_items(status, kind, sort_order ASC, created_at DESC);
+
+ALTER TABLE website_layout_settings
+  ADD COLUMN IF NOT EXISTS newsroom_seeded BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS website_layout_revisions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -512,6 +553,40 @@ export async function ensureWebsiteCmsInitialized(
       }
     }
 
+    const claimNewsroom = await runQuery<{ id: string }>(
+      `UPDATE website_layout_settings
+          SET newsroom_seeded = true
+        WHERE id = 'default' AND newsroom_seeded = false
+        RETURNING id`,
+    );
+    if ((claimNewsroom.rowCount ?? claimNewsroom.rows.length) > 0) {
+      const existingCount = await runQuery<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM website_newsroom_items`,
+      );
+      if ((existingCount.rows[0]?.cnt ?? 0) === 0) {
+        for (const item of DEFAULT_SEED_NEWSROOM) {
+          await runQuery(
+            `INSERT INTO website_newsroom_items (
+               slug, kind, title, date_label, publication, summary, cta_label, url, status, sort_order
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             ON CONFLICT (slug) DO NOTHING`,
+            [
+              item.slug,
+              item.kind,
+              item.title,
+              item.dateLabel,
+              item.publication,
+              item.summary,
+              item.ctaLabel,
+              item.url,
+              item.status,
+              item.sortOrder,
+            ],
+          );
+        }
+      }
+    }
+
     websiteCmsSeededInProcess = true;
   } catch (err) {
     const code = getPgCode(err);
@@ -628,6 +703,24 @@ function mapPodcastRow(row: Record<string, unknown>): WebsitePodcastEpisode {
   };
 }
 
+function mapNewsroomRow(row: Record<string, unknown>): WebsiteNewsroomItem {
+  return {
+    id: String(row.id),
+    slug: String(row.slug ?? ""),
+    kind: row.kind === "in_the_news" ? "in_the_news" : "announcement",
+    title: String(row.title ?? ""),
+    dateLabel: String(row.date_label ?? ""),
+    publication: String(row.publication ?? ""),
+    summary: String(row.summary ?? ""),
+    ctaLabel: String(row.cta_label || "Read announcement"),
+    url: String(row.url ?? ""),
+    status: (row.status as WebsitePublishStatus) || "published",
+    sortOrder: Number(row.sort_order ?? 100),
+    createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString(),
+  };
+}
+
 export async function getPublicWebsiteData(
   runQuery: QueryFn,
   options: { includeContent?: boolean; previewToken?: string | null; slug?: string | null } = {},
@@ -684,7 +777,7 @@ export async function getPublicWebsiteData(
          read_time_minutes, layout_template, show_toc, is_featured, allow_index,
          seo_title, seo_description, status, published_at, sort_order, created_at, updated_at`;
 
-    const [blogsRes, podcastsRes] = await Promise.all([
+    const [blogsRes, podcastsRes, newsroomRes] = await Promise.all([
       runQuery<Record<string, unknown>>(
         `SELECT ${blogSelect}
            FROM website_blog_posts
@@ -696,6 +789,12 @@ export async function getPublicWebsiteData(
            FROM website_podcasts
           WHERE ${statusFilter}
           ORDER BY is_featured DESC, sort_order ASC, published_at DESC NULLS LAST, created_at DESC`,
+      ),
+      runQuery<Record<string, unknown>>(
+        `SELECT *
+           FROM website_newsroom_items
+          WHERE ${statusFilter}
+          ORDER BY sort_order ASC, created_at DESC`,
       ),
     ]);
 
@@ -709,6 +808,7 @@ export async function getPublicWebsiteData(
         layout,
         blogs: blogsRes.rows.map((r) => mapBlogRow(r, includeContent)),
         podcasts: podcastsRes.rows.map(mapPodcastRow),
+        newsroom: newsroomRes.rows.map(mapNewsroomRow),
       },
     };
   }, runQuery);
@@ -1079,6 +1179,139 @@ export async function deleteWebsitePodcast(
       [idParsed.data],
     );
     if (del.rows.length === 0) return { status: 404, body: { error: "Podcast episode not found." } };
+    return { status: 200, body: { ok: true, deletedId: idParsed.data } };
+  }, runQuery);
+}
+
+export async function listAdminWebsiteNewsroomItems(
+  user: CurrentUser | null,
+  runQuery: QueryFn,
+): Promise<CmsServiceResponse> {
+  const denied = requireWebsiteCmsAccess(user, "read");
+  if (denied) return denied;
+  return withWebsiteCmsSchema(async () => {
+    const res = await runQuery<Record<string, unknown>>(
+      `SELECT *
+         FROM website_newsroom_items
+        ORDER BY CASE status WHEN 'published' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
+                 kind ASC, sort_order ASC, created_at DESC`,
+    );
+    return { status: 200, body: { ok: true, items: res.rows.map(mapNewsroomRow) } };
+  }, runQuery);
+}
+
+export async function upsertWebsiteNewsroomItem(
+  user: CurrentUser | null,
+  rawBody: unknown,
+  runQuery: QueryFn,
+): Promise<CmsServiceResponse> {
+  const denied = requireWebsiteCmsAccess(user, "write");
+  if (denied) return denied;
+
+  const parsed = websiteNewsroomUpsertSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return { status: 400, body: { error: parsed.error.issues[0]?.message || "Invalid newsroom payload." } };
+  }
+  const d = parsed.data;
+  const cleanUrl = sanitizeWebsiteUrl(d.url, { allowRelative: true });
+  if (!cleanUrl) {
+    return {
+      status: 400,
+      body: { error: "URL must start with https://, http://, or /." },
+    };
+  }
+  const isPress = d.kind === "in_the_news";
+  const publication = isPress ? d.publication.trim() : d.publication.trim() || "MeshDefend";
+  if (isPress && !publication) {
+    return { status: 400, body: { error: "Publication name is required for In the News coverage." } };
+  }
+  const summary = isPress ? "" : d.summary.trim();
+  const ctaLabel = isPress ? "Read coverage" : d.ctaLabel.trim() || "Read announcement";
+  const dateLabel =
+    d.dateLabel.trim() ||
+    new Date().toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+
+  return withWebsiteCmsSchema(async () => {
+    if (d.id) {
+      const updated = await runQuery<Record<string, unknown>>(
+        `UPDATE website_newsroom_items
+            SET kind = $2,
+                title = $3,
+                date_label = $4,
+                publication = $5,
+                summary = $6,
+                cta_label = $7,
+                url = $8,
+                status = $9,
+                sort_order = $10,
+                updated_by_oid = $11,
+                updated_at = now()
+          WHERE id = $1::uuid
+          RETURNING *`,
+        [
+          d.id,
+          d.kind,
+          d.title,
+          dateLabel,
+          publication,
+          summary,
+          ctaLabel,
+          cleanUrl,
+          d.status,
+          d.sortOrder,
+          user!.oid,
+        ],
+      );
+      if (updated.rows.length === 0) return { status: 404, body: { error: "Newsroom item not found." } };
+      if (d.status === "published") void triggerWebsiteDeployWebhook();
+      return { status: 200, body: { ok: true, item: mapNewsroomRow(updated.rows[0]!) } };
+    }
+
+    const generatedSlug = `${slugifyWebsiteValue(d.title, d.kind, 80)}-${randomUUID().slice(0, 6)}`;
+    const inserted = await runQuery<Record<string, unknown>>(
+      `INSERT INTO website_newsroom_items (
+         slug, kind, title, date_label, publication, summary, cta_label, url,
+         status, sort_order, created_by_oid, updated_by_oid
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+       RETURNING *`,
+      [
+        generatedSlug,
+        d.kind,
+        d.title,
+        dateLabel,
+        publication,
+        summary,
+        ctaLabel,
+        cleanUrl,
+        d.status,
+        d.sortOrder,
+        user!.oid,
+      ],
+    );
+    if (d.status === "published") void triggerWebsiteDeployWebhook();
+    return { status: 201, body: { ok: true, item: mapNewsroomRow(inserted.rows[0]!) } };
+  }, runQuery);
+}
+
+export async function deleteWebsiteNewsroomItem(
+  user: CurrentUser | null,
+  rawId: string | null,
+  runQuery: QueryFn,
+): Promise<CmsServiceResponse> {
+  const denied = requireWebsiteCmsAccess(user, "delete");
+  if (denied) return denied;
+  const idParsed = z.string().uuid("Invalid newsroom item ID.").safeParse(rawId);
+  if (!idParsed.success) return { status: 400, body: { error: "Invalid newsroom item ID." } };
+  return withWebsiteCmsSchema(async () => {
+    const del = await runQuery<{ id: string }>(
+      `DELETE FROM website_newsroom_items WHERE id = $1::uuid RETURNING id`,
+      [idParsed.data],
+    );
+    if (del.rows.length === 0) return { status: 404, body: { error: "Newsroom item not found." } };
     return { status: 200, body: { ok: true, deletedId: idParsed.data } };
   }, runQuery);
 }

@@ -307,6 +307,22 @@ const CREATE_AND_PUBLISH_CARDS: HubCardItem[] = [
     logo: <CompanyCareersLogo />,
   },
   {
+    id: "newsroom",
+    label: "Newsroom",
+    href: "/newsroom",
+    logo: (
+      <svg viewBox="0 0 200 130" className="h-[84px] w-full max-w-[144px]" fill="none" aria-hidden="true">
+        <rect x="42" y="22" width="116" height="86" rx="12" fill="#F5F3FF" className="stroke-[#E2E0F5] dark:stroke-transparent" strokeWidth="1.5" />
+        <rect x="54" y="34" width="44" height="32" rx="6" fill="#6D28D9" />
+        <rect x="106" y="35" width="40" height="7" rx="3.5" fill="#7C3AED" />
+        <rect x="106" y="47" width="32" height="5" rx="2.5" fill="#C4B5FD" />
+        <rect x="106" y="57" width="36" height="5" rx="2.5" fill="#DDD6FE" />
+        <rect x="54" y="75" width="92" height="6" rx="3" fill="#C4B5FD" />
+        <rect x="54" y="87" width="68" height="6" rx="3" fill="#DDD6FE" />
+      </svg>
+    ),
+  },
+  {
     id: "podcast",
     label: "Podcast",
     href: "/podcast",
